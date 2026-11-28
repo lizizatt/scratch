@@ -21,6 +21,17 @@ DATA_ACCESS = {
 }
 URI = ["", "http://www.", "https://www.", "http://", "https://", "tel:", "mailto:"]
 
+# NeoBand schema observed on UID 8B435C07, sector 39 (blocks 240-242): a name,
+# an unidentified single-char field, and a faction/corp name. Confirmed by the
+# tag's owner: 240="Aurora" (their name), 242="Reboot" (their corp/faction,
+# one of the game's 3 major corps). 241="0" is still unexplained -- maybe a
+# level/score/team-index counter. Everything else on this tag was empty.
+KNOWN_FIELDS = {
+    240: "player name",
+    241: "unknown (observed value '0' -- counter/level/team-index?)",
+    242: "corp/faction name",
+}
+
 
 def sector_range(s):
     return (s * 4, 4) if s < 32 else (128 + (s - 32) * 16, 16)
@@ -61,6 +72,7 @@ def classic(rec):
     unreadable = set(rec["unreadable"])
     print(f"  keys that worked: " + ", ".join(f"S{s}:{t}={k}" for s, (t, k) in sorted(keys.items())))
     sectors = sorted({sector_of(b) for b in blocks} | set(keys))
+    trailers = {trailer_block(s) for s in sectors}
     free = used = 0
     for s in sectors:
         first, n = sector_range(s)
@@ -100,8 +112,13 @@ def classic(rec):
             else:
                 kind = f"DATA  {printable(h)!r}"
                 used += 1
+            if b in KNOWN_FIELDS:
+                kind += f"  <- {KNOWN_FIELDS[b]}"
             print(f"    B{b:3d} {h} {kind}  [{acc}]")
     print(f"  summary: {used} used data blocks, {free} empty data blocks")
+    if free:
+        safe = [b for b in blocks if blocks[b] == "0" * 32 and b not in trailers]
+        print(f"  safe-to-write (empty, non-trailer) blocks: {len(safe)} e.g. {safe[:6]}")
     if 1 in blocks and 2 in blocks:
         mad = blocks[1] + blocks[2]
         aids = [mad[i : i + 4] for i in range(0, 32, 4)]

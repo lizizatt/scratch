@@ -25,6 +25,11 @@ static const int CX = 400, CY = 290, R = 130;
 bool pollJoystickPressed(); // forward decl; defined after setup() below, used by the tag dump to allow abort
 static bool gAbortDump = false;
 
+// UID of the tag currently shown in tagView, so the serial WRITETEST command
+// knows what to authenticate against.
+static uint8_t gCurUid[7];
+static uint8_t gCurUidLen = 0;
+
 static void ch422gWrite(uint8_t addr, uint8_t val) {
   Wire.beginTransmission(addr);
   Wire.write(val);
@@ -236,6 +241,8 @@ static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
 }
 
 static void dumpTag(const uint8_t *uid, uint8_t len) {
+  memcpy(gCurUid, uid, len);
+  gCurUidLen = len;
   uint16_t atqa = (pn532_packetbuffer[9] << 8) | pn532_packetbuffer[10];
   uint8_t sak = pn532_packetbuffer[11];
   const char *type = "Unknown";
@@ -302,7 +309,55 @@ static int virtX = 13200, virtY = 13200;
 static bool virtBtn = false;
 static uint32_t virtUntil = 0;
 
-// Lines from the PC: "J <x> <y> <btn>" with x/y in the same 0..26400 raw ADS1115 scale.
+// Writes a canary pattern to a known-empty data block, reads it back to
+// confirm the write stuck, then restores the block to all-zero so the test
+// never leaves the tag in a different state than it found it. Only ever
+// touches `block` (defaults to block 8 / sector 2, which every scan so far
+// has shown empty and default-keyed) -- never a sector-39 "live" block.
+static void writeTest(int block = 8) {
+  uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  if (gCurUidLen == 0) { Serial.println("WRITETEST no tag selected"); return; }
+  int sector = block < 32 ? block / 4 : 32 + (block - 128) / 16;
+  if (!nfc.mifareclassic_AuthenticateBlock(gCurUid, gCurUidLen, block, 0, key)) {
+    Serial.printf("WRITETEST S%d block %d auth FAILED\n", sector, block);
+    return;
+  }
+  uint8_t before[16];
+  if (!nfc.mifareclassic_ReadDataBlock(block, before)) {
+    Serial.printf("WRITETEST block %d pre-read FAILED\n", block);
+    return;
+  }
+  bool wasEmpty = true;
+  for (int i = 0; i < 16; i++) if (before[i] != 0) wasEmpty = false;
+  if (!wasEmpty) {
+    Serial.printf("WRITETEST block %d is NOT empty, refusing to touch it\n", block);
+    return;
+  }
+  uint8_t canary[16] = {0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+  if (!nfc.mifareclassic_WriteDataBlock(block, canary)) {
+    Serial.printf("WRITETEST block %d write FAILED\n", block);
+    return;
+  }
+  uint8_t after[16];
+  if (!nfc.mifareclassic_ReadDataBlock(block, after)) {
+    Serial.printf("WRITETEST block %d post-write read FAILED\n", block);
+    return;
+  }
+  bool ok = memcmp(canary, after, 16) == 0;
+  Serial.printf("WRITETEST block %d write+readback %s\n", block, ok ? "PASS" : "FAIL");
+  // restore to empty regardless of pass/fail, so the tag is left as found
+  uint8_t zero[16] = {0};
+  nfc.mifareclassic_AuthenticateBlock(gCurUid, gCurUidLen, block, 0, key);
+  nfc.mifareclassic_WriteDataBlock(block, zero);
+  uint8_t restored[16];
+  nfc.mifareclassic_ReadDataBlock(block, restored);
+  bool restoredOk = true;
+  for (int i = 0; i < 16; i++) if (restored[i] != 0) restoredOk = false;
+  Serial.printf("WRITETEST block %d restored to empty: %s\n", block, restoredOk ? "ok" : "FAILED (manual check needed!)");
+}
+
+// Lines from the PC: "J <x> <y> <btn>" for the virtual joystick, or
+// "WRITETEST [block]" to run the safe write/readback/restore probe above.
 static void pollVirtualJoystick() {
   static String line;
   while (Serial.available()) {
@@ -314,6 +369,10 @@ static void pollVirtualJoystick() {
       virtY = constrain(y, 0, 26400);
       virtBtn = b != 0;
       virtUntil = millis() + 1000;
+    } else if (line.startsWith("WRITETEST")) {
+      int block = 8;
+      sscanf(line.c_str(), "WRITETEST %d", &block);
+      writeTest(block);
     }
     line = "";
   }

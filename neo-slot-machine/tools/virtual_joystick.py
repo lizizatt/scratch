@@ -143,6 +143,14 @@ press.pack(pady=4)
 press.bind("<ButtonPress-1>", lambda e: state.update(btn=True))
 press.bind("<ButtonRelease-1>", lambda e: state.update(btn=False))
 
+# Runs the firmware's safe write/readback/restore probe (src/main.cpp writeTest())
+# against block 8 -- confirmed empty on every scan so far. It refuses to touch
+# a non-empty block and always restores the block to zero afterward. Watch
+# logs/serial.log (or the console window) for the WRITETEST result lines.
+write_test = tk.Button(root, text="Write Test (block 8)",
+                        command=lambda: ser.write(b"WRITETEST 8\n"))
+write_test.pack(pady=4)
+
 
 def tick():
     pump_serial()
