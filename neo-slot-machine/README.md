@@ -164,6 +164,18 @@ python tools/build_slot_mockup.py   # regenerates slot_machine_mockup.html from 
 
 Open `mockups/slot_machine_mockup.html` directly in a browser. Edit `slot_machine_mockup.src.html` (not the generated file) and re-run the build script to iterate.
 
+The icon images themselves are texture-mapped onto the cylindrical drum: each icon is sliced into 14 horizontal strips and every strip is projected onto its own point on the curve, so an icon visibly bends top-to-bottom instead of being scaled as one flat rectangle. Landing 3-of-a-kind pays out a tiered win — **Neotropolis** (violet) is the rare **gold JACKPOT** (100 pts), **Resistance** is the rarer-than-normal **silver SECONDARY JACKPOT** (50 pts), and any other icon is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). The **Lucky Mode** button toggles a much higher jackpot-icon weight (lights the cabinet border gold while active) for testing/demoing the jackpot states without waiting on rare RNG; `window.debugForceResult("neotropolis" | "resistance" | <other icon name>)` in the browser devtools console forces the next spin's result deterministically for the same purpose.
+
+### Reward curve / odds simulator
+
+`tools/simulate_odds.py` simulates a large number of spins against the exact same weighted-icon odds as the mockup (kept in sync by hand — see the comment at the top of the file) and reports, for both normal and Lucky Mode: the probability of each outcome per spin, the analytic expected number of spins between hits (`1/p`), a Monte Carlo simulated average gap to cross-check it, and the expected score per spin:
+
+```
+python tools/simulate_odds.py --spins 300000 --seed 42
+```
+
+As of the current weights, a gold or silver jackpot is roughly a 1-in-4,900-spin event in normal mode and a 1-in-50-spin event in Lucky Mode (~9x the base jackpot weight vs. ~1x for other icons), raising the expected score per spin roughly 4x.
+
 ## Tag schema analyzer
 
 `python tools/analyze_tags.py` reads `logs/tags.jsonl` and, per scanned UID, reports: which keys worked per sector, each block's content (empty / manufacturer / value-block / data, with decoded access-bit permissions), a MAD (MIFARE Application Directory) check, and — for Ultralight/NTAG — the capability container and any NDEF content. It also lists which empty, non-trailer blocks are safe to write to without touching existing data.

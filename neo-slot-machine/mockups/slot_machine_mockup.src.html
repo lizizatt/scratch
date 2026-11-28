@@ -6,8 +6,10 @@
   and every strip is independently projected onto a simulated rotating
   drum (so the icon itself visibly curves/foreshortens top-to-bottom,
   like a texture wrapped onto a cylinder, not just a flat scaled sprite),
-  plus a vignette, a moving glass-gloss sweep, and a classic staggered
-  spin-and-stop.
+  plus a vignette and a classic staggered spin-and-stop. A "Lucky Mode"
+  toggle lights the cabinet border gold and heavily boosts jackpot odds,
+  and a running score is kept (10 / 50 / 100 points for a normal / silver
+  / gold match).
 
   Open directly in a browser (file://) — no build step, no server needed.
   Icons are loaded from ../assets/icons/*.png (normalized, transparent PNGs).
@@ -33,6 +35,10 @@
     background: #05070a;
     border-radius: 18px;
     box-shadow: 0 0 0 3px #1c232c, 0 0 40px rgba(53, 230, 192, 0.25), inset 0 0 60px rgba(0,0,0,0.6);
+    transition: box-shadow 0.3s ease;
+  }
+  canvas.lucky {
+    box-shadow: 0 0 0 3px #ffd34d, 0 0 55px rgba(255, 211, 77, 0.65), inset 0 0 60px rgba(0,0,0,0.6);
   }
   #controls { margin-top: 18px; display: flex; gap: 14px; justify-content: center; align-items: center; }
   button {
@@ -44,7 +50,23 @@
   }
   button:active { transform: translateY(3px); box-shadow: 0 1px 0 #0e7d66; }
   button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
-  #status { min-height: 22px; font-size: 14px; color: #8fa6b8; letter-spacing: 1px; }
+  #luckyBtn {
+    background: linear-gradient(180deg, #2c3540, #1a2129); color: #8fa6b8;
+    box-shadow: 0 4px 0 #0c1116, 0 6px 10px rgba(0,0,0,0.4);
+  }
+  #luckyBtn.active {
+    background: linear-gradient(180deg, #ffe08a, #ffb02e); color: #3a2400;
+    box-shadow: 0 4px 0 #a56b0e, 0 6px 10px rgba(0,0,0,0.4), 0 0 16px rgba(255,211,77,0.7);
+  }
+  #resetScoreBtn {
+    background: linear-gradient(180deg, #4a5564, #2c3540); color: #d7e3ee;
+    box-shadow: 0 4px 0 #1a2129, 0 6px 10px rgba(0,0,0,0.4);
+  }
+  #scoreboard {
+    margin-top: 14px; font-size: 15px; letter-spacing: 2px; font-weight: 700;
+    color: #cfe8ff;
+  }
+  #status { min-height: 22px; margin-top: 6px; font-size: 14px; color: #8fa6b8; letter-spacing: 1px; }
   #status.win { color: #35e6c0; font-weight: 700; }
   #status.jackpot { color: #ffd34d; font-weight: 700; text-shadow: 0 0 10px rgba(255,211,77,0.8); }
   #status.silver-jackpot { color: #e4e9f0; font-weight: 700; text-shadow: 0 0 10px rgba(200,210,224,0.8); }
@@ -56,7 +78,10 @@
   <canvas id="reels" width="480" height="340"></canvas>
   <div id="controls">
     <button id="spinBtn">SPIN</button>
+    <button id="luckyBtn">LUCKY MODE: OFF</button>
+    <button id="resetScoreBtn">RESET SCORE</button>
   </div>
+  <div id="scoreboard">SCORE: 0</div>
   <div id="status">&nbsp;</div>
 </div>
 
@@ -70,26 +95,30 @@ const ICON_NAMES = ["reboot", "resistance", "helix", "endline", "neotropolis"];
 const ICON_DATA = {/*__ICON_DATA__*/};
 
 // Jackpot tiers: landing 3-of-a-kind on these icons is a bigger win than an
-// ordinary match, with its own color/flash/status text. Everything else
-// that isn't listed here is a normal win.
+// ordinary match, with its own color/flash/status text/score value.
+// Everything else that isn't listed here is a normal win.
 const JACKPOT_TIERS = {
-  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77" },   // gold
-  resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235" }, // silver
+  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77", points: 100 },   // gold
+  resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235", points: 50 }, // silver
 };
+const NORMAL_WIN_POINTS = 10;
 
 // Relative weight of each icon appearing on the reel strip / as a spin
 // result -- jackpot symbols are rarer, like a classic machine's cherries
-// vs. its top-pay symbol.
-const ICON_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 1 : 5);
+// vs. its top-pay symbol. Lucky Mode swaps in much heavier jackpot weights.
+const BASE_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 1 : 5);
+const LUCKY_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 9 : 5);
+let luckyMode = false;
 
 function weightedRandomIndex() {
-  const total = ICON_WEIGHTS.reduce((a, b) => a + b, 0);
+  const weights = luckyMode ? LUCKY_WEIGHTS : BASE_WEIGHTS;
+  const total = weights.reduce((a, b) => a + b, 0);
   let roll = Math.random() * total;
-  for (let i = 0; i < ICON_WEIGHTS.length; i++) {
-    roll -= ICON_WEIGHTS[i];
+  for (let i = 0; i < weights.length; i++) {
+    roll -= weights[i];
     if (roll <= 0) return i;
   }
-  return ICON_WEIGHTS.length - 1;
+  return weights.length - 1;
 }
 
 const canvas = document.getElementById("reels");
@@ -254,10 +283,6 @@ function drawReel(reel, x, spinBlur) {
   ctx.restore();
 }
 
-// Slow continuous sweep used for the glossy "glass over a cylinder"
-// highlight band drawn over every reel.
-let glossPhase = 0;
-
 function drawReelOverlays(x) {
   // Vignette: the drum curving away from the viewer at the top/bottom of
   // the window, independent of any single icon's own shading.
@@ -272,16 +297,6 @@ function drawReelOverlays(x) {
   ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
   ctx.clip();
   ctx.fillStyle = vgrad;
-  ctx.fillRect(x, REEL_TOP, REEL_W, REEL_H);
-
-  // Glass gloss sweep: a soft diagonal highlight drifting across the
-  // reel, like light sliding over a curved glass/metal surface.
-  const sweepX = x + ((glossPhase % 1) * (REEL_W * 2.4)) - REEL_W * 0.7;
-  const sgrad = ctx.createLinearGradient(sweepX, 0, sweepX + REEL_W * 0.55, 0);
-  sgrad.addColorStop(0, "rgba(255,255,255,0)");
-  sgrad.addColorStop(0.5, "rgba(255,255,255,0.14)");
-  sgrad.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = sgrad;
   ctx.fillRect(x, REEL_TOP, REEL_W, REEL_H);
   ctx.restore();
 }
@@ -307,18 +322,6 @@ function drawFrame() {
     drawReel(reels[i], x, spinBlur);
     drawReelOverlays(x);
   }
-
-  // Payline across the center row.
-  const payY = REEL_TOP + REEL_H / 2;
-  ctx.save();
-  ctx.strokeStyle = winFlash > 0 ? `rgb(${winColor})` : "rgba(53, 230, 192, 0.55)";
-  ctx.lineWidth = winFlash > 0 ? 4 : 2;
-  ctx.setLineDash(winFlash > 0 ? [] : [6, 6]);
-  ctx.beginPath();
-  ctx.moveTo(REEL_MARGIN - 8, payY);
-  ctx.lineTo(W - REEL_MARGIN + 8, payY);
-  ctx.stroke();
-  ctx.restore();
 
   // Reel bezels on top (drawn after icons so edges stay crisp).
   for (let i = 0; i < REEL_COUNT; i++) {
@@ -352,11 +355,31 @@ function roundRect(c, x, y, w, h, r) {
 
 // ---- Spin control ----
 const spinBtn = document.getElementById("spinBtn");
+const luckyBtn = document.getElementById("luckyBtn");
+const resetScoreBtn = document.getElementById("resetScoreBtn");
+const scoreboardEl = document.getElementById("scoreboard");
 const statusEl = document.getElementById("status");
 let winFlash = 0;
 let winColor = "53,230,192";
 let anySpinning = false;
 let forcedChosen = null; // set via window.debugForceResult() for QA
+let score = 0;
+
+function updateScoreboard() {
+  scoreboardEl.textContent = `SCORE: ${score}`;
+}
+
+luckyBtn.addEventListener("click", () => {
+  luckyMode = !luckyMode;
+  luckyBtn.textContent = `LUCKY MODE: ${luckyMode ? "ON" : "OFF"}`;
+  luckyBtn.classList.toggle("active", luckyMode);
+  canvas.classList.toggle("lucky", luckyMode);
+});
+
+resetScoreBtn.addEventListener("click", () => {
+  score = 0;
+  updateScoreboard();
+});
 
 function startSpin() {
   if (anySpinning) return;
@@ -399,15 +422,18 @@ function startSpin() {
       winColor = tier.flashColor;
       statusEl.textContent = `${tier.label}! Three ${matchedName} in a row`;
       statusEl.className = tier.className;
+      score += tier.points;
     } else if (allSame) {
       winFlash = 1;
       winColor = "53,230,192";
       statusEl.textContent = `WIN! Three ${matchedName} in a row`;
       statusEl.className = "win";
+      score += NORMAL_WIN_POINTS;
     } else {
       statusEl.textContent = "Try again";
       statusEl.className = "";
     }
+    updateScoreboard();
   }, totalDelay);
 }
 spinBtn.addEventListener("click", startSpin);
@@ -426,7 +452,6 @@ function tick(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   reels.forEach(r => r.update(dt));
-  glossPhase += dt * 0.12;
   if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * 0.6);
   drawFrame();
   requestAnimationFrame(tick);
