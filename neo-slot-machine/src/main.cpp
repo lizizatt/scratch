@@ -171,6 +171,11 @@ static void dumpUltralight() {
   if (pages > 4 && mem[12] == 0xE1) dumpNdef(mem + 16, (pages - 4) * 4);
 }
 
+static void reselect() {
+  uint8_t tmp[7], tl;
+  nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, tmp, &tl, 100);
+}
+
 static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
   static const uint8_t keys[][6] = {
       {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5},
@@ -184,22 +189,20 @@ static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
   for (int s = 0; s < sectors; s++) {
     int first = s < 32 ? s * 4 : 128 + (s - 32) * 16;
     int n = s < 32 ? 4 : 16;
-    bool auth = false;
-    char usedKey = '?';
-    for (int kt = 0; kt < 2 && !auth; kt++) {
-      for (int k = 0; k < nKeys && !auth; k++) {
+    int keyType = -1, keyIdx = -1;
+    for (int kt = 0; kt < 2 && keyType < 0; kt++) {
+      for (int k = 0; k < nKeys && keyType < 0; k++) {
         uint8_t kk[6];
         memcpy(kk, keys[k], 6);
         if (nfc.mifareclassic_AuthenticateBlock(u, uidLen, first, kt, kk)) {
-          auth = true;
-          usedKey = kt ? 'B' : 'A';
+          keyType = kt;
+          keyIdx = k;
         } else {
-          uint8_t tmp[7], tl;
-          nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, tmp, &tl, 100);
+          reselect();
         }
       }
     }
-    if (!auth) {
+    if (keyType < 0) {
       emit("S" + String(s) + " locked: no known key", RGB565_RED);
       continue;
     }
@@ -210,10 +213,17 @@ static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
       if (nfc.mifareclassic_ReadDataBlock(first + b, d)) {
         emit(head + " " + hexStr(d, 16) + " " + asciiStr(d, 16), b == n - 1 ? RGB565_YELLOW : RGB565_WHITE);
       } else {
-        emit(head + " read failed", RGB565_RED);
+        emit(head + " no read access (key " + String(keyType ? 'B' : 'A') + ")", RGB565_RED);
+        // a failed read halts the card, so reselect and re-authenticate before the next block
+        reselect();
+        uint8_t kk[6];
+        memcpy(kk, keys[keyIdx], 6);
+        if (!nfc.mifareclassic_AuthenticateBlock(u, uidLen, first, keyType, kk)) {
+          emit("  re-auth failed, skipping rest of sector", RGB565_RED);
+          break;
+        }
       }
     }
-    (void)usedKey;
   }
   emit("Readable sectors: " + String(okSectors) + "/" + String(sectors), RGB565_GREEN);
 }
@@ -277,10 +287,45 @@ void setup() {
   Serial.println("Hello World");
 }
 
+static int virtX = 13200, virtY = 13200;
+static bool virtBtn = false;
+static uint32_t virtUntil = 0;
+
+// Lines from the PC: "J <x> <y> <btn>" with x/y in the same 0..26400 raw ADS1115 scale.
+static void pollVirtualJoystick() {
+  static String line;
+  while (Serial.available()) {
+    char ch = Serial.read();
+    if (ch != '\n') { if (ch != '\r' && line.length() < 40) line += ch; continue; }
+    int x, y, b;
+    if (sscanf(line.c_str(), "J %d %d %d", &x, &y, &b) == 3) {
+      virtX = constrain(x, 0, 26400);
+      virtY = constrain(y, 0, 26400);
+      virtBtn = b != 0;
+      virtUntil = millis() + 1000;
+    }
+    line = "";
+  }
+}
+
+static void readJoystick(int &x, int &y, bool &pressed) {
+  if (millis() < virtUntil) {
+    x = virtX; y = virtY; pressed = virtBtn;
+    return;
+  }
+  x = adsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
+  y = adsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
+  pressed = digitalRead(PIN_JOY_SW) == LOW;
+}
+
 void loop() {
   static uint32_t lastJoy = 0, lastSeen = 0;
+  pollVirtualJoystick();
   if (tagView) {
-    if (digitalRead(PIN_JOY_SW) == LOW) {
+    int x, y;
+    bool pressed;
+    readJoystick(x, y, pressed);
+    if (pressed) {
       tagView = false;
       drawStatic();
       drawUid(lastUid);
@@ -288,9 +333,9 @@ void loop() {
     }
   } else if (millis() - lastJoy > 60) {
     lastJoy = millis();
-    int x = adsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
-    int y = adsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
-    bool pressed = digitalRead(PIN_JOY_SW) == LOW;
+    int x, y;
+    bool pressed;
+    readJoystick(x, y, pressed);
     drawJoy(x, y, pressed);
     static uint32_t lastLog = 0;
     if (millis() - lastLog > 500) {
