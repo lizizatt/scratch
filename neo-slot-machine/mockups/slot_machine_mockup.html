@@ -699,9 +699,13 @@ function runSpin(chosen, onComplete) {
 function performDecorativeSpin() {
   if (anySpinning) return;
   anySpinning = true;
+  setPlayControlsEnabled(false); // taps/joystick are no-ops mid-spin; don't leave them looking live
   const name = CORP_ICON_NAMES[Math.floor(Math.random() * CORP_ICON_NAMES.length)];
   const idx = ICON_NAMES.indexOf(name);
-  runSpin([idx, idx, idx], () => { anySpinning = false; });
+  runSpin([idx, idx, idx], () => {
+    anySpinning = false;
+    setPlayControlsEnabled(true);
+  });
 }
 
 function performScoredSpin() {
@@ -752,6 +756,13 @@ function setPlayControlsEnabled(enabled) {
   joyDownBtn.disabled = !enabled;
   joyUpBtn.disabled = !enabled;
   bandBtns.forEach(b => { b.disabled = !enabled; });
+  // Reset-bands mutates the same bandStore entry a spin in flight is
+  // about to write its winnings into -- if it ran mid-spin, the spin's
+  // result would land on a freshly zeroed record instead of being
+  // blocked or applied on top of whatever was there before, silently
+  // discarding whatever the band had already earned. Lock it out
+  // alongside the play controls for the duration of every spin.
+  resetBandsBtn.disabled = !enabled;
 }
 
 // ---- Input handlers (simulated NeoBand taps + joystick) ----
@@ -815,7 +826,10 @@ writeFailBtn.addEventListener("click", () => {
 });
 resetBandsBtn.addEventListener("click", () => {
   bandStore.clear();
-  if (currentBand) updateScoreTab();
+  if (currentBand) {
+    updateScoreTab();
+    updateLuckyVisual(); // wiped band may have just lost its banked lucky spins -- drop the gold border immediately
+  }
 });
 
 // QA/demo hooks, from the devtools console:
