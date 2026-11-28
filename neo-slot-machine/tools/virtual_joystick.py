@@ -1,11 +1,17 @@
 """On-screen virtual joystick that drives the neo-slot-machine over USB serial.
+It also logs everything the device prints: logs/serial.log (raw lines) and
+logs/tags.jsonl (one parsed record per scanned tag; use tools/analyze_tags.py).
 
 Usage: python tools/virtual_joystick.py [COM17]
 Drag in the pad to move the stick (it re-centers on release). Arrow keys / WASD
 move it, SPACE or the Press button = joystick click. Needs: pip install pyserial
 """
+import json
+import re
 import sys
+import time
 import tkinter as tk
+from pathlib import Path
 
 import serial
 
@@ -13,6 +19,50 @@ PORT = sys.argv[1] if len(sys.argv) > 1 else "COM17"
 RAW_MAX = 26400
 SIZE = 300
 R = SIZE // 2 - 20
+
+LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+serial_log = open(LOG_DIR / "serial.log", "a", encoding="utf-8")
+tags_log = LOG_DIR / "tags.jsonl"
+rx_buf = b""
+cur_tag = None
+
+
+def handle_line(line):
+    """Append every non-joystick device line to serial.log; collect each tag dump into tags.jsonl."""
+    global cur_tag
+    if line.startswith("joy x="):
+        return
+    serial_log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+    serial_log.flush()
+    if line.startswith("TAG_BEGIN"):
+        f = dict(p.split("=", 1) for p in line.split()[1:])
+        cur_tag = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **f, "keys": {}, "blocks": {}, "unreadable": [], "notes": []}
+    elif cur_tag is not None:
+        if line.startswith("TAG_END"):
+            with open(tags_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(cur_tag) + "\n")
+            cur_tag = None
+        elif m := re.match(r"KEY S(\d+) ([AB]) ([0-9A-F]{12})", line):
+            cur_tag["keys"][m[1]] = [m[2], m[3]]
+        elif m := re.match(r"S(\d+):(\d+)\s+([0-9A-F]{32}) ", line):
+            cur_tag["blocks"][m[2]] = m[3]
+        elif m := re.match(r"S(\d+):(\d+)\s+no read access", line):
+            cur_tag["unreadable"].append(int(m[2]))
+        elif m := re.match(r"S(\d+) locked", line):
+            cur_tag["notes"].append(line)
+        elif m := re.match(r"P(\d+) ((?:[0-9A-F]{2} ?){4})", line):
+            cur_tag["blocks"]["P" + m[1]] = m[2].replace(" ", "")
+        else:
+            cur_tag["notes"].append(line)
+
+
+def pump_serial():
+    global rx_buf
+    rx_buf += ser.read(4096)
+    while b"\n" in rx_buf:
+        raw, rx_buf = rx_buf.split(b"\n", 1)
+        handle_line(raw.decode("utf-8", "replace").strip())
 
 ser = serial.Serial()
 ser.port, ser.baudrate, ser.timeout = PORT, 115200, 0
@@ -85,6 +135,7 @@ press.bind("<ButtonRelease-1>", lambda e: state.update(btn=False))
 
 
 def tick():
+    pump_serial()
     x = int((state["x"] + 1) / 2 * RAW_MAX)
     y = int((state["y"] + 1) / 2 * RAW_MAX)
     ser.write(f"J {x} {y} {int(state['btn'])}\n".encode())

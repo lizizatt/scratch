@@ -197,6 +197,7 @@ static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
         if (nfc.mifareclassic_AuthenticateBlock(u, uidLen, first, kt, kk)) {
           keyType = kt;
           keyIdx = k;
+          Serial.printf("KEY S%d %c %s\n", s, kt ? 'B' : 'A', hexStr(kk, 6).c_str());
         } else {
           reselect();
         }
@@ -242,6 +243,7 @@ static void dumpTag(const uint8_t *uid, uint8_t len) {
   tagView = true;
   vrow = vcol = 0;
   gfx->fillScreen(RGB565_BLACK);
+  Serial.printf("TAG_BEGIN uid=%s atqa=%04X sak=%02X type=%s\n", hexStr(uid, len).c_str(), atqa, sak, type);
   viewHeader(0, "UID(" + String(len) + "): " + hexStr(uid, len, true), RGB565_MAGENTA);
   uint8_t atqaB[2] = {(uint8_t)(atqa >> 8), (uint8_t)atqa};
   viewHeader(1, String(type) + "   ATQA " + hexStr(atqaB, 2) + "  SAK " + hexStr(&sak, 1), RGB565_YELLOW);
@@ -250,6 +252,7 @@ static void dumpTag(const uint8_t *uid, uint8_t len) {
   if (classicSectors) dumpClassic(uid, len, classicSectors);
   else if (sak == 0x00) dumpUltralight();
   else emit("No dump supported for this tag type", RGB565_YELLOW);
+  Serial.println("TAG_END");
 }
 
 void setup() {
