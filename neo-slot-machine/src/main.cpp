@@ -75,6 +75,173 @@ static void drawUid(const String &uid) {
   gfx->print("Tag UID: " + uid);
 }
 
+extern byte pn532_packetbuffer[];
+
+static bool tagView = false;
+static int vrow = 0, vcol = 0;
+static const int BODY_Y = 70, LINE_H = 9, COL_W = 400;
+static const int LINES_PER_COL = (LCD_H - BODY_Y) / LINE_H;
+
+static String hexStr(const uint8_t *b, int n, bool sep = false) {
+  String s;
+  for (int i = 0; i < n; i++) {
+    if (sep && i) s += ' ';
+    if (b[i] < 16) s += '0';
+    s += String(b[i], HEX);
+  }
+  s.toUpperCase();
+  return s;
+}
+
+static String asciiStr(const uint8_t *b, int n) {
+  String s;
+  for (int i = 0; i < n; i++) s += (b[i] >= 32 && b[i] < 127) ? (char)b[i] : '.';
+  return s;
+}
+
+static void viewHeader(int line, const String &s, uint16_t color) {
+  Serial.println(s);
+  gfx->setTextSize(2);
+  gfx->setTextColor(color);
+  gfx->setCursor(8, 4 + line * 20);
+  gfx->print(s);
+}
+
+static void emit(const String &s, uint16_t color = RGB565_WHITE) {
+  Serial.println(s);
+  if (vrow >= LINES_PER_COL) { vcol++; vrow = 0; }
+  if (vcol >= 2) return;
+  gfx->setTextSize(1);
+  gfx->setTextColor(color);
+  gfx->setCursor(4 + vcol * COL_W, BODY_Y + vrow * LINE_H);
+  gfx->print(s);
+  vrow++;
+}
+
+static void dumpNdef(const uint8_t *m, int len) {
+  static const char *uriPrefix[] = {"", "http://www.", "https://www.", "http://", "https://", "tel:", "mailto:"};
+  int i = 0;
+  while (i < len) {
+    uint8_t t = m[i];
+    if (t == 0x00) { i++; continue; }
+    if (t == 0xFE) break;
+    int tl = m[i + 1], off = i + 2;
+    if (tl == 0xFF) { tl = (m[i + 2] << 8) | m[i + 3]; off = i + 4; }
+    if (t != 0x03) { i = off + tl; continue; }
+    emit("NDEF message, " + String(tl) + " bytes", RGB565_GREEN);
+    int p = off, end = off + tl;
+    while (p < end && p < len) {
+      uint8_t fl = m[p++];
+      uint8_t typeLen = m[p++];
+      uint32_t pl = (fl & 0x10) ? m[p++] : ((uint32_t)m[p] << 24 | m[p + 1] << 16 | m[p + 2] << 8 | m[p + 3]);
+      if (!(fl & 0x10)) p += 4;
+      uint8_t idLen = (fl & 0x08) ? m[p++] : 0;
+      String type = asciiStr(m + p, typeLen);
+      p += typeLen + idLen;
+      if (p + (int)pl > len) { emit("  (record truncated)", RGB565_RED); break; }
+      String desc;
+      if (type == "T" && pl > 0) {
+        int ll = m[p] & 0x3F;
+        desc = "text[" + asciiStr(m + p + 1, ll) + "] " + asciiStr(m + p + 1 + ll, pl - 1 - ll);
+      } else if (type == "U" && pl > 0) {
+        desc = "uri " + String(m[p] < 7 ? uriPrefix[m[p]] : "?") + asciiStr(m + p + 1, pl - 1);
+      } else {
+        desc = "type '" + type + "' " + hexStr(m + p, pl > 24 ? 24 : pl);
+      }
+      emit("  rec: " + desc, RGB565_CYAN);
+      p += pl;
+      if (fl & 0x40) break;
+    }
+    return;
+  }
+  emit("No NDEF message found", RGB565_YELLOW);
+}
+
+static void dumpUltralight() {
+  static uint8_t mem[231 * 4];
+  int pages = 0;
+  for (int pg = 0; pg < 231; pg++) {
+    uint8_t d[4];
+    if (!nfc.mifareultralight_ReadPage(pg, d)) break;
+    memcpy(mem + pg * 4, d, 4);
+    pages = pg + 1;
+    emit("P" + String(pg < 10 ? "0" : "") + String(pg) + " " + hexStr(d, 4, true) + "  " + asciiStr(d, 4));
+  }
+  emit("Read " + String(pages) + " pages (" + String(pages * 4) + " bytes)", RGB565_GREEN);
+  if (pages > 4 && mem[12] == 0xE1) dumpNdef(mem + 16, (pages - 4) * 4);
+}
+
+static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
+  static const uint8_t keys[][6] = {
+      {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5},
+      {0xD3, 0xF7, 0xD3, 0xF7, 0xD3, 0xF7}, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+      {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5}, {0x4D, 0x3A, 0x99, 0xC3, 0x51, 0xDD},
+      {0x1A, 0x98, 0x2C, 0x7E, 0x45, 0x9A}, {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}};
+  const int nKeys = sizeof(keys) / sizeof(keys[0]);
+  uint8_t u[7];
+  memcpy(u, uid, uidLen);
+  int okSectors = 0;
+  for (int s = 0; s < sectors; s++) {
+    int first = s < 32 ? s * 4 : 128 + (s - 32) * 16;
+    int n = s < 32 ? 4 : 16;
+    bool auth = false;
+    char usedKey = '?';
+    for (int kt = 0; kt < 2 && !auth; kt++) {
+      for (int k = 0; k < nKeys && !auth; k++) {
+        uint8_t kk[6];
+        memcpy(kk, keys[k], 6);
+        if (nfc.mifareclassic_AuthenticateBlock(u, uidLen, first, kt, kk)) {
+          auth = true;
+          usedKey = kt ? 'B' : 'A';
+        } else {
+          uint8_t tmp[7], tl;
+          nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, tmp, &tl, 100);
+        }
+      }
+    }
+    if (!auth) {
+      emit("S" + String(s) + " locked: no known key", RGB565_RED);
+      continue;
+    }
+    okSectors++;
+    for (int b = 0; b < n; b++) {
+      uint8_t d[16];
+      String head = "S" + String(s) + ":" + String(first + b) + (first + b < 100 ? " " : "");
+      if (nfc.mifareclassic_ReadDataBlock(first + b, d)) {
+        emit(head + " " + hexStr(d, 16) + " " + asciiStr(d, 16), b == n - 1 ? RGB565_YELLOW : RGB565_WHITE);
+      } else {
+        emit(head + " read failed", RGB565_RED);
+      }
+    }
+    (void)usedKey;
+  }
+  emit("Readable sectors: " + String(okSectors) + "/" + String(sectors), RGB565_GREEN);
+}
+
+static void dumpTag(const uint8_t *uid, uint8_t len) {
+  uint16_t atqa = (pn532_packetbuffer[9] << 8) | pn532_packetbuffer[10];
+  uint8_t sak = pn532_packetbuffer[11];
+  const char *type = "Unknown";
+  int classicSectors = 0;
+  if (sak == 0x08) { type = "MIFARE Classic 1K"; classicSectors = 16; }
+  else if (sak == 0x09) { type = "MIFARE Classic Mini"; classicSectors = 5; }
+  else if (sak == 0x18) { type = "MIFARE Classic 4K"; classicSectors = 40; }
+  else if (sak == 0x00) type = "MIFARE Ultralight / NTAG";
+  else if (sak & 0x20) type = "ISO14443-4 (DESFire / smartcard)";
+
+  tagView = true;
+  vrow = vcol = 0;
+  gfx->fillScreen(RGB565_BLACK);
+  viewHeader(0, "UID(" + String(len) + "): " + hexStr(uid, len, true), RGB565_MAGENTA);
+  uint8_t atqaB[2] = {(uint8_t)(atqa >> 8), (uint8_t)atqa};
+  viewHeader(1, String(type) + "   ATQA " + hexStr(atqaB, 2) + "  SAK " + hexStr(&sak, 1), RGB565_YELLOW);
+  viewHeader(2, "Press joystick button to return", RGB565_DARKGREY);
+
+  if (classicSectors) dumpClassic(uid, len, classicSectors);
+  else if (sak == 0x00) dumpUltralight();
+  else emit("No dump supported for this tag type", RGB565_YELLOW);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -111,8 +278,15 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t lastJoy = 0;
-  if (millis() - lastJoy > 60) {
+  static uint32_t lastJoy = 0, lastSeen = 0;
+  if (tagView) {
+    if (digitalRead(PIN_JOY_SW) == LOW) {
+      tagView = false;
+      drawStatic();
+      drawUid(lastUid);
+      delay(300);
+    }
+  } else if (millis() - lastJoy > 60) {
     lastJoy = millis();
     int x = adsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
     int y = adsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
@@ -129,18 +303,16 @@ void loop() {
     uint8_t uid[7];
     uint8_t len = 0;
     if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 30)) {
-      String s;
-      for (uint8_t i = 0; i < len; i++) {
-        if (i) s += ':';
-        if (uid[i] < 16) s += '0';
-        s += String(uid[i], HEX);
-      }
-      s.toUpperCase();
+      lastSeen = millis();
+      String s = hexStr(uid, len, true);
       if (s != lastUid) {
         lastUid = s;
-        drawUid(s);
-        Serial.println("tag " + s);
+        dumpTag(uid, len);
+        if (!tagView) drawUid(s);
+        lastSeen = millis();
       }
+    } else if (lastUid != "-" && millis() - lastSeen > 1500) {
+      lastUid = "-";
     }
   }
 }
