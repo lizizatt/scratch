@@ -22,6 +22,9 @@ static bool adsOk = false, nfcOk = false;
 static String lastUid = "-";
 static const int CX = 400, CY = 290, R = 130;
 
+bool pollJoystickPressed(); // forward decl; defined after setup() below, used by the tag dump to allow abort
+static bool gAbortDump = false;
+
 static void ch422gWrite(uint8_t addr, uint8_t val) {
   Wire.beginTransmission(addr);
   Wire.write(val);
@@ -161,6 +164,7 @@ static void dumpUltralight() {
   static uint8_t mem[231 * 4];
   int pages = 0;
   for (int pg = 0; pg < 231; pg++) {
+    if (pollJoystickPressed()) { gAbortDump = true; return; }
     uint8_t d[4];
     if (!nfc.mifareultralight_ReadPage(pg, d)) break;
     memcpy(mem + pg * 4, d, 4);
@@ -187,11 +191,13 @@ static void dumpClassic(const uint8_t *uid, uint8_t uidLen, int sectors) {
   memcpy(u, uid, uidLen);
   int okSectors = 0;
   for (int s = 0; s < sectors; s++) {
+    if (pollJoystickPressed()) { gAbortDump = true; return; }
     int first = s < 32 ? s * 4 : 128 + (s - 32) * 16;
     int n = s < 32 ? 4 : 16;
     int keyType = -1, keyIdx = -1;
     for (int kt = 0; kt < 2 && keyType < 0; kt++) {
       for (int k = 0; k < nKeys && keyType < 0; k++) {
+        if (pollJoystickPressed()) { gAbortDump = true; return; }
         uint8_t kk[6];
         memcpy(kk, keys[k], 6);
         if (nfc.mifareclassic_AuthenticateBlock(u, uidLen, first, kt, kk)) {
@@ -249,9 +255,11 @@ static void dumpTag(const uint8_t *uid, uint8_t len) {
   viewHeader(1, String(type) + "   ATQA " + hexStr(atqaB, 2) + "  SAK " + hexStr(&sak, 1), RGB565_YELLOW);
   viewHeader(2, "Press joystick button to return", RGB565_DARKGREY);
 
+  gAbortDump = false;
   if (classicSectors) dumpClassic(uid, len, classicSectors);
   else if (sak == 0x00) dumpUltralight();
   else emit("No dump supported for this tag type", RGB565_YELLOW);
+  if (gAbortDump) emit("Dump aborted by joystick button", RGB565_ORANGE);
   Serial.println("TAG_END");
 }
 
@@ -319,6 +327,16 @@ static void readJoystick(int &x, int &y, bool &pressed) {
   x = adsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
   y = adsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
   pressed = digitalRead(PIN_JOY_SW) == LOW;
+}
+
+// Called from inside long-running tag dumps so the user can bail out with the
+// joystick button without waiting for a slow multi-sector key search to finish.
+bool pollJoystickPressed() {
+  pollVirtualJoystick();
+  int x, y;
+  bool pressed;
+  readJoystick(x, y, pressed);
+  return pressed;
 }
 
 void loop() {
