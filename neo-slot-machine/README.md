@@ -85,7 +85,7 @@ python tools/virtual_joystick.py COM17
 
 ## Tap counter + wipe queue (data writing library test feature)
 
-Every tag tap increments a 4-byte counter stored on the tag — a block we own exclusively, separate from the `WRITETEST` scratch block 8 and never overlapping sector 39's real NeoBand data. Rather than hardcoding a single block, the firmware's small **data writing library** (`findUsableBlock()` in `src/main.cpp`) searches a candidate list — blocks 9, 10, 13, 14 (sectors 2-3) — in order, authenticates each, and picks the first one whose data bytes are all zero (meaning it's either already ours or genuinely untouched). This avoids ever overwriting data already in use on a tag we don't fully control the layout of. If every candidate is occupied by foreign (non-zero) data, no write happens and an error is surfaced instead (see below).
+Every tag tap increments a 4-byte counter stored on the tag — a block we own exclusively, separate from the `WRITETEST` scratch block 8 and never overlapping sector 39's real NeoBand data. Rather than hardcoding a single block, the firmware's small **data writing library** (`findUsableBlock()` in `src/writelib.cpp`) searches a candidate list — blocks 9, 10, 13, 14 (sectors 2-3) — in order, authenticates each, and picks the first one whose data bytes are all zero (meaning it's either already ours or genuinely untouched). This avoids ever overwriting data already in use on a tag we don't fully control the layout of. If every candidate is occupied by foreign (non-zero) data, no write happens and an error is surfaced instead (see below).
 
 - The physical LCD shows **"Tap count: N"** above the UID bar in the joystick/idle view.
 - `tools/virtual_joystick.py`'s status panel mirrors the same count plus a queued-action line.
@@ -115,6 +115,35 @@ This skips opening a real serial port entirely and instead fakes the firmware's 
 - **Write location: free/BUSY (toggle)** — flips whether the mock's candidate write blocks are "all occupied"; while BUSY, the next simulated tap emits the same `ERROR no free slot...` line the real write library would send if every candidate block were in foreign use, so you can confirm the red error banner without needing a tag that's actually full.
 
 `Write Test` and `Queue Wipe` also work in mock mode (routed through the same mock responder), so the whole GUI can be exercised end-to-end with no board plugged in.
+
+## Native simulator — runs the actual firmware screen/write code on PC (no board needed)
+
+`--mock` above is a hand-written stand-in for the wire protocol. The **native simulator** goes further: it compiles the firmware's real screen-drawing and tap-counter-write logic (`src/scene.*`, `src/writelib.*`) into a small Windows `.exe` and runs *that exact code*, so what you see on the PC is pixel-for-pixel what the ESP32 would draw, not a re-implementation of it.
+
+Shared-code layout:
+- `src/gfx_iface.h` / `src/tag_iface.h` — abstract `IGfx` (drawing primitives) and `ITag` (RFID read/write) interfaces.
+- `src/scene.h` / `src/scene.cpp` — all LCD drawing (title, status lines, joystick ring, UID bar, uptime clock, error/wipe banners), written only against `IGfx*`.
+- `src/writelib.h` / `src/writelib.cpp` — `findUsableBlock()`/tap-counter/wipe logic, written only against `ITag*`.
+- On the ESP32, `main.cpp`'s `EspGfxAdapter`/`PN532TagAdapter` wrap the real `Arduino_GFX`/`Adafruit_PN532` objects behind those interfaces. PlatformIO compiles all of `src/*.cpp` normally.
+- `sim/native_gfx.h` (`NativeGfx : IGfx`) and `sim/fake_tag.h` (`FakeTag : ITag`, an in-memory block store with busy/fail-auth toggles) are the PC-side adapters. `sim/sim_main.cpp` is a tiny stdin-driven command loop that calls the same `scene*`/`writelib` functions as the firmware and streams `NativeGfx`'s draw calls out as text (`GFXFILL`/`GFXTEXT`/`GFXCIRCLE`/... lines) alongside the existing wire-protocol lines (`TAP_COUNT`, `ERROR`, etc). These simulator-only files live outside `src/` so PlatformIO never sees or builds them.
+
+Build the native simulator (requires MSVC Build Tools — Visual Studio "Desktop development with C++" workload, or standalone Build Tools):
+
+```
+powershell tools\build_native_sim.ps1
+```
+
+This produces `sim/build/neoband_sim.exe` and compiles `scene.cpp`/`writelib.cpp` together with the sim's own files.
+
+Run it through the same dev console, in native mode:
+
+```
+python tools/virtual_joystick.py --native
+```
+
+This spawns `neoband_sim.exe`, drives its stdin with the same joystick/button commands as `--mock`, and renders its `GFX*` draw-call stream live on a Tkinter canvas labeled "LCD (native sim — actual firmware screen code)" — showing the real "Hello World" title, status lines, joystick ring/dot, tap count, and UID bar exactly as `scene.cpp` draws them. All of `--mock`'s buttons (Simulate Tag Tap, Scanner toggle, Write-busy toggle, Write Test, Queue Wipe) work the same way, now exercising the real draw/write code instead of a hand-written imitation.
+
+Note: this intentionally broadens one behavior from the original firmware as part of unifying the write path — `handleTap()` in `writelib.cpp` now surfaces a red `ERROR` banner for *any* write failure (auth/read/write failed, not just "no free slot"), where the original `main.cpp` only did this for the no-free-slot case.
 
 ## Tag schema analyzer
 

@@ -14,23 +14,39 @@ to run with no board attached at all: a PC-only fake device fakes the same
 serial protocol, with extra buttons to simulate a tag tap, a failing scanner,
 and every tap-counter write location already being in use -- for exercising
 the GUI's fault-state handling without real hardware.
+
+Pass --native instead to run the *actual* firmware screen-drawing code
+(src/scene.cpp) and tap-counter code (src/writelib.cpp), compiled natively
+for the PC (see tools/build_native_sim.ps1), as a subprocess -- and render
+its draw calls live on a Canvas, so what you see is the literal ESP32 LCD
+output, not a re-implementation of it. Same extra buttons as --mock for
+simulating a tap / failing scanner / busy write location.
 """
 import json
+import queue
 import random
 import re
+import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
 from pathlib import Path
 
 ARGS = sys.argv[1:]
 MOCK = "--mock" in ARGS
-ARGS = [a for a in ARGS if a != "--mock"]
-PORT = ARGS[0] if ARGS else ("MOCK" if MOCK else "COM17")
+NATIVE = "--native" in ARGS
+ARGS = [a for a in ARGS if a not in ("--mock", "--native")]
+PORT = ARGS[0] if ARGS else ("MOCK" if MOCK else "NATIVE" if NATIVE else "COM17")
 RAW_MAX = 26400
 SIZE = 300
 R = SIZE // 2 - 20
 MAX_LOG_LINES = 1000  # cap the on-screen console; logs/serial.log keeps everything
+
+# Native simulator's screen is the real 800x480 LCD; scaled down to fit next
+# to the joystick pad/console comfortably.
+LCD_W, LCD_H = 800, 480
+LCD_SCALE = 0.5
 
 LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
 LOG_DIR.mkdir(exist_ok=True)
@@ -103,10 +119,83 @@ def handle_line(line):
             cur_tag["notes"].append(line)
 
 
+def rgb565_to_hex(color):
+    """Converts a firmware RGB565 value (src/scene.cpp's color constants) to
+    a Tkinter-compatible #rrggbb string, so the native sim's draw calls show
+    the identical colors the real LCD would."""
+    color = int(color)
+    r5, g6, b5 = (color >> 11) & 0x1F, (color >> 5) & 0x3F, color & 0x1F
+    r, g, b = r5 * 255 // 31, g6 * 255 // 63, b5 * 255 // 31
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def gfx_scaled(*vals):
+    return [v * LCD_SCALE for v in vals]
+
+
+def handle_gfx_line(line):
+    """Applies one native-sim drawing-protocol line (sim/native_gfx.h) to the
+    LCD canvas. Drawing is applied directly and incrementally, exactly like
+    the real LCD (which is also never fully redrawn, only the rects/text the
+    firmware chooses to update) -- so no frame buffering is needed here."""
+    parts = line.split(" ", 1)
+    op = parts[0]
+    rest = parts[1] if len(parts) > 1 else ""
+    if op == "GFXFILL":
+        color = rgb565_to_hex(rest)
+        lcd_canvas.delete("all")
+        lcd_canvas.create_rectangle(0, 0, LCD_W * LCD_SCALE, LCD_H * LCD_SCALE, fill=color, outline=color)
+    elif op == "GFXCOLOR":
+        gfx_state["color"] = rgb565_to_hex(rest)
+    elif op == "GFXSIZE":
+        gfx_state["size"] = int(rest)
+    elif op == "GFXCURSOR":
+        x, y = rest.split()
+        gfx_state["cursor"] = (int(x), int(y))
+    elif op == "GFXTEXT":
+        x, y = gfx_state["cursor"]
+        size = gfx_state["size"]
+        sx, sy = gfx_scaled(x, y)
+        fontsize = max(6, int(8 * size * LCD_SCALE))
+        lcd_canvas.create_text(sx, sy, anchor="nw", text=rest, fill=gfx_state["color"],
+                                font=("Consolas", fontsize))
+    elif op == "GFXCIRCLE":
+        x, y, r, color, filled = rest.split()
+        x, y, r = gfx_scaled(int(x), int(y), int(r))
+        color = rgb565_to_hex(color)
+        kw = {"fill": color} if filled == "1" else {"outline": color}
+        lcd_canvas.create_oval(x - r, y - r, x + r, y + r, **kw)
+    elif op == "GFXHLINE":
+        x, y, w, color = rest.split()
+        x, y, w = gfx_scaled(int(x), int(y), int(w))
+        lcd_canvas.create_line(x, y, x + w, y, fill=rgb565_to_hex(color))
+    elif op == "GFXVLINE":
+        x, y, h, color = rest.split()
+        x, y, h = gfx_scaled(int(x), int(y), int(h))
+        lcd_canvas.create_line(x, y, x, y + h, fill=rgb565_to_hex(color))
+    elif op == "GFXRECT":
+        x, y, w, h, color = rest.split()
+        x, y, w, h = gfx_scaled(int(x), int(y), int(w), int(h))
+        color = rgb565_to_hex(color)
+        lcd_canvas.create_rectangle(x, y, x + w, y + h, fill=color, outline=color)
+    # GFXFRAME: nothing to do, drawing is already applied incrementally.
+
+
 def pump_serial():
     global rx_buf
     if MOCK:
         return  # mock lines are injected directly into handle_line(), no byte stream to pump
+    if NATIVE:
+        while True:
+            try:
+                line = native_lines.get_nowait()
+            except queue.Empty:
+                break
+            if line.startswith("GFX"):
+                handle_gfx_line(line)
+            else:
+                handle_line(line)
+        return
     rx_buf += ser.read(4096)
     while b"\n" in rx_buf:
         raw, rx_buf = rx_buf.split(b"\n", 1)
@@ -183,14 +272,55 @@ def mock_toggle_write_busy():
 
 
 def send_cmd_bytes(data: bytes):
-    """Routes a command either to the real serial port or the PC-only mock."""
+    """Routes a command to the real serial port, the PC-only mock, or the
+    native sim subprocess."""
     if MOCK:
         mock_send(data.decode().strip())
+    elif NATIVE:
+        native_proc.stdin.write(data.decode())
+        native_proc.stdin.flush()
     else:
         ser.write(data)
 
 
-if not MOCK:
+# --- Native sim: runs the real firmware screen/tap-counter code (compiled
+# for the PC, see tools/build_native_sim.ps1) as a subprocess, feeding it the
+# same "J x y b" heartbeat and talking its small text protocol (sim/sim_main.cpp)
+# for the same tap/scanner-fail/write-busy fault-state tests --mock offers.
+native_ui_state = {"scanner_ok": True, "write_busy": False}
+native_lines = queue.Queue()
+
+
+def native_reader(proc):
+    for raw in proc.stdout:
+        native_lines.put(raw.rstrip("\n"))
+
+
+def native_simulate_tap():
+    send_cmd_bytes(b"TAP\n")
+
+
+def native_toggle_scanner():
+    native_ui_state["scanner_ok"] = not native_ui_state["scanner_ok"]
+    send_cmd_bytes(b"SCANOK\n" if native_ui_state["scanner_ok"] else b"SCANFAIL\n")
+    scanner_btn.config(text=f"Scanner: {'OK' if native_ui_state['scanner_ok'] else 'FAILING'} (toggle)")
+
+
+def native_toggle_write_busy():
+    native_ui_state["write_busy"] = not native_ui_state["write_busy"]
+    send_cmd_bytes(b"BUSY 1\n" if native_ui_state["write_busy"] else b"BUSY 0\n")
+    busy_btn.config(text=f"Write location: {'BUSY' if native_ui_state['write_busy'] else 'free'} (toggle)")
+
+
+if NATIVE:
+    exe = Path(__file__).resolve().parent.parent / "sim" / "build" / "neoband_sim.exe"
+    if not exe.exists():
+        sys.exit(f"Native sim not built yet -- run: powershell -File tools\\build_native_sim.ps1\n(expected {exe})")
+    native_proc = subprocess.Popen(
+        [str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, bufsize=1)
+    threading.Thread(target=native_reader, args=(native_proc,), daemon=True).start()
+elif not MOCK:
     import serial
     ser = serial.Serial()
     ser.port, ser.baudrate, ser.timeout = PORT, 115200, 0
@@ -199,12 +329,21 @@ if not MOCK:
     ser.open()
 
 root = tk.Tk()
-root.title(f"Virtual joystick -> {'MOCK (no board)' if MOCK else PORT}")
+root.title(f"Virtual joystick -> {'MOCK (no board)' if MOCK else 'NATIVE SIM' if NATIVE else PORT}")
 
 left = tk.Frame(root)
 left.pack(side="left", fill="y", padx=10, pady=10)
 right = tk.Frame(root)
 right.pack(side="right", fill="both", expand=True, padx=10, pady=10)
+
+if NATIVE:
+    # Shows the literal output of src/scene.cpp, the same drawing code the
+    # ESP32 runs, scaled down from the real 800x480 LCD.
+    tk.Label(right, text="LCD (native sim -- actual firmware screen code)",
+             font=("Consolas", 9), fg="#888").pack(anchor="w")
+    lcd_canvas = tk.Canvas(right, width=LCD_W * LCD_SCALE, height=LCD_H * LCD_SCALE, bg="#000")
+    lcd_canvas.pack(pady=(0, 8))
+    gfx_state = {"color": "#fff", "size": 1, "cursor": (0, 0)}
 
 canvas = tk.Canvas(left, width=SIZE, height=SIZE, bg="#111")
 canvas.pack()
@@ -290,6 +429,14 @@ if MOCK:
     busy_btn = tk.Button(left, text="Write location: free (toggle)", command=lambda: mock_toggle_write_busy())
     busy_btn.pack(pady=4, fill="x")
 
+if NATIVE:
+    tk.Label(left, text="-- Native sim (real firmware code) --", font=("Consolas", 9), fg="#888").pack(pady=(10, 0))
+    tk.Button(left, text="Simulate Tag Tap", command=lambda: native_simulate_tap()).pack(pady=4, fill="x")
+    scanner_btn = tk.Button(left, text="Scanner: OK (toggle)", command=lambda: native_toggle_scanner())
+    scanner_btn.pack(pady=4, fill="x")
+    busy_btn = tk.Button(left, text="Write location: free (toggle)", command=lambda: native_toggle_write_busy())
+    busy_btn.pack(pady=4, fill="x")
+
 # --- Right pane: live console + raw command backdoor into the firmware ---
 console = tk.Text(right, bg="#111", fg="#ddd", font=("Consolas", 9), wrap="none", state="disabled")
 console.pack(fill="both", expand=True)
@@ -357,5 +504,7 @@ def tick():
 
 tick()
 root.mainloop()
-if not MOCK:
+if NATIVE:
+    native_proc.terminate()
+elif not MOCK:
     ser.close()

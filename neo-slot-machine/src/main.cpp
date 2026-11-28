@@ -4,6 +4,10 @@
 #include <Adafruit_ADS1X15.h>
 #include <Adafruit_PN532.h>
 #include "pins.h"
+#include "gfx_iface.h"
+#include "tag_iface.h"
+#include "scene.h"
+#include "writelib.h"
 
 Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     5 /* DE */, 3 /* VSYNC */, 46 /* HSYNC */, 7 /* PCLK */,
@@ -13,14 +17,55 @@ Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     0 /* hsync_polarity */, 8 /* hsync_front_porch */, 4 /* hsync_pulse_width */, 8 /* hsync_back_porch */,
     0 /* vsync_polarity */, 8 /* vsync_front_porch */, 4 /* vsync_pulse_width */, 8 /* vsync_back_porch */,
     1 /* pclk_active_neg */, 16000000 /* prefer_speed */, false, 0, 0, 800 * 10 /* bounce */);
-Arduino_RGB_Display *gfx = new Arduino_RGB_Display(LCD_W, LCD_H, rgbpanel);
+Arduino_RGB_Display *hwGfx = new Arduino_RGB_Display(LCD_W, LCD_H, rgbpanel);
 
 Adafruit_ADS1115 ads;
 Adafruit_PN532 nfc(-1, -1, &Wire1);
 
-static bool adsOk = false, nfcOk = false;
+// Thin adapter so scene.cpp's drawing code (shared with the native PC
+// simulator, see src/scene.cpp) can draw through the real Arduino_GFX
+// display without depending on that library directly.
+class EspGfxAdapter : public IGfx {
+  Arduino_RGB_Display *g;
+public:
+  explicit EspGfxAdapter(Arduino_RGB_Display *gg) : g(gg) {}
+  void fillScreen(uint16_t c) override { g->fillScreen(c); }
+  void setTextColor(uint16_t c) override { g->setTextColor(c); }
+  void setTextSize(uint8_t s) override { g->setTextSize(s); }
+  void setCursor(int16_t x, int16_t y) override { g->setCursor(x, y); }
+  void print(const char *s) override { g->print(s); }
+  void drawCircle(int16_t x, int16_t y, int16_t r, uint16_t c) override { g->drawCircle(x, y, r, c); }
+  void fillCircle(int16_t x, int16_t y, int16_t r, uint16_t c) override { g->fillCircle(x, y, r, c); }
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override { g->drawFastHLine(x, y, w, c); }
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override { g->drawFastVLine(x, y, h, c); }
+  void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) override { g->fillRect(x, y, w, h, c); }
+};
+static EspGfxAdapter gfxAdapter(hwGfx);
+
+// Thin adapter so writelib.cpp's find-usable-block / tap-counter logic
+// (also shared with the native simulator) can authenticate/read/write
+// through the real PN532 without depending on Adafruit_PN532 directly. The
+// UID must be set (via setUid()) before each use -- it's whichever tag was
+// just detected in loop() below.
+class PN532TagAdapter : public ITag {
+  Adafruit_PN532 *nfc;
+  uint8_t uid[7] = {0};
+  uint8_t len = 0;
+public:
+  explicit PN532TagAdapter(Adafruit_PN532 *n) : nfc(n) {}
+  void setUid(const uint8_t *u, uint8_t l) { memcpy(uid, u, l); len = l; }
+  bool authenticateBlock(int block) override {
+    uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    return nfc->mifareclassic_AuthenticateBlock(uid, len, block, 0, key);
+  }
+  bool readBlock(int block, uint8_t out[16]) override { return nfc->mifareclassic_ReadDataBlock(block, out); }
+  bool writeBlock(int block, const uint8_t data[16]) override {
+    return nfc->mifareclassic_WriteDataBlock(block, const_cast<uint8_t *>(data));
+  }
+};
+static PN532TagAdapter tagAdapter(&nfc);
+
 static String lastUid = "-";
-static const int CX = 400, CY = 290, R = 130;
 
 bool pollJoystickPressed(); // forward decl; defined after setup() below, used by the tag dump to allow abort
 static bool gAbortDump = false;
@@ -30,114 +75,17 @@ static bool gAbortDump = false;
 static uint8_t gCurUid[7];
 static uint8_t gCurUidLen = 0;
 
-// Tap counter test: candidate blocks in sectors 2-3, excluding block 8 (used
-// by the WRITETEST probe) and the sector trailers (11, 15). A block is
-// usable -- either already ours, or free to claim -- whenever its bytes
-// 4-15 are all zero (the shape every write we do leaves behind); the first
-// usable candidate wins, so normal operation always lands on block 9 and
-// only spills over to the next one if something else has written into it.
-static const int COUNTER_CANDIDATES[] = {9, 10, 13, 14};
-static const int N_COUNTER_CANDIDATES = sizeof(COUNTER_CANDIDATES) / sizeof(COUNTER_CANDIDATES[0]);
-static uint32_t gTapCount = 0;
-static bool gWipeArmed = false;
-
-// Surfaces a fault (e.g. "no free write location") to both Serial (as an
-// `ERROR ...` line the dev console highlights) and the LCD status line for a
-// few seconds.
-static String gLastError = "";
-static uint32_t gErrorUntil = 0;
-static void setError(const String &msg); // forward decl; defined after drawStatusLine
-static void drawStatusLine(); // forward decl; defined after drawUid, used by drawStatic
-static void drawClock();      // forward decl; defined after drawStatusLine, used by drawStatic
-
 static void ch422gWrite(uint8_t addr, uint8_t val) {
   Wire.beginTransmission(addr);
   Wire.write(val);
   Wire.endTransmission();
 }
 
-static void drawRing() {
-  gfx->drawCircle(CX, CY, R, RGB565_DARKGREY);
-  gfx->drawFastHLine(CX - R, CY, 2 * R, RGB565_DARKGREY);
-  gfx->drawFastVLine(CX, CY - R, 2 * R, RGB565_DARKGREY);
-}
-
-static void drawStatic() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->setTextColor(RGB565_YELLOW);
-  gfx->setTextSize(6);
-  gfx->setCursor(180, 20);
-  gfx->print("Hello World");
-  gfx->setTextSize(2);
-  gfx->setTextColor(nfcOk ? RGB565_GREEN : RGB565_RED);
-  gfx->setCursor(40, 110);
-  gfx->print(nfcOk ? "PN532 OK" : "PN532 NOT FOUND");
-  gfx->setTextColor(adsOk ? RGB565_GREEN : RGB565_RED);
-  gfx->setCursor(40, 140);
-  gfx->print(adsOk ? "ADS1115 OK" : "ADS1115 NOT FOUND");
-  drawRing();
-  drawStatusLine();
-  drawClock();
-}
-
-static void drawJoy(int x, int y, bool pressed) {
-  static int px = -1, py = -1;
-  if (px >= 0) gfx->fillCircle(px, py, 14, RGB565_BLACK);
-  drawRing();
-  px = CX + constrain(map(x, 0, 26400, -R, R), -R, R);
-  py = CY + constrain(map(y, 0, 26400, -R, R), -R, R);
-  gfx->fillCircle(px, py, 14, pressed ? RGB565_RED : RGB565_CYAN);
-
-  gfx->fillRect(540, 250, 250, 60, RGB565_BLACK);
-  gfx->setTextColor(RGB565_WHITE);
-  gfx->setTextSize(2);
-  gfx->setCursor(540, 250);
-  gfx->printf("X:%5d Y:%5d", x, y);
-  gfx->setCursor(540, 280);
-  gfx->printf("BTN: %s", pressed ? "DOWN" : "up");
-}
-
-static void drawUid(const String &uid) {
-  gfx->fillRect(0, 440, LCD_W, 40, RGB565_BLACK);
-  gfx->setTextColor(RGB565_MAGENTA);
-  gfx->setTextSize(3);
-  gfx->setCursor(40, 445);
-  gfx->print("Tag UID: " + uid);
-}
-
-static void drawStatusLine() {
-  gfx->fillRect(0, 400, LCD_W, 36, RGB565_BLACK);
-  gfx->setTextSize(2);
-  gfx->setCursor(40, 408);
-  if (gLastError.length() && millis() < gErrorUntil) {
-    gfx->setTextColor(RGB565_RED);
-    gfx->print("ERROR: " + gLastError);
-  } else if (gWipeArmed) {
-    gfx->setTextColor(RGB565_ORANGE);
-    gfx->print("WIPE QUEUED: next tap resets counter to 0");
-  } else {
-    gfx->setTextColor(RGB565_CYAN);
-    gfx->printf("Tap count: %lu", (unsigned long)gTapCount);
-  }
-}
-
+// setError() sets state + redraws the status line (shared with the native
+// simulator via scene.cpp) and also logs the error over Serial.
 static void setError(const String &msg) {
-  gLastError = msg;
-  gErrorUntil = millis() + 5000;
   Serial.println("ERROR " + msg);
-  drawStatusLine();
-}
-
-// Shows elapsed time since boot (not wall-clock -- there's no battery-backed
-// RTC on this board, so this resets to 0 on every power cycle).
-static void drawClock() {
-  uint32_t s = millis() / 1000;
-  int hh = s / 3600, mm = (s / 60) % 60, ss = s % 60;
-  gfx->fillRect(590, 15, 200, 26, RGB565_BLACK);
-  gfx->setTextColor(RGB565_WHITE);
-  gfx->setTextSize(2);
-  gfx->setCursor(590, 20);
-  gfx->printf("Uptime %02d:%02d:%02d", hh, mm, ss);
+  sceneSetError(&gfxAdapter, msg.c_str(), millis());
 }
 
 extern byte pn532_packetbuffer[];
@@ -322,27 +270,27 @@ void setup() {
   delay(100);
 
   Serial.println("ch422g written");
-  bool gok = gfx->begin();
+  bool gok = hwGfx->begin();
   Serial.printf("gfx begin=%d heap=%u psram=%u\n", gok, ESP.getFreeHeap(), ESP.getFreePsram());
 
   pinMode(PIN_JOY_SW, INPUT_PULLUP);
-  adsOk = ads.begin(ADS1115_ADDR, &Wire);
-  if (adsOk) ads.setGain(GAIN_ONE);
+  sceneAdsOk = ads.begin(ADS1115_ADDR, &Wire);
+  if (sceneAdsOk) ads.setGain(GAIN_ONE);
 
   Wire1.begin(PIN_NFC_SDA, PIN_NFC_SCL, 100000);
   nfc.begin();
   uint32_t ver = nfc.getFirmwareVersion();
-  nfcOk = ver != 0;
-  if (nfcOk) {
+  sceneNfcOk = ver != 0;
+  if (sceneNfcOk) {
     nfc.SAMConfig();
     Serial.printf("PN532 fw %d.%d\n", (int)((ver >> 16) & 0xFF), (int)((ver >> 8) & 0xFF));
   } else {
     Serial.println("PN532 not found (check I2C DIP switches + wiring)");
   }
-  Serial.printf("ADS1115 %s\n", adsOk ? "ok" : "not found");
+  Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
 
-  drawStatic();
-  drawUid(lastUid);
+  sceneDrawStatic(&gfxAdapter, millis());
+  sceneDrawUid(&gfxAdapter, lastUid.c_str());
   Serial.println("Hello World");
 }
 
@@ -398,76 +346,34 @@ static void writeTest(int block = 8) {
 }
 
 // Generic "data writing library" used by any field that wants exclusive,
-// conflict-safe ownership of a block: tries each candidate in order and
-// returns the first one that's usable (bytes 4-15 all zero -- either
-// already ours, from a prior write in this same shape, or genuinely never
-// written to). Returns -1 if every candidate is occupied by someone else's
-// data, so the caller can surface a clear error instead of corrupting it.
-static int findUsableBlock(const uint8_t *uidIn, uint8_t len, const int *candidates, int n) {
-  uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-  uint8_t uid[7];
-  memcpy(uid, uidIn, len);
-  for (int i = 0; i < n; i++) {
-    int block = candidates[i];
-    if (!nfc.mifareclassic_AuthenticateBlock(uid, len, block, 0, key)) continue;
-    uint8_t d[16];
-    if (!nfc.mifareclassic_ReadDataBlock(block, d)) continue;
-    bool usable = true;
-    for (int k = 4; k < 16; k++) if (d[k] != 0) { usable = false; break; }
-    if (usable) return block;
-  }
-  return -1;
-}
+// conflict-safe ownership of a block (shared with the native simulator via
+// src/writelib.cpp): tries each candidate in order and returns the first one
+// that's usable (bytes 4-15 all zero -- either already ours, from a prior
+// write in this same shape, or genuinely never written to). Returns -1 if
+// every candidate is occupied by someone else's data.
 
 // Runs on every newly-detected tag, before the full dump. Owns only whichever
 // block findUsableBlock() picks from COUNTER_CANDIDATES -- never touches
 // sector 39 or anything else. Normally increments the counter; if a wipe is
 // queued, instead zeros the block and clears the queue (so the wipe consumes
 // exactly one tap). If every candidate is already occupied by foreign data,
-// surfaces an error instead of writing anywhere.
+// or any auth/read/write step fails, surfaces an error instead.
 static void handleTapCounter(const uint8_t *uidIn, uint8_t len) {
-  uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-  uint8_t uid[7];
-  memcpy(uid, uidIn, len);
-  int block = findUsableBlock(uid, len, COUNTER_CANDIDATES, N_COUNTER_CANDIDATES);
-  if (block < 0) {
-    setError("no free slot for tap counter (candidates 9,10,13,14 all in use)");
+  tagAdapter.setUid(uidIn, len);
+  TapResult r = handleTap(&tagAdapter, sceneWipeArmed);
+  if (!r.ok) {
+    setError(r.error);
     return;
   }
-  if (!nfc.mifareclassic_AuthenticateBlock(uid, len, block, 0, key)) {
-    Serial.println("TAPCOUNT auth FAILED");
-    return;
-  }
-  if (gWipeArmed) {
-    uint8_t zero[16] = {0};
-    if (nfc.mifareclassic_WriteDataBlock(block, zero)) {
-      gTapCount = 0;
-      gWipeArmed = false;
-      Serial.printf("WIPE_DONE uid=%s block=%d\n", hexStr(uid, len).c_str(), block);
-    } else {
-      Serial.println("WIPE_DONE write FAILED");
-    }
+  if (r.wiped) {
+    sceneTapCount = 0;
+    sceneWipeArmed = false;
+    Serial.printf("WIPE_DONE uid=%s block=%d\n", hexStr(uidIn, len).c_str(), r.block);
   } else {
-    uint8_t data[16];
-    if (!nfc.mifareclassic_ReadDataBlock(block, data)) {
-      Serial.println("TAPCOUNT read FAILED");
-      return;
-    }
-    // findUsableBlock() already guarantees bytes 4-15 are zero here, so
-    // bytes 0-3 are either our existing count or a fresh zero to start from.
-    uint32_t count = 0;
-    memcpy(&count, data, 4);
-    count++;
-    uint8_t out[16] = {0};
-    memcpy(out, &count, 4);
-    if (nfc.mifareclassic_WriteDataBlock(block, out)) {
-      gTapCount = count;
-      Serial.printf("TAP_COUNT uid=%s n=%lu block=%d\n", hexStr(uid, len).c_str(), (unsigned long)count, block);
-    } else {
-      Serial.println("TAP_COUNT write FAILED");
-    }
+    sceneTapCount = r.count;
+    Serial.printf("TAP_COUNT uid=%s n=%lu block=%d\n", hexStr(uidIn, len).c_str(), (unsigned long)r.count, r.block);
   }
-  drawStatusLine();
+  sceneDrawStatusLine(&gfxAdapter, millis());
 }
 
 // Lines from the PC: "J <x> <y> <btn>" for the virtual joystick,
@@ -490,13 +396,13 @@ static void pollVirtualJoystick() {
       sscanf(line.c_str(), "WRITETEST %d", &block);
       writeTest(block);
     } else if (line == "ARM_WIPE") {
-      gWipeArmed = true;
+      sceneWipeArmed = true;
       Serial.println("WIPE_ARMED");
-      drawStatusLine();
+      sceneDrawStatusLine(&gfxAdapter, millis());
     } else if (line == "DISARM_WIPE") {
-      gWipeArmed = false;
+      sceneWipeArmed = false;
       Serial.println("WIPE_DISARMED");
-      drawStatusLine();
+      sceneDrawStatusLine(&gfxAdapter, millis());
     }
     line = "";
   }
@@ -507,8 +413,8 @@ static void readJoystick(int &x, int &y, bool &pressed) {
     x = virtX; y = virtY; pressed = virtBtn;
     return;
   }
-  x = adsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
-  y = adsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
+  x = sceneAdsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
+  y = sceneAdsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
   pressed = digitalRead(PIN_JOY_SW) == LOW;
 }
 
@@ -530,7 +436,7 @@ void loop() {
     int x, y;
     bool pressed;
     readJoystick(x, y, pressed);
-    drawJoy(x, y, pressed);
+    sceneDrawJoy(&gfxAdapter, x, y, pressed);
     static uint32_t lastLog = 0;
     if (millis() - lastLog > 500) {
       lastLog = millis();
@@ -539,7 +445,7 @@ void loop() {
   }
   if (millis() - lastClock > 1000) {
     lastClock = millis();
-    drawClock();
+    sceneDrawClock(&gfxAdapter, millis());
   }
   // Periodic liveness check so a scanner that stops responding mid-session
   // (as opposed to just "no tag present", which is the normal idle state) is
@@ -547,16 +453,16 @@ void loop() {
   if (millis() - lastHealth > 3000) {
     lastHealth = millis();
     bool ok = nfc.getFirmwareVersion() != 0;
-    if (ok != nfcOk) {
-      nfcOk = ok;
+    if (ok != sceneNfcOk) {
+      sceneNfcOk = ok;
       Serial.println(ok ? "SCANNER_OK" : "SCANNER_FAIL");
       if (!ok) setError("scanner not responding");
-      drawStatic();
-      drawUid(lastUid);
+      sceneDrawStatic(&gfxAdapter, millis());
+      sceneDrawUid(&gfxAdapter, lastUid.c_str());
     }
   }
 
-  if (nfcOk) {
+  if (sceneNfcOk) {
     uint8_t uid[7];
     uint8_t len = 0;
     if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 30)) {
@@ -566,7 +472,7 @@ void loop() {
         lastUid = s;
         handleTapCounter(uid, len);
         dumpTag(uid, len);
-        drawUid(s);
+        sceneDrawUid(&gfxAdapter, s.c_str());
         lastSeen = millis();
       }
     } else if (lastUid != "-" && millis() - lastSeen > 1500) {
