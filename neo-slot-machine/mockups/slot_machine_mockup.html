@@ -770,6 +770,13 @@ function handleBandTap(band) {
   }
   if (appState === STATE.LOGOUT_PENDING) {
     const name = bandDisplayName(currentBand);
+    // Must write the session's final points/lucky-spins back onto the
+    // same physical band that logged in -- a different band tapped here
+    // (someone else's, or a stale/mixed-up read) must not be touched.
+    if (band.id !== currentBand.id) {
+      showNotify(`Wrong NeoBand — tap ${name}'s band to save`, { kind: "error" });
+      return; // stays in LOGOUT_PENDING, no write attempted
+    }
     if (simulateWriteFail) {
       showNotify(`Failed write, please try again ${name}`, { kind: "error" });
       return; // stays in LOGOUT_PENDING for a retry tap
