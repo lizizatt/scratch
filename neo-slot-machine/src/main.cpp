@@ -30,13 +30,23 @@ static bool gAbortDump = false;
 static uint8_t gCurUid[7];
 static uint8_t gCurUidLen = 0;
 
-// Tap counter test: block 9 (sector 2) is our own owned test data, separate
-// from block 8 (used by the WRITETEST probe). Every tap increments it unless
-// a wipe is queued, in which case that tap resets it to 0 and clears the
-// queue instead. Never touches any block we didn't write ourselves.
-static const int COUNTER_BLOCK = 9;
+// Tap counter test: candidate blocks in sectors 2-3, excluding block 8 (used
+// by the WRITETEST probe) and the sector trailers (11, 15). A block is
+// usable -- either already ours, or free to claim -- whenever its bytes
+// 4-15 are all zero (the shape every write we do leaves behind); the first
+// usable candidate wins, so normal operation always lands on block 9 and
+// only spills over to the next one if something else has written into it.
+static const int COUNTER_CANDIDATES[] = {9, 10, 13, 14};
+static const int N_COUNTER_CANDIDATES = sizeof(COUNTER_CANDIDATES) / sizeof(COUNTER_CANDIDATES[0]);
 static uint32_t gTapCount = 0;
 static bool gWipeArmed = false;
+
+// Surfaces a fault (e.g. "no free write location") to both Serial (as an
+// `ERROR ...` line the dev console highlights) and the LCD status line for a
+// few seconds.
+static String gLastError = "";
+static uint32_t gErrorUntil = 0;
+static void setError(const String &msg); // forward decl; defined after drawStatusLine
 static void drawStatusLine(); // forward decl; defined after drawUid, used by drawStatic
 static void drawClock();      // forward decl; defined after drawStatusLine, used by drawStatic
 
@@ -99,13 +109,23 @@ static void drawStatusLine() {
   gfx->fillRect(0, 400, LCD_W, 36, RGB565_BLACK);
   gfx->setTextSize(2);
   gfx->setCursor(40, 408);
-  if (gWipeArmed) {
+  if (gLastError.length() && millis() < gErrorUntil) {
+    gfx->setTextColor(RGB565_RED);
+    gfx->print("ERROR: " + gLastError);
+  } else if (gWipeArmed) {
     gfx->setTextColor(RGB565_ORANGE);
     gfx->print("WIPE QUEUED: next tap resets counter to 0");
   } else {
     gfx->setTextColor(RGB565_CYAN);
     gfx->printf("Tap count: %lu", (unsigned long)gTapCount);
   }
+}
+
+static void setError(const String &msg) {
+  gLastError = msg;
+  gErrorUntil = millis() + 5000;
+  Serial.println("ERROR " + msg);
+  drawStatusLine();
 }
 
 // Shows elapsed time since boot (not wall-clock -- there's no battery-backed
@@ -377,46 +397,72 @@ static void writeTest(int block = 8) {
   Serial.printf("WRITETEST block %d restored to empty: %s\n", block, restoredOk ? "ok" : "FAILED (manual check needed!)");
 }
 
-// Runs on every newly-detected tag, before the full dump. Owns only
-// COUNTER_BLOCK (block 9 / sector 2) -- never touches sector 39 or anything
-// else. Normally increments the counter; if a wipe is queued, instead zeros
-// the block and clears the queue (so the wipe consumes exactly one tap).
+// Generic "data writing library" used by any field that wants exclusive,
+// conflict-safe ownership of a block: tries each candidate in order and
+// returns the first one that's usable (bytes 4-15 all zero -- either
+// already ours, from a prior write in this same shape, or genuinely never
+// written to). Returns -1 if every candidate is occupied by someone else's
+// data, so the caller can surface a clear error instead of corrupting it.
+static int findUsableBlock(const uint8_t *uidIn, uint8_t len, const int *candidates, int n) {
+  uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  uint8_t uid[7];
+  memcpy(uid, uidIn, len);
+  for (int i = 0; i < n; i++) {
+    int block = candidates[i];
+    if (!nfc.mifareclassic_AuthenticateBlock(uid, len, block, 0, key)) continue;
+    uint8_t d[16];
+    if (!nfc.mifareclassic_ReadDataBlock(block, d)) continue;
+    bool usable = true;
+    for (int k = 4; k < 16; k++) if (d[k] != 0) { usable = false; break; }
+    if (usable) return block;
+  }
+  return -1;
+}
+
+// Runs on every newly-detected tag, before the full dump. Owns only whichever
+// block findUsableBlock() picks from COUNTER_CANDIDATES -- never touches
+// sector 39 or anything else. Normally increments the counter; if a wipe is
+// queued, instead zeros the block and clears the queue (so the wipe consumes
+// exactly one tap). If every candidate is already occupied by foreign data,
+// surfaces an error instead of writing anywhere.
 static void handleTapCounter(const uint8_t *uidIn, uint8_t len) {
   uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
   uint8_t uid[7];
   memcpy(uid, uidIn, len);
-  if (!nfc.mifareclassic_AuthenticateBlock(uid, len, COUNTER_BLOCK, 0, key)) {
+  int block = findUsableBlock(uid, len, COUNTER_CANDIDATES, N_COUNTER_CANDIDATES);
+  if (block < 0) {
+    setError("no free slot for tap counter (candidates 9,10,13,14 all in use)");
+    return;
+  }
+  if (!nfc.mifareclassic_AuthenticateBlock(uid, len, block, 0, key)) {
     Serial.println("TAPCOUNT auth FAILED");
     return;
   }
   if (gWipeArmed) {
     uint8_t zero[16] = {0};
-    if (nfc.mifareclassic_WriteDataBlock(COUNTER_BLOCK, zero)) {
+    if (nfc.mifareclassic_WriteDataBlock(block, zero)) {
       gTapCount = 0;
       gWipeArmed = false;
-      Serial.printf("WIPE_DONE uid=%s block=%d\n", hexStr(uid, len, true).c_str(), COUNTER_BLOCK);
+      Serial.printf("WIPE_DONE uid=%s block=%d\n", hexStr(uid, len).c_str(), block);
     } else {
       Serial.println("WIPE_DONE write FAILED");
     }
   } else {
     uint8_t data[16];
-    if (!nfc.mifareclassic_ReadDataBlock(COUNTER_BLOCK, data)) {
+    if (!nfc.mifareclassic_ReadDataBlock(block, data)) {
       Serial.println("TAPCOUNT read FAILED");
       return;
     }
-    // Only trust the block as "our" counter if bytes 4-15 are still zero
-    // (the shape every write from this code leaves behind); otherwise treat
-    // it as uninitialized rather than risk misreading foreign data.
-    bool looksLikeOurs = true;
-    for (int i = 4; i < 16; i++) if (data[i] != 0) looksLikeOurs = false;
+    // findUsableBlock() already guarantees bytes 4-15 are zero here, so
+    // bytes 0-3 are either our existing count or a fresh zero to start from.
     uint32_t count = 0;
-    if (looksLikeOurs) memcpy(&count, data, 4);
+    memcpy(&count, data, 4);
     count++;
     uint8_t out[16] = {0};
     memcpy(out, &count, 4);
-    if (nfc.mifareclassic_WriteDataBlock(COUNTER_BLOCK, out)) {
+    if (nfc.mifareclassic_WriteDataBlock(block, out)) {
       gTapCount = count;
-      Serial.printf("TAP_COUNT uid=%s n=%lu\n", hexStr(uid, len, true).c_str(), (unsigned long)count);
+      Serial.printf("TAP_COUNT uid=%s n=%lu block=%d\n", hexStr(uid, len).c_str(), (unsigned long)count, block);
     } else {
       Serial.println("TAP_COUNT write FAILED");
     }
@@ -477,7 +523,7 @@ bool pollJoystickPressed() {
 }
 
 void loop() {
-  static uint32_t lastJoy = 0, lastSeen = 0, lastClock = 0;
+  static uint32_t lastJoy = 0, lastSeen = 0, lastClock = 0, lastHealth = 0;
   pollVirtualJoystick();
   if (millis() - lastJoy > 60) {
     lastJoy = millis();
@@ -494,6 +540,20 @@ void loop() {
   if (millis() - lastClock > 1000) {
     lastClock = millis();
     drawClock();
+  }
+  // Periodic liveness check so a scanner that stops responding mid-session
+  // (as opposed to just "no tag present", which is the normal idle state) is
+  // detected and surfaced, not silently mistaken for an empty read.
+  if (millis() - lastHealth > 3000) {
+    lastHealth = millis();
+    bool ok = nfc.getFirmwareVersion() != 0;
+    if (ok != nfcOk) {
+      nfcOk = ok;
+      Serial.println(ok ? "SCANNER_OK" : "SCANNER_FAIL");
+      if (!ok) setError("scanner not responding");
+      drawStatic();
+      drawUid(lastUid);
+    }
   }
 
   if (nfcOk) {

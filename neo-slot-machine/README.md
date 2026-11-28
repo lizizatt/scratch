@@ -81,15 +81,40 @@ python tools/virtual_joystick.py COM17
 - **Queue Wipe (next tap)** button sends `ARM_WIPE`. See "Tap counter + wipe queue" below.
 - All non-joystick serial output is appended to `logs/serial.log`; each tag dump is also parsed into a JSON record in `logs/tags.jsonl` (`logs/` is gitignored).
 - Firmware falls back to the real ADS1115/GPIO6 joystick automatically ~1s after the script stops sending.
+- No board handy? Run `python tools/virtual_joystick.py --mock` instead — see "PC-only mock mode" below.
 
-## Tap counter + wipe queue (block 9 test feature)
+## Tap counter + wipe queue (data writing library test feature)
 
-Every tag tap increments a 4-byte counter in block 9 (sector 2) — a block we own exclusively, separate from the `WRITETEST` scratch block 8 and never overlapping sector 39's real NeoBand data. The firmware authenticates block 9 with the default transport key, reads/writes only those 16 bytes, and leaves everything else on the tag untouched.
+Every tag tap increments a 4-byte counter stored on the tag — a block we own exclusively, separate from the `WRITETEST` scratch block 8 and never overlapping sector 39's real NeoBand data. Rather than hardcoding a single block, the firmware's small **data writing library** (`findUsableBlock()` in `src/main.cpp`) searches a candidate list — blocks 9, 10, 13, 14 (sectors 2-3) — in order, authenticates each, and picks the first one whose data bytes are all zero (meaning it's either already ours or genuinely untouched). This avoids ever overwriting data already in use on a tag we don't fully control the layout of. If every candidate is occupied by foreign (non-zero) data, no write happens and an error is surfaced instead (see below).
 
 - The physical LCD shows **"Tap count: N"** above the UID bar in the joystick/idle view.
 - `tools/virtual_joystick.py`'s status panel mirrors the same count plus a queued-action line.
 - Sending `ARM_WIPE` (via the **Queue Wipe (next tap)** button or the raw command box) arms a one-shot reset: the physical screen and the app both switch to **"WIPE QUEUED: next tap resets counter to 0"**, and the *next* tag tapped has its counter zeroed and the queue cleared instead of being incremented — a single tap, then back to normal counting. `DISARM_WIPE` cancels a queued wipe without waiting for a tap.
-- Serial markers: `TAP_COUNT uid=... n=<value>`, `WIPE_ARMED`, `WIPE_DISARMED`, `WIPE_DONE uid=... block=9`.
+- Serial markers: `TAP_COUNT uid=... n=<value>`, `WIPE_ARMED`, `WIPE_DISARMED`, `WIPE_DONE uid=... block=<found>`.
+
+## Error surfacing + scanner health check
+
+Two failure modes get surfaced to both the physical LCD and the dev console, not just silently dropped:
+
+- **No free write location**: if `findUsableBlock()` can't find any usable candidate block (all occupied by foreign data), the firmware prints `ERROR no free slot for tap counter (candidates 9,10,13,14 all in use)` over Serial and shows a red **"ERROR: ..."** banner on the LCD status line for a few seconds, instead of touching the tag.
+- **Scanner not responding**: every 3s the firmware polls `nfc.getFirmwareVersion()` (distinct from "no tag present," which is normal and constant). If the PN532 itself stops answering, it prints `SCANNER_FAIL` (and `SCANNER_OK` when it recovers), surfaces the same red error banner, and the dev console's status panel flips its "Scanner:" line to **FAILING** and turns the whole panel red.
+- Any `ERROR ...` Serial line is picked up generically by `tools/virtual_joystick.py` and shown as a timed red banner in its status panel — new firmware error messages don't need any script changes to show up.
+
+## PC-only mock mode (no board needed)
+
+For UI/fault-state testing without any hardware attached, `tools/virtual_joystick.py` supports a `--mock` flag:
+
+```
+python tools/virtual_joystick.py --mock
+```
+
+This skips opening a real serial port entirely and instead fakes the firmware's wire protocol from button presses, driving the exact same parsing/rendering/logging code paths as a real device. The window title shows **"MOCK (no board)"** and three extra buttons appear:
+
+- **Simulate Tag Tap** — generates a random fake UID and emits a full synthetic tap transcript (`TAG_BEGIN`/.../`TAG_END`), incrementing the mock tap counter (or resolving a queued wipe) exactly like a real tap would.
+- **Scanner: OK/FAILING (toggle)** — flips the mock scanner's health; while FAILING, simulated taps are ignored and the status panel shows the same red "Scanner: FAILING" state a real disconnected/dead PN532 would.
+- **Write location: free/BUSY (toggle)** — flips whether the mock's candidate write blocks are "all occupied"; while BUSY, the next simulated tap emits the same `ERROR no free slot...` line the real write library would send if every candidate block were in foreign use, so you can confirm the red error banner without needing a tag that's actually full.
+
+`Write Test` and `Queue Wipe` also work in mock mode (routed through the same mock responder), so the whole GUI can be exercised end-to-end with no board plugged in.
 
 ## Tag schema analyzer
 
