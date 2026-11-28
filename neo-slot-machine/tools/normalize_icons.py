@@ -41,9 +41,37 @@ HIGH_THRESH = 60.0
 
 # Icon stem -> target RGB to flatten single-color/silhouette artwork to, so
 # it fits the other icons' neon palette. Alpha is preserved untouched.
-RECOLOR_MAP = {
-    "neotropolis": (157, 78, 255),  # vivid violet -- distinct from the other
-                                     # 4 icons' teal/black/yellow/red hues
+# (Superseded for neotropolis/resistance by METALLIC_MAP below, which gives
+# them a shaded gold/silver jackpot look instead of a flat fill.)
+RECOLOR_MAP = {}
+
+# Icon stem -> metallic ramp name. Unlike RECOLOR_MAP's flat single-color
+# fill, this preserves each pixel's *luminance* (so existing shading/line
+# detail in the source art survives) while remapping its hue/brightness
+# onto a metal gradient -- used for the two jackpot icons so they read as
+# "gold" / "silver" trophies rather than a solid color silhouette.
+METALLIC_MAP = {
+    "neotropolis": "gold",
+    "resistance": "silver",
+}
+
+# Each ramp is a list of (position 0..1, RGB) stops, dark shadow -> bright
+# specular highlight, interpolated linearly between stops.
+METALLIC_RAMPS = {
+    "gold": [
+        (0.00, (40, 24, 4)),
+        (0.35, (138, 93, 20)),
+        (0.60, (212, 160, 47)),
+        (0.82, (255, 214, 120)),
+        (1.00, (255, 250, 214)),
+    ],
+    "silver": [
+        (0.00, (24, 27, 31)),
+        (0.35, (90, 98, 108)),
+        (0.60, (162, 170, 180)),
+        (0.82, (216, 222, 230)),
+        (1.00, (255, 255, 255)),
+    ],
 }
 
 
@@ -108,6 +136,50 @@ def recolor(im, rgb):
     return im
 
 
+def _ramp_color(ramp, t):
+    """Linearly interpolate an RGB color from a (position, rgb) stop list."""
+    if t <= ramp[0][0]:
+        return ramp[0][1]
+    if t >= ramp[-1][0]:
+        return ramp[-1][1]
+    for (p0, c0), (p1, c1) in zip(ramp, ramp[1:]):
+        if p0 <= t <= p1:
+            f = (t - p0) / (p1 - p0) if p1 > p0 else 0.0
+            return tuple(round(c0[i] + (c1[i] - c0[i]) * f) for i in range(3))
+    return ramp[-1][1]
+
+
+def metallic_recolor(im, ramp_name):
+    """Remap this icon onto a metal gradient (e.g. gold/silver) by luminance
+    rather than flattening to one flat color, so existing shading/line
+    detail in the source art (e.g. a two-tone logo) survives as highlights
+    and shadows on the metal instead of being erased."""
+    ramp = METALLIC_RAMPS[ramp_name]
+    w, h = im.size
+    px = im.load()
+    # Normalize luminance against the opaque pixels' own min/max so the
+    # full dark->bright ramp gets used even if the source art is low
+    # contrast (e.g. mostly one mid-tone color).
+    lums = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a > 10:
+                lums.append(0.299 * r + 0.587 * g + 0.114 * b)
+    lo, hi = (min(lums), max(lums)) if lums else (0, 255)
+    span = max(1e-6, hi - lo)
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a <= 10:
+                continue
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            t = (lum - lo) / span
+            nr, ng, nb = _ramp_color(ramp, t)
+            px[x, y] = (nr, ng, nb, a)
+    return im
+
+
 def crop_and_pad(im, pad, size):
     bbox = im.getbbox()  # relies on alpha channel for transparent bounds
     if bbox:
@@ -131,8 +203,11 @@ def process_one(path: pathlib.Path, size: int, pad: int) -> pathlib.Path:
     if not has_real_alpha(im):
         bg = detect_background(im)
         im = dechroma(im, bg)
+    metallic_ramp = METALLIC_MAP.get(path.stem)
     recolor_rgb = RECOLOR_MAP.get(path.stem)
-    if recolor_rgb:
+    if metallic_ramp:
+        im = metallic_recolor(im, metallic_ramp)
+    elif recolor_rgb:
         im = recolor(im, recolor_rgb)
     im = crop_and_pad(im, pad, size)
     out_path = OUT_DIR / (path.stem + ".png")

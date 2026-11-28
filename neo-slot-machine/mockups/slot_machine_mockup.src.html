@@ -176,11 +176,11 @@ const W = canvas.width, H = canvas.height;
 
 // ---- Layout ----
 const REEL_COUNT = 3;
-const REEL_MARGIN = 24;
-const REEL_GAP = 14;
+const REEL_MARGIN = 8;
+const REEL_GAP = 6;
 const REEL_W = (W - REEL_MARGIN * 2 - REEL_GAP * (REEL_COUNT - 1)) / REEL_COUNT;
-const REEL_TOP = 30;
-const REEL_H = H - REEL_TOP - 30;
+const REEL_TOP = 6;
+const REEL_H = H - REEL_TOP - 6;
 const VISIBLE_HALF_ROWS = 2; // draw +/- this many extra rows beyond center for wraparound
 
 // ---- Load icons ----
@@ -280,7 +280,7 @@ function drawReel(reel, x, spinBlur) {
     const iconIdx = reel.iconAt(r);
     const img = images[ICON_NAMES[iconIdx]];
     if (!img || !img.complete || !img.naturalWidth) continue;
-    const size = REEL_W * 0.62;
+    const size = REEL_W * 0.8;
 
     // Slice the icon into horizontal strips and project each strip's
     // *own* position on the drum independently, so the sprite itself
@@ -332,6 +332,46 @@ function drawReel(reel, x, spinBlur) {
   ctx.restore();
 }
 
+// Fluted/grooved metal ridges running across the full width of the drum,
+// independent of which icons are on it -- these represent the physical
+// surface of the cylinder itself (like ribs on a real slot-machine reel
+// drum), not the artwork. Spaced much finer than one icon cell and tied to
+// the same reel.position, so they continuously scroll with the spin and
+// bow along the same curvature as the icons, selling the "this is a solid
+// rotating cylinder" illusion even where there's no icon detail to curve.
+const RIDGE_SPACING = 0.16; // in reel cell units
+function drawDrumRidges(reel, x) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
+  ctx.clip();
+  ctx.globalCompositeOperation = "overlay";
+
+  const centerX = x + REEL_W / 2;
+  const centerY = REEL_TOP + REEL_H / 2;
+  const maxOffset = VISIBLE_HALF_ROWS + 1.2;
+  const basePos = reel.position / RIDGE_SPACING;
+  const baseFloor = Math.floor(basePos);
+  const span = Math.ceil(maxOffset / RIDGE_SPACING) + 1;
+
+  for (let k = -span; k <= span; k++) {
+    const offsetCells = (baseFloor + k - basePos) * RIDGE_SPACING;
+    if (Math.abs(offsetCells) > maxOffset) continue;
+    const p = projectRow(offsetCells);
+    const y = centerY + p.screenY;
+    const halfW = (REEL_W / 2) * Math.max(0.05, p.scaleX);
+    // Each ridge is a bright highlight band immediately followed by a
+    // thin dark groove shadow, like light catching the edge of a flute.
+    const shade = Math.max(0, p.scaleY);
+    const thickness = Math.max(0.5, 1.6 * shade);
+    ctx.fillStyle = `rgba(255,255,255,${(0.22 * shade).toFixed(3)})`;
+    ctx.fillRect(centerX - halfW, y - thickness, halfW * 2, thickness);
+    ctx.fillStyle = `rgba(0,0,0,${(0.28 * shade).toFixed(3)})`;
+    ctx.fillRect(centerX - halfW, y, halfW * 2, Math.max(0.5, thickness * 0.65));
+  }
+  ctx.restore();
+}
+
 function drawReelOverlays(x) {
   // Vignette: the drum curving away from the viewer at the top/bottom of
   // the window, independent of any single icon's own shading.
@@ -369,6 +409,7 @@ function drawFrame() {
     const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
     const spinBlur = reels[i].spinning ? Math.min(1, reels[i].velocity / 18) : 0;
     drawReel(reels[i], x, spinBlur);
+    drawDrumRidges(reels[i], x);
     drawReelOverlays(x);
   }
 

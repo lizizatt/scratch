@@ -166,7 +166,7 @@ Open `mockups/slot_machine_mockup.html` directly in a browser. Edit `slot_machin
 
 The icon images themselves are texture-mapped onto the cylindrical drum: each icon is sliced into 14 horizontal strips and every strip is projected onto its own point on the curve, so an icon visibly bends top-to-bottom instead of being scaled as one flat rectangle.
 
-Landing 3-of-a-kind pays out a tiered win — **Neotropolis** (violet) is the **gold JACKPOT** (250 pts), **Resistance** is the **silver SECONDARY JACKPOT** (50 pts), and matching any of the 3 corp icons (reboot/helix/endline) is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). Each spin's outcome tier is rolled directly against a designed probability table (`SPIN_ODDS`), not derived from reel symbol frequency — with only 5 icons, deriving a 1-in-250 jackpot via independent-reel-match math would require per-icon weights that can't coexist with the other tiers' targets (their implied probabilities would sum past 1). Designed odds:
+Landing 3-of-a-kind pays out a tiered win — **Neotropolis** is the **gold JACKPOT** (250 pts), **Resistance** is the **silver SECONDARY JACKPOT** (50 pts), and matching any of the 3 corp icons (reboot/helix/endline) is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). Each spin's outcome tier is rolled directly against a designed probability table (`SPIN_ODDS`), not derived from reel symbol frequency — with only 5 icons, deriving a 1-in-250 jackpot via independent-reel-match math would require per-icon weights that can't coexist with the other tiers' targets (their implied probabilities would sum past 1). Designed odds:
 
 | Outcome | Normal mode | Lucky Mode |
 |---|---|---|
