@@ -2,8 +2,12 @@
 <!--
   Slot machine UI first pass — standalone browser mockup, not wired into
   the firmware yet. Renders 3 reel columns on an HTML canvas with a
-  "cylindrical wheel" illusion (vertical foreshortening + per-row shading)
-  and a classic staggered spin-and-stop.
+  "cylindrical wheel" illusion: each icon is sliced into horizontal strips
+  and every strip is independently projected onto a simulated rotating
+  drum (so the icon itself visibly curves/foreshortens top-to-bottom,
+  like a texture wrapped onto a cylinder, not just a flat scaled sprite),
+  plus a vignette, a moving glass-gloss sweep, and a classic staggered
+  spin-and-stop.
 
   Open directly in a browser (file://) — no build step, no server needed.
   Icons are loaded from ../assets/icons/*.png (normalized, transparent PNGs).
@@ -41,7 +45,9 @@
   button:active { transform: translateY(3px); box-shadow: 0 1px 0 #0e7d66; }
   button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
   #status { min-height: 22px; font-size: 14px; color: #8fa6b8; letter-spacing: 1px; }
-  #status.win { color: #ffd34d; font-weight: 700; }
+  #status.win { color: #35e6c0; font-weight: 700; }
+  #status.jackpot { color: #ffd34d; font-weight: 700; text-shadow: 0 0 10px rgba(255,211,77,0.8); }
+  #status.silver-jackpot { color: #e4e9f0; font-weight: 700; text-shadow: 0 0 10px rgba(200,210,224,0.8); }
 </style>
 </head>
 <body>
@@ -63,6 +69,29 @@ const ICON_NAMES = ["reboot", "resistance", "helix", "endline", "neotropolis"];
 // /*__ICON_DATA__*/ is replaced by tools/build_slot_mockup.py.
 const ICON_DATA = {/*__ICON_DATA__*/};
 
+// Jackpot tiers: landing 3-of-a-kind on these icons is a bigger win than an
+// ordinary match, with its own color/flash/status text. Everything else
+// that isn't listed here is a normal win.
+const JACKPOT_TIERS = {
+  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77" },   // gold
+  resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235" }, // silver
+};
+
+// Relative weight of each icon appearing on the reel strip / as a spin
+// result -- jackpot symbols are rarer, like a classic machine's cherries
+// vs. its top-pay symbol.
+const ICON_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 1 : 5);
+
+function weightedRandomIndex() {
+  const total = ICON_WEIGHTS.reduce((a, b) => a + b, 0);
+  let roll = Math.random() * total;
+  for (let i = 0; i < ICON_WEIGHTS.length; i++) {
+    roll -= ICON_WEIGHTS[i];
+    if (roll <= 0) return i;
+  }
+  return ICON_WEIGHTS.length - 1;
+}
+
 const canvas = document.getElementById("reels");
 const ctx = canvas.getContext("2d");
 const W = canvas.width, H = canvas.height;
@@ -74,7 +103,6 @@ const REEL_GAP = 14;
 const REEL_W = (W - REEL_MARGIN * 2 - REEL_GAP * (REEL_COUNT - 1)) / REEL_COUNT;
 const REEL_TOP = 30;
 const REEL_H = H - REEL_TOP - 30;
-const CELL_H = 120;          // one icon's "slot" height along the drum
 const VISIBLE_HALF_ROWS = 2; // draw +/- this many extra rows beyond center for wraparound
 
 // ---- Load icons ----
@@ -95,7 +123,7 @@ function loadImages(onDone) {
 // "position" (in cell units) that increases while spinning.
 function randomStrip(len) {
   const strip = [];
-  for (let i = 0; i < len; i++) strip.push(Math.floor(Math.random() * ICON_NAMES.length));
+  for (let i = 0; i < len; i++) strip.push(weightedRandomIndex());
   return strip;
 }
 
@@ -134,20 +162,30 @@ const reels = [];
 for (let i = 0; i < REEL_COUNT; i++) reels.push(new Reel(16));
 
 // ---- Cylindrical drum projection ----
-// Map a row's signed distance from center (in cell units) to a vertical
-// screen offset, a Y-scale, and a brightness, as if icons sit on the
-// inside of a rotating drum viewed face-on with slight perspective.
-const DRUM_MAX_ANGLE = 62; // degrees from center to the edge of the visible window
+// Map a *point* on the drum (signed distance from center, in cell units)
+// to a vertical screen offset, a Y-scale, and a brightness, as if that
+// point sits on the inside of a rotating cylinder viewed face-on with
+// slight perspective. Icons are sliced into strips below so this gets
+// applied per-strip -- the icon artwork itself visibly curves, instead of
+// the whole icon just being scaled as one flat rectangle.
+const DRUM_MAX_ANGLE = 68; // degrees from center to the edge of the visible window
 function projectRow(offsetCells) {
-  const t = Math.max(-1, Math.min(1, offsetCells / VISIBLE_HALF_ROWS));
+  const t = Math.max(-1.15, Math.min(1.15, offsetCells / VISIBLE_HALF_ROWS));
   const angle = t * DRUM_MAX_ANGLE * Math.PI / 180;
   const screenY = Math.sin(angle) * (REEL_H / 2);
-  const scaleY = Math.cos(angle);          // foreshortening near top/bottom
-  const brightness = 0.35 + 0.65 * scaleY; // darker toward the curve's edge
-  return { screenY, scaleY, brightness };
+  const scaleY = Math.cos(angle);            // foreshortening near top/bottom
+  const scaleX = 0.72 + 0.28 * Math.max(0, scaleY); // narrows slightly off-center, like curving away
+  const brightness = 0.3 + 0.95 * Math.max(0, scaleY); // a bright highlight band right at center, darker at the curve's edge
+  return { screenY, scaleY, scaleX, brightness };
 }
 
-function drawReel(reel, x) {
+// How many horizontal strips each icon is sliced into for the cylindrical
+// texture-wrap effect, and how much of one reel "cell" (in the same units
+// as Reel.position) the icon's full height maps onto.
+const ICON_SLICES = 14;
+const ICON_ANGULAR_SPAN = 0.78;
+
+function drawReel(reel, x, spinBlur) {
   ctx.save();
   // Clip to this reel's window so icons don't bleed outside it.
   ctx.beginPath();
@@ -161,21 +199,90 @@ function drawReel(reel, x) {
   for (let r = -VISIBLE_HALF_ROWS - 1; r <= VISIBLE_HALF_ROWS + 1; r++) {
     const offsetCells = r - frac;
     if (Math.abs(offsetCells) > VISIBLE_HALF_ROWS + 1) continue;
-    const { screenY, scaleY, brightness } = projectRow(offsetCells);
     const iconIdx = reel.iconAt(r);
     const img = images[ICON_NAMES[iconIdx]];
+    if (!img || !img.complete || !img.naturalWidth) continue;
     const size = REEL_W * 0.62;
-    const drawH = size * Math.max(0.08, Math.abs(scaleY));
-    const cy = centerY + screenY;
 
-    ctx.save();
-    ctx.globalAlpha = Math.max(0.15, Math.abs(scaleY));
-    ctx.filter = `brightness(${brightness})`;
-    if (img && img.complete && img.naturalWidth) {
-      ctx.drawImage(img, centerX - size / 2, cy - drawH / 2, size, drawH);
+    // Slice the icon into horizontal strips and project each strip's
+    // *own* position on the drum independently, so the sprite itself
+    // bends across the curve instead of just being squashed as a whole.
+    for (let s = 0; s < ICON_SLICES; s++) {
+      const fracTop = s / ICON_SLICES;
+      const fracBottom = (s + 1) / ICON_SLICES;
+      const offTop = offsetCells + (fracTop - 0.5) * ICON_ANGULAR_SPAN;
+      const offBottom = offsetCells + (fracBottom - 0.5) * ICON_ANGULAR_SPAN;
+      const offMid = (offTop + offBottom) / 2;
+      if (Math.min(offTop, offBottom) > VISIBLE_HALF_ROWS + 1.2 ||
+          Math.max(offTop, offBottom) < -VISIBLE_HALF_ROWS - 1.2) continue;
+
+      const pTop = projectRow(offTop);
+      const pBottom = projectRow(offBottom);
+      const pMid = projectRow(offMid);
+
+      const dstYTop = centerY + pTop.screenY;
+      const dstYBottom = centerY + pBottom.screenY;
+      const dstH = Math.abs(dstYBottom - dstYTop) + 0.75; // +epsilon avoids seam gaps
+      const dstTop = Math.min(dstYTop, dstYBottom);
+      const dstW = size * Math.max(0.05, pMid.scaleX);
+
+      const srcY = fracTop * img.naturalHeight;
+      const srcH = (fracBottom - fracTop) * img.naturalHeight;
+
+      let alpha = Math.max(0.12, Math.abs(pMid.scaleY));
+      let blurH = dstH;
+      let blurTop = dstTop;
+      if (spinBlur > 0) {
+        // Stretch + fade while spinning fast, to read as motion blur.
+        const stretch = 1 + spinBlur * 1.6;
+        blurH = dstH * stretch;
+        blurTop = dstTop - (blurH - dstH) / 2;
+        alpha *= 1 / stretch;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.filter = `brightness(${pMid.brightness.toFixed(2)})`;
+      ctx.drawImage(
+        img,
+        0, srcY, img.naturalWidth, srcH,
+        centerX - dstW / 2, blurTop, dstW, blurH
+      );
+      ctx.restore();
     }
-    ctx.restore();
   }
+  ctx.restore();
+}
+
+// Slow continuous sweep used for the glossy "glass over a cylinder"
+// highlight band drawn over every reel.
+let glossPhase = 0;
+
+function drawReelOverlays(x) {
+  // Vignette: the drum curving away from the viewer at the top/bottom of
+  // the window, independent of any single icon's own shading.
+  const vgrad = ctx.createLinearGradient(0, REEL_TOP, 0, REEL_TOP + REEL_H);
+  vgrad.addColorStop(0, "rgba(0,0,0,0.75)");
+  vgrad.addColorStop(0.28, "rgba(0,0,0,0.12)");
+  vgrad.addColorStop(0.5, "rgba(0,0,0,0)");
+  vgrad.addColorStop(0.72, "rgba(0,0,0,0.12)");
+  vgrad.addColorStop(1, "rgba(0,0,0,0.75)");
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
+  ctx.clip();
+  ctx.fillStyle = vgrad;
+  ctx.fillRect(x, REEL_TOP, REEL_W, REEL_H);
+
+  // Glass gloss sweep: a soft diagonal highlight drifting across the
+  // reel, like light sliding over a curved glass/metal surface.
+  const sweepX = x + ((glossPhase % 1) * (REEL_W * 2.4)) - REEL_W * 0.7;
+  const sgrad = ctx.createLinearGradient(sweepX, 0, sweepX + REEL_W * 0.55, 0);
+  sgrad.addColorStop(0, "rgba(255,255,255,0)");
+  sgrad.addColorStop(0.5, "rgba(255,255,255,0.14)");
+  sgrad.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = sgrad;
+  ctx.fillRect(x, REEL_TOP, REEL_W, REEL_H);
   ctx.restore();
 }
 
@@ -196,13 +303,15 @@ function drawFrame() {
 
   for (let i = 0; i < REEL_COUNT; i++) {
     const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
-    drawReel(reels[i], x);
+    const spinBlur = reels[i].spinning ? Math.min(1, reels[i].velocity / 18) : 0;
+    drawReel(reels[i], x, spinBlur);
+    drawReelOverlays(x);
   }
 
   // Payline across the center row.
   const payY = REEL_TOP + REEL_H / 2;
   ctx.save();
-  ctx.strokeStyle = winFlash > 0 ? "#ffd34d" : "rgba(53, 230, 192, 0.55)";
+  ctx.strokeStyle = winFlash > 0 ? `rgb(${winColor})` : "rgba(53, 230, 192, 0.55)";
   ctx.lineWidth = winFlash > 0 ? 4 : 2;
   ctx.setLineDash(winFlash > 0 ? [] : [6, 6]);
   ctx.beginPath();
@@ -225,7 +334,7 @@ function drawFrame() {
   if (winFlash > 0) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.35, winFlash);
-    ctx.fillStyle = "#ffd34d";
+    ctx.fillStyle = `rgb(${winColor})`;
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
   }
@@ -245,7 +354,9 @@ function roundRect(c, x, y, w, h, r) {
 const spinBtn = document.getElementById("spinBtn");
 const statusEl = document.getElementById("status");
 let winFlash = 0;
+let winColor = "53,230,192";
 let anySpinning = false;
+let forcedChosen = null; // set via window.debugForceResult() for QA
 
 function startSpin() {
   if (anySpinning) return;
@@ -255,7 +366,8 @@ function startSpin() {
   statusEl.className = "";
   spinBtn.disabled = true;
 
-  const chosen = reels.map(() => Math.floor(Math.random() * ICON_NAMES.length));
+  const chosen = forcedChosen || reels.map(() => weightedRandomIndex());
+  forcedChosen = null;
 
   reels.forEach((reel, i) => {
     reel.spinning = true;
@@ -280,9 +392,17 @@ function startSpin() {
     anySpinning = false;
     spinBtn.disabled = false;
     const allSame = chosen.every(v => v === chosen[0]);
-    if (allSame) {
+    const matchedName = ICON_NAMES[chosen[0]];
+    const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
+    if (allSame && tier) {
       winFlash = 1;
-      statusEl.textContent = `WIN! Three ${ICON_NAMES[chosen[0]]} in a row`;
+      winColor = tier.flashColor;
+      statusEl.textContent = `${tier.label}! Three ${matchedName} in a row`;
+      statusEl.className = tier.className;
+    } else if (allSame) {
+      winFlash = 1;
+      winColor = "53,230,192";
+      statusEl.textContent = `WIN! Three ${matchedName} in a row`;
       statusEl.className = "win";
     } else {
       statusEl.textContent = "Try again";
@@ -292,12 +412,21 @@ function startSpin() {
 }
 spinBtn.addEventListener("click", startSpin);
 
+// QA/demo hook: force the next spin's result without waiting on RNG, e.g.
+// from the devtools console: debugForceResult("neotropolis")
+window.debugForceResult = function (iconName) {
+  const idx = ICON_NAMES.indexOf(iconName);
+  if (idx < 0) { console.warn("Unknown icon", iconName, ICON_NAMES); return; }
+  forcedChosen = [idx, idx, idx];
+};
+
 // ---- Animation loop ----
 let lastT = performance.now();
 function tick(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   reels.forEach(r => r.update(dt));
+  glossPhase += dt * 0.12;
   if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * 0.6);
   drawFrame();
   requestAnimationFrame(tick);
