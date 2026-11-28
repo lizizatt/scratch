@@ -145,7 +145,7 @@ This spawns `neoband_sim.exe`, drives its stdin with the same joystick/button co
 
 Note: this intentionally broadens one behavior from the original firmware as part of unifying the write path — `handleTap()` in `writelib.cpp` now surfaces a red `ERROR` banner for *any* write failure (auth/read/write failed, not just "no free slot"), where the original `main.cpp` only did this for the no-free-slot case.
 
-## Slot wheel icons + UI mockup (first pass, not wired into firmware yet)
+## Slot wheel icons + UI mockup (full NeoBand login/play/logout loop, not wired into firmware yet)
 
 `assets/icons_raw/` holds the source art for the slot wheel symbols as provided (mixed webp/png/jpg, solid black or white backgrounds, no alpha). `tools/normalize_icons.py` chroma-keys each one to a transparent background (detects the background color per-image, then un-premultiplies anti-aliased edge pixels so no color fringe is left behind), crops to content, pads to a square, and resizes to a consistent size, writing clean RGBA PNGs to `assets/icons/`:
 
@@ -166,16 +166,30 @@ Open `mockups/slot_machine_mockup.html` directly in a browser. Edit `slot_machin
 
 The icon images themselves are texture-mapped onto the cylindrical drum: each icon is sliced into 14 horizontal strips and every strip is projected onto its own point on the curve, so an icon visibly bends top-to-bottom instead of being scaled as one flat rectangle.
 
-Landing 3-of-a-kind pays out a tiered win — **Neotropolis** is the **gold JACKPOT** (250 pts), **Resistance** is the **silver SECONDARY JACKPOT** (50 pts), and matching any of the 3 corp icons (reboot/helix/endline) is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). Each spin's outcome tier is rolled directly against a designed probability table (`SPIN_ODDS`), not derived from reel symbol frequency — with only 5 icons, deriving a 1-in-250 jackpot via independent-reel-match math would require per-icon weights that can't coexist with the other tiers' targets (their implied probabilities would sum past 1). Designed odds:
+### The full UX loop
 
-| Outcome | Normal mode | Lucky Mode |
+The reels/cabinet never jump or resize for any of this — only semi-transparent overlay panels appear and disappear on top of the same canvas, matching how the physical screen would behave:
+
+0. **Idle**: reels sit static with an instructional overlay ("Tap NeoBand to log in. Joystick down to spin. Joystick up then tap your NeoBand to sign out."). Every ~30s, and on a joystick-down press while idle, the reels run a purely decorative spin that always lands one of the 3 corp icons (never a jackpot, no score, no popup) so the cabinet never looks frozen.
+1. **Tap a NeoBand**: a popup reads "The Dame welcomes &lt;Name&gt;" (or `???!` for an unreadable/corrupt band) for ~2.8s, then a score tab slides into the bottom of the screen showing the band's name, point total, and banked lucky-spin count.
+2. **Joystick down** spins for real and locks out further input until it resolves. A win shows a gold, WoW-style "loot toast" (distinct from the ordinary popup style) instead of a status line. Whenever the logged-in band has lucky spins banked, the cabinet border glows gold and that spin rolls against the boosted lucky odds table, consuming one banked spin regardless of outcome.
+3. **Joystick up** prompts a persistent "Tap your NeoBand to save your winnings, &lt;Name&gt;" popup (the lucky border turns off here even if spins remain) and locks out spinning until the band is tapped again.
+4. **Tap to confirm**: normally shows "Farewell &lt;Name&gt;!" and returns to idle. If the **WRITE FAIL** toggle is on, it instead shows "Failed write, please try again &lt;Name&gt;" and stays in the logout-pending state for a retry tap.
+
+Each mock NeoBand (Alice/Helix, Bram/Reboot, Cass/Endline, plus an "unknown/corrupt" band) keeps its own running points + lucky-spin totals in memory for the whole browser session, so repeated taps on the same band persist state the way the physical tag would. **WIPE ALL BAND DATA** clears that in-memory store for testing. All of the old manual SPIN / LUCKY MODE / RESET SCORE buttons have been replaced by these simulated-input controls (NeoBand tap buttons, joystick down/up buttons, write-fail + wipe-bands dev toggles).
+
+Landing 3-of-a-kind pays out a tiered win — **Neotropolis** is the **gold JACKPOT** (250 pts + 3 lucky spins), **Resistance** is the **silver SECONDARY JACKPOT** (50 pts + 1 lucky spin), and matching any of the 3 corp icons (reboot/helix/endline) is a normal win worth **25 pts** if it's the logged-in band's own corp or **10 pts** otherwise (which corp lands is always uniform-random regardless of the player's corp — the point value is just a post-hoc comparison). Each spin's outcome tier is rolled directly against a designed probability table (`SPIN_ODDS`), not derived from reel symbol frequency — with only 5 icons, deriving a 1-in-250 jackpot via independent-reel-match math would require per-icon weights that can't coexist with the other tiers' targets (their implied probabilities would sum past 1). Designed odds:
+
+| Outcome | Normal spin | Lucky spin (consumes 1 banked lucky spin) |
 |---|---|---|
 | Gold jackpot (neotropolis) | 1 in 250 | 1 in 25 |
 | Silver jackpot (resistance) | 1 in 50 | 1 in 5 |
-| Normal win (any corp match) | 1 in 10 | guaranteed floor — always at least a win |
+| Corp match (own corp 25 pts / other corp 10 pts) | 1 in 10 | guaranteed floor — always at least a corp match |
 | No win | remainder | never |
 
-The **Lucky Mode** button applies the right-hand column above (lights the cabinet border gold while active) — every spin while it's on wins at least a normal corp match, with a chance to upgrade to either jackpot. `window.debugForceResult("neotropolis" | "resistance" | <other icon name>)` in the browser devtools console forces the next spin's result deterministically, for testing a specific tier without waiting on RNG.
+`window.debugForceResult("neotropolis" | "resistance" | <other icon name>)` in the browser devtools console forces the next *scored* spin's result deterministically, for testing a specific tier without waiting on RNG. `window.debugGrantLucky(n)` adds `n` lucky spins to the currently logged-in band, for testing the lucky-border visual and lucky odds without needing to land a jackpot first.
+
+**Known simplifications / assumptions** (prototype only, not specified by the design doc): the mock "write" is always live/in-memory as you play — toggling **WRITE FAIL** only blocks the logout transition and shows the retry message, it doesn't roll back or buffer anything already earned that session. The unknown/corrupt band's `???!` display text and the exact ~2.8s greeting delay before the score tab appears are both implementation choices, not user-specified values.
 
 ### Reward curve / odds simulator
 

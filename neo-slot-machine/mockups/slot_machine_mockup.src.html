@@ -1,15 +1,20 @@
 <!DOCTYPE html>
 <!--
-  Slot machine UI first pass — standalone browser mockup, not wired into
+  Slot machine UI mockup — standalone browser prototype, not wired into
   the firmware yet. Renders 3 reel columns on an HTML canvas with a
-  "cylindrical wheel" illusion: each icon is sliced into horizontal strips
-  and every strip is independently projected onto a simulated rotating
-  drum (so the icon itself visibly curves/foreshortens top-to-bottom,
-  like a texture wrapped onto a cylinder, not just a flat scaled sprite),
-  plus a vignette and a classic staggered spin-and-stop. A "Lucky Mode"
-  toggle lights the cabinet border gold and heavily boosts jackpot odds,
-  and a running score is kept (10 / 50 / 100 points for a normal / silver
-  / gold match).
+  "cylindrical wheel" illusion (see drawReel/drawDrumRidges below), plus
+  the full login/play/logout UX loop driven by simulated NeoBand taps and
+  joystick buttons (no real hardware in a browser):
+    0. Idle: reels sit static/occasionally auto-spin, instructional
+       overlay shown, waiting for a NeoBand tap.
+    1. Tap -> greeting popup -> score tab appears (logged in).
+    2. Joystick-down spins (locks input until it resolves); wins show a
+       gold "loot toast" distinct from ordinary status popups. Lucky Mode
+       visuals (gold border) are shown whenever the band has lucky spins
+       banked, and one is consumed on every spin while logged in.
+    3. Joystick-up prompts "tap to save"; tapping completes the write
+       (or shows a retryable failure if "write fail" fault injection is
+       on) and returns to idle with a farewell popup.
 
   Open directly in a browser (file://) — no build step, no server needed.
   Icons are loaded from ../assets/icons/*.png (normalized, transparent PNGs).
@@ -17,7 +22,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Neo Slot Machine — UI mockup (first pass)</title>
+<title>Neo Slot Machine — UI mockup</title>
 <style>
   html, body {
     margin: 0; height: 100%;
@@ -32,6 +37,7 @@
     color: #35e6c0; text-transform: uppercase; margin: 0 0 14px;
   }
   canvas {
+    display: block;
     background: #05070a;
     border-radius: 18px;
     box-shadow: 0 0 0 3px #1c232c, 0 0 40px rgba(53, 230, 192, 0.25), inset 0 0 60px rgba(0,0,0,0.6);
@@ -40,49 +46,126 @@
   canvas.lucky {
     box-shadow: 0 0 0 3px #ffd34d, 0 0 55px rgba(255, 211, 77, 0.65), inset 0 0 60px rgba(0,0,0,0.6);
   }
-  #controls { margin-top: 18px; display: flex; gap: 14px; justify-content: center; align-items: center; }
+
+  /* The canvas + all overlay layers share one positioning context so the
+     reels never have to move/resize for any UI state -- only semi
+     transparent panels appear/disappear on top of them. */
+  #stage { position: relative; }
+
+  #idleOverlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 20px; box-sizing: border-box;
+    background: rgba(5, 7, 10, 0.55); border-radius: 18px;
+    color: #9fd8ff; font-size: 14px; line-height: 1.7; letter-spacing: 0.5px;
+    pointer-events: none;
+  }
+
+  #notify {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%) translateY(-8px);
+    max-width: 88%; padding: 10px 18px; border-radius: 10px; text-align: center;
+    background: rgba(8, 12, 18, 0.92); border: 1px solid #2c3a48;
+    color: #cfe8ff; font-size: 13px; font-weight: 600; letter-spacing: 0.5px;
+    opacity: 0; pointer-events: none; transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  #notify.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #notify.error { border-color: #ff6b6b; color: #ffb3b3; }
+  #notify.prompt { border-color: #35e6c0; color: #c8fff1; }
+
+  /* "Loot toast" for score gains -- deliberately styled unlike #notify
+     (gold trophy card, floats up) so a win reads as a reward, not just
+     another status message. */
+  #loot {
+    position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%) translateY(10px);
+    padding: 8px 20px; border-radius: 10px; text-align: center; min-width: 90px;
+    background: linear-gradient(180deg, #2a2108, #140f03);
+    border: 1px solid #ffd34d; box-shadow: 0 0 18px rgba(255, 211, 77, 0.5);
+    opacity: 0; pointer-events: none; transition: opacity 0.3s ease, transform 1.6s ease;
+  }
+  #loot.show { opacity: 1; transform: translateX(-50%) translateY(-34px); }
+  #lootMain { color: #ffd34d; font-size: 20px; font-weight: 800; text-shadow: 0 0 10px rgba(255,211,77,0.8); }
+  #lootSub { color: #ffe9ad; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; margin-top: 2px; }
+
+  #scoreTab {
+    position: absolute; left: 10px; right: 10px; bottom: 10px; display: none;
+    align-items: center; justify-content: space-between; gap: 10px;
+    padding: 6px 14px; border-radius: 10px;
+    background: rgba(5, 7, 10, 0.72); border: 1px solid #263240;
+    font-size: 12px; letter-spacing: 0.5px; color: #cfe8ff;
+  }
+  #scoreTabName { font-weight: 700; color: #35e6c0; }
+  #scoreTabLucky { color: #ffd34d; font-weight: 700; }
+  #scoreTabLucky.hidden { display: none; }
+
+  #controls { margin-top: 18px; display: flex; gap: 18px; justify-content: center; align-items: flex-start; flex-wrap: wrap; max-width: 520px; }
+  .control-group { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .control-label { font-size: 10px; letter-spacing: 1.5px; color: #8fa6b8; text-transform: uppercase; text-align: left; }
+  .control-group .row { display: flex; gap: 6px; flex-wrap: wrap; }
   button {
-    font-family: inherit; font-size: 15px; font-weight: 600; letter-spacing: 1px;
-    padding: 12px 26px; border-radius: 10px; border: none; cursor: pointer;
+    font-family: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0.5px;
+    padding: 9px 14px; border-radius: 8px; border: none; cursor: pointer;
     background: linear-gradient(180deg, #35e6c0, #18a888); color: #04201a;
-    box-shadow: 0 4px 0 #0e7d66, 0 6px 10px rgba(0,0,0,0.4);
+    box-shadow: 0 3px 0 #0e7d66, 0 5px 8px rgba(0,0,0,0.4);
     transition: transform 0.05s ease;
   }
-  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #0e7d66; }
+  button:active { transform: translateY(2px); box-shadow: 0 1px 0 #0e7d66; }
   button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
-  #luckyBtn {
-    background: linear-gradient(180deg, #2c3540, #1a2129); color: #8fa6b8;
-    box-shadow: 0 4px 0 #0c1116, 0 6px 10px rgba(0,0,0,0.4);
-  }
-  #luckyBtn.active {
-    background: linear-gradient(180deg, #ffe08a, #ffb02e); color: #3a2400;
-    box-shadow: 0 4px 0 #a56b0e, 0 6px 10px rgba(0,0,0,0.4), 0 0 16px rgba(255,211,77,0.7);
-  }
-  #resetScoreBtn {
+  .joy-btn {
     background: linear-gradient(180deg, #4a5564, #2c3540); color: #d7e3ee;
-    box-shadow: 0 4px 0 #1a2129, 0 6px 10px rgba(0,0,0,0.4);
+    box-shadow: 0 3px 0 #1a2129, 0 5px 8px rgba(0,0,0,0.4);
   }
-  #scoreboard {
-    margin-top: 14px; font-size: 15px; letter-spacing: 2px; font-weight: 700;
-    color: #cfe8ff;
+  #writeFailBtn {
+    background: linear-gradient(180deg, #2c3540, #1a2129); color: #8fa6b8;
+    box-shadow: 0 3px 0 #0c1116, 0 5px 8px rgba(0,0,0,0.4);
   }
-  #status { min-height: 22px; margin-top: 6px; font-size: 14px; color: #8fa6b8; letter-spacing: 1px; }
-  #status.win { color: #35e6c0; font-weight: 700; }
-  #status.jackpot { color: #ffd34d; font-weight: 700; text-shadow: 0 0 10px rgba(255,211,77,0.8); }
-  #status.silver-jackpot { color: #e4e9f0; font-weight: 700; text-shadow: 0 0 10px rgba(200,210,224,0.8); }
+  #writeFailBtn.active {
+    background: linear-gradient(180deg, #ff8a7a, #d6402b); color: #2a0b05;
+    box-shadow: 0 3px 0 #8f2314, 0 5px 8px rgba(0,0,0,0.4);
+  }
+  #resetBandsBtn {
+    background: linear-gradient(180deg, #4a5564, #2c3540); color: #d7e3ee;
+    box-shadow: 0 3px 0 #1a2129, 0 5px 8px rgba(0,0,0,0.4);
+  }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <h1>Neo Slot Machine &mdash; UI first pass</h1>
-  <canvas id="reels" width="480" height="340"></canvas>
-  <div id="controls">
-    <button id="spinBtn">SPIN</button>
-    <button id="luckyBtn">LUCKY MODE: OFF</button>
-    <button id="resetScoreBtn">RESET SCORE</button>
+  <h1>Neo Slot Machine &mdash; UI mockup</h1>
+  <div id="stage">
+    <canvas id="reels" width="480" height="340"></canvas>
+    <div id="idleOverlay">Tap NeoBand to log in.<br>Joystick down to spin.<br>Joystick up then tap your NeoBand to sign out.</div>
+    <div id="notify"></div>
+    <div id="loot"><div id="lootMain"></div><div id="lootSub"></div></div>
+    <div id="scoreTab">
+      <span id="scoreTabName"></span>
+      <span id="scoreTabPoints"></span>
+      <span id="scoreTabLucky"></span>
+    </div>
   </div>
-  <div id="scoreboard">SCORE: 0</div>
-  <div id="status">&nbsp;</div>
+  <div id="controls">
+    <div class="control-group">
+      <div class="control-label">NeoBand taps (sim)</div>
+      <div class="row">
+        <button class="sim-btn" data-band="alice">ALICE &middot; HELIX</button>
+        <button class="sim-btn" data-band="bram">BRAM &middot; REBOOT</button>
+        <button class="sim-btn" data-band="cass">CASS &middot; ENDLINE</button>
+        <button class="sim-btn" data-band="unknown">??? UNKNOWN</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <div class="control-label">Joystick (sim)</div>
+      <div class="row">
+        <button id="joyDownBtn" class="sim-btn joy-btn">&#9660; SPIN</button>
+        <button id="joyUpBtn" class="sim-btn joy-btn">&#9650; SIGN OUT</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <div class="control-label">Fault injection / dev</div>
+      <div class="row">
+        <button id="writeFailBtn">WRITE FAIL: OFF</button>
+        <button id="resetBandsBtn">WIPE ALL BAND DATA</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -95,36 +178,48 @@ const ICON_NAMES = ["reboot", "resistance", "helix", "endline", "neotropolis"];
 const ICON_DATA = {/*__ICON_DATA__*/};
 
 // Jackpot tiers: landing 3-of-a-kind on these icons is a bigger win than an
-// ordinary corp match, with its own color/flash/status text/score value.
+// ordinary corp match, with its own color/flash/status text/score value,
+// plus a number of "lucky spins" banked onto the NeoBand as a bonus.
 // Everything else that isn't listed here is a normal "corp match" win.
 const JACKPOT_TIERS = {
-  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77", points: 250 },   // gold
-  resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235", points: 50 }, // silver
+  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77", points: 250, luckySpins: 3 },   // gold
+  resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235", points: 50, luckySpins: 1 }, // silver
 };
-const NORMAL_WIN_POINTS = 10;
 const CORP_ICON_NAMES = ICON_NAMES.filter(name => !JACKPOT_TIERS[name]); // reboot/helix/endline
+// A corp-match win pays more if the landed corp happens to be the logged
+// in player's own corp -- which corp lands is still uniform-random among
+// the 3 (see iconsForOutcome's "corp" case), this is purely a scoring
+// lookup applied after the fact.
+const OWN_CORP_POINTS = 25;
+const OTHER_CORP_POINTS = 10;
 
 // Per-spin win odds are rolled directly (not derived from reel symbol
 // frequency) -- with only 5 icons, deriving a 1-in-250 jackpot from
 // independent-reel-match math would require individual icon weights that
 // can't coexist with the other tiers' targets. This keeps the designed
-// odds exact and easy to re-tune. Lucky Mode's "corpMatch" has no listed
-// probability because it's a guaranteed floor: whatever probability isn't
-// spent on the two jackpot tiers always lands at least a normal win.
+// odds exact and easy to re-tune. The lucky table's "corpMatch" has no
+// listed probability because it's a guaranteed floor: whatever
+// probability isn't spent on the two jackpot tiers always lands at least
+// a normal win.
 const SPIN_ODDS = {
   normal: { major: 1 / 250, secondary: 1 / 50, corpMatch: 1 / 10 },
   lucky: { major: 1 / 25, secondary: 1 / 5 }, // corpMatch guaranteed otherwise
 };
+// Cosmetic-only flag: true whenever the reel bank should *look* lucky
+// (gold border, gold-weighted scrolling reel strip). This no longer
+// drives win odds directly -- performScoredSpin() decides per-spin
+// whether to roll against SPIN_ODDS.lucky based on the logged-in band's
+// actual banked lucky-spin count, consuming one each time it does.
 let luckyMode = false;
 
-// Decide this spin's outcome tier by rolling against SPIN_ODDS. Returns
+// Decide a spin's outcome tier by rolling against SPIN_ODDS. Returns
 // "major", "secondary", "corp" (normal corp-match win), or "none".
-function rollOutcome() {
-  const odds = luckyMode ? SPIN_ODDS.lucky : SPIN_ODDS.normal;
+function rollOutcome(lucky) {
+  const odds = lucky ? SPIN_ODDS.lucky : SPIN_ODDS.normal;
   const roll = Math.random();
   if (roll < odds.major) return "major";
   if (roll < odds.major + odds.secondary) return "secondary";
-  if (luckyMode) return "corp"; // guaranteed win floor in Lucky Mode
+  if (lucky) return "corp"; // guaranteed win floor in a lucky spin
   if (roll < odds.major + odds.secondary + odds.corpMatch) return "corp";
   return "none";
 }
@@ -168,6 +263,31 @@ function iconsForOutcome(outcome) {
     chosen = [weightedRandomIndex(), weightedRandomIndex(), weightedRandomIndex()];
   } while (chosen[0] === chosen[1] && chosen[1] === chosen[2]);
   return chosen;
+}
+
+// ---- Mock NeoBand data ----
+// Stand-in for the real RFID tags: each has a name + corp (the data a real
+// band's tap would read) and an id used to key its persisted state. The
+// "unknown" entry simulates an unreadable/corrupted band (no name/corp).
+const MOCK_BANDS = [
+  { id: "alice", name: "Alice", corp: "helix" },
+  { id: "bram", name: "Bram", corp: "reboot" },
+  { id: "cass", name: "Cass", corp: "endline" },
+  { id: "unknown", name: null, corp: null },
+];
+// What we read from + write to the band itself: running point total and
+// banked lucky spins. Keyed by band id so repeat taps on the same mock
+// band accumulate, simulating what's actually stored on that physical
+// tag. (The in-mockup "write" is simplified to always be live/in-memory;
+// simulated write failure below only delays/blocks the logout
+// transition, it doesn't roll back anything already earned this session.)
+const bandStore = new Map();
+function getBandState(id) {
+  if (!bandStore.has(id)) bandStore.set(id, { points: 0, luckySpins: 0 });
+  return bandStore.get(id);
+}
+function bandDisplayName(band) {
+  return band.name || "???!";
 }
 
 const canvas = document.getElementById("reels");
@@ -443,45 +563,115 @@ function roundRect(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// ---- Spin control ----
-const spinBtn = document.getElementById("spinBtn");
-const luckyBtn = document.getElementById("luckyBtn");
-const resetScoreBtn = document.getElementById("resetScoreBtn");
-const scoreboardEl = document.getElementById("scoreboard");
-const statusEl = document.getElementById("status");
-let winFlash = 0;
-let winColor = "53,230,192";
+// ---- App state machine ----
+// IDLE: no one logged in, reels occasionally auto-spin decoratively.
+// LOGGING_IN: greeting popup showing, briefly blocks input before the
+//   score tab appears (mirrors the "farewell" delay symmetrically).
+// LOGGED_IN: band is active, joystick-down spins for score.
+// LOGOUT_PENDING: joystick-up was pressed; waiting on a confirming tap
+//   (which writes the final state back to the band) to actually sign out.
+const STATE = { IDLE: "idle", LOGGING_IN: "loggingIn", LOGGED_IN: "loggedIn", LOGOUT_PENDING: "logoutPending" };
+let appState = STATE.IDLE;
+let currentBand = null; // the MOCK_BANDS entry currently tapped in
+let simulateWriteFail = false;
 let anySpinning = false;
 let forcedChosen = null; // set via window.debugForceResult() for QA
-let score = 0;
+let winFlash = 0;
+let winColor = "53,230,192";
 
-function updateScoreboard() {
-  scoreboardEl.textContent = `SCORE: ${score}`;
+const idleOverlayEl = document.getElementById("idleOverlay");
+const notifyEl = document.getElementById("notify");
+const lootEl = document.getElementById("loot");
+const lootMainEl = document.getElementById("lootMain");
+const lootSubEl = document.getElementById("lootSub");
+const scoreTabEl = document.getElementById("scoreTab");
+const scoreTabNameEl = document.getElementById("scoreTabName");
+const scoreTabPointsEl = document.getElementById("scoreTabPoints");
+const scoreTabLuckyEl = document.getElementById("scoreTabLucky");
+const joyDownBtn = document.getElementById("joyDownBtn");
+const joyUpBtn = document.getElementById("joyUpBtn");
+const writeFailBtn = document.getElementById("writeFailBtn");
+const resetBandsBtn = document.getElementById("resetBandsBtn");
+const bandBtns = Array.from(document.querySelectorAll(".sim-btn[data-band]"));
+
+// ---- Idle decorative auto-spin ----
+let idleSpinTimer = null;
+const IDLE_SPIN_INTERVAL_MS = 30000;
+function scheduleIdleSpin() {
+  clearTimeout(idleSpinTimer);
+  idleSpinTimer = setTimeout(() => {
+    if (appState === STATE.IDLE) performDecorativeSpin();
+    scheduleIdleSpin();
+  }, IDLE_SPIN_INTERVAL_MS);
+}
+function clearIdleSpinTimer() {
+  clearTimeout(idleSpinTimer);
+  idleSpinTimer = null;
 }
 
-luckyBtn.addEventListener("click", () => {
-  luckyMode = !luckyMode;
-  luckyBtn.textContent = `LUCKY MODE: ${luckyMode ? "ON" : "OFF"}`;
-  luckyBtn.classList.toggle("active", luckyMode);
-  canvas.classList.toggle("lucky", luckyMode);
-});
+// ---- Central UI/state transition ----
+function setAppState(next) {
+  appState = next;
+  idleOverlayEl.style.display = next === STATE.IDLE ? "flex" : "none";
+  scoreTabEl.style.display = (next === STATE.LOGGED_IN || next === STATE.LOGOUT_PENDING) ? "flex" : "none";
+  if (next === STATE.IDLE) scheduleIdleSpin(); else clearIdleSpinTimer();
+  updateLuckyVisual();
+}
 
-resetScoreBtn.addEventListener("click", () => {
-  score = 0;
-  updateScoreboard();
-});
+// Lucky-mode visuals (gold border + gold-weighted scrolling reel flavor)
+// are only shown while actively logged in and playing with banked lucky
+// spins -- turned off during the logout prompt per the design, and of
+// course while no one's logged in at all.
+function updateLuckyVisual() {
+  const active = appState === STATE.LOGGED_IN && currentBand && getBandState(currentBand.id).luckySpins > 0;
+  luckyMode = active;
+  canvas.classList.toggle("lucky", active);
+}
 
-function startSpin() {
-  if (anySpinning) return;
-  anySpinning = true;
+function updateScoreTab() {
+  if (!currentBand) return;
+  const bs = getBandState(currentBand.id);
+  scoreTabNameEl.textContent = bandDisplayName(currentBand);
+  scoreTabPointsEl.textContent = `SCORE: ${bs.points}`;
+  scoreTabLuckyEl.textContent = `LUCKY SPINS: ${bs.luckySpins}`;
+  scoreTabLuckyEl.classList.toggle("hidden", bs.luckySpins <= 0);
+}
+
+// ---- Notifications ----
+// Generic fading popup for status text (greeting/farewell/errors). The
+// logout-prompt ("tap to save") uses persistent:true since it must stay
+// up until the user actually taps, unlike every other message here.
+let notifyTimer = null;
+function showNotify(text, { persistent = false, duration = 2800, kind = "" } = {}) {
+  notifyEl.textContent = text;
+  notifyEl.className = `show ${kind}`;
+  clearTimeout(notifyTimer);
+  if (!persistent) notifyTimer = setTimeout(hideNotify, duration);
+}
+function hideNotify() {
+  notifyEl.classList.remove("show");
+}
+
+// "Loot toast" for score gains -- deliberately distinct from showNotify()
+// (gold trophy card, floats upward) so a win reads as a reward popping
+// out of the machine, not just another status line.
+let lootTimer = null;
+function showLoot(mainText, subText) {
+  lootMainEl.textContent = mainText;
+  lootSubEl.textContent = subText || "";
+  lootSubEl.style.display = subText ? "block" : "none";
+  lootEl.classList.remove("show");
+  void lootEl.offsetWidth; // restart the CSS transition from its base state
+  lootEl.classList.add("show");
+  clearTimeout(lootTimer);
+  lootTimer = setTimeout(() => lootEl.classList.remove("show"), 2200);
+}
+
+// ---- Reel spin engine ----
+// Shared by both a real (scored) spin and the idle decorative auto-spin;
+// only decides how the reels physically land, never scoring/state.
+function runSpin(chosen, onComplete) {
   winFlash = 0;
-  statusEl.textContent = "Spinning...";
-  statusEl.className = "";
-  spinBtn.disabled = true;
-
-  const chosen = forcedChosen || iconsForOutcome(rollOutcome());
-  forcedChosen = null;
-
   reels.forEach((reel, i) => {
     reel.spinning = true;
     reel.targetPosition = null;
@@ -499,42 +689,144 @@ function startSpin() {
       reel.targetPosition = landIndex;
     }, stopDelay);
   });
-
   const totalDelay = 900 + (REEL_COUNT - 1) * 650 + 700;
-  setTimeout(() => {
-    anySpinning = false;
-    spinBtn.disabled = false;
-    const allSame = chosen.every(v => v === chosen[0]);
-    const matchedName = ICON_NAMES[chosen[0]];
-    const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
-    if (allSame && tier) {
-      winFlash = 1;
-      winColor = tier.flashColor;
-      statusEl.textContent = `${tier.label}! Three ${matchedName} in a row`;
-      statusEl.className = tier.className;
-      score += tier.points;
-    } else if (allSame) {
-      winFlash = 1;
-      winColor = "53,230,192";
-      statusEl.textContent = `WIN! Three ${matchedName} in a row`;
-      statusEl.className = "win";
-      score += NORMAL_WIN_POINTS;
-    } else {
-      statusEl.textContent = "Try again";
-      statusEl.className = "";
-    }
-    updateScoreboard();
-  }, totalDelay);
+  setTimeout(() => onComplete(chosen), totalDelay);
 }
-spinBtn.addEventListener("click", startSpin);
 
-// QA/demo hook: force the next spin's result without waiting on RNG, e.g.
-// from the devtools console: debugForceResult("neotropolis")
+// Background "attract mode" spin: always lands one of the 3 corp icons
+// (never a jackpot), never scores, never shows any notification -- purely
+// visual so the reels never look frozen/jump when the real loop starts.
+function performDecorativeSpin() {
+  if (anySpinning) return;
+  anySpinning = true;
+  const name = CORP_ICON_NAMES[Math.floor(Math.random() * CORP_ICON_NAMES.length)];
+  const idx = ICON_NAMES.indexOf(name);
+  runSpin([idx, idx, idx], () => { anySpinning = false; });
+}
+
+function performScoredSpin() {
+  if (anySpinning || !currentBand) return;
+  anySpinning = true;
+  setPlayControlsEnabled(false);
+  const bs = getBandState(currentBand.id);
+  const lucky = bs.luckySpins > 0;
+  if (lucky) {
+    bs.luckySpins -= 1; // consumed on every spin while banked, win or not
+    updateScoreTab();
+    updateLuckyVisual();
+  }
+  const outcome = rollOutcome(lucky);
+  const chosen = forcedChosen || iconsForOutcome(outcome);
+  forcedChosen = null;
+  runSpin(chosen, resolveScoredSpin);
+}
+
+function resolveScoredSpin(chosen) {
+  anySpinning = false;
+  setPlayControlsEnabled(true);
+  const bs = getBandState(currentBand.id);
+  const allSame = chosen.every(v => v === chosen[0]);
+  const matchedName = ICON_NAMES[chosen[0]];
+  const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
+  if (allSame && tier) {
+    winFlash = 1;
+    winColor = tier.flashColor;
+    bs.points += tier.points;
+    bs.luckySpins += tier.luckySpins;
+    showLoot(`+${tier.points}`, `+${tier.luckySpins} LUCKY SPIN${tier.luckySpins > 1 ? "S" : ""}`);
+  } else if (allSame) {
+    const ownCorp = currentBand.corp === matchedName;
+    const pts = ownCorp ? OWN_CORP_POINTS : OTHER_CORP_POINTS;
+    winFlash = 1;
+    winColor = "53,230,192";
+    bs.points += pts;
+    showLoot(`+${pts}`);
+  }
+  // A non-matching spin intentionally shows nothing -- real slot machines
+  // don't announce a loss, they just sit there ready for the next pull.
+  updateScoreTab();
+  updateLuckyVisual();
+}
+
+function setPlayControlsEnabled(enabled) {
+  joyDownBtn.disabled = !enabled;
+  joyUpBtn.disabled = !enabled;
+  bandBtns.forEach(b => { b.disabled = !enabled; });
+}
+
+// ---- Input handlers (simulated NeoBand taps + joystick) ----
+function handleBandTap(band) {
+  if (anySpinning) return; // locked out mid-spin (decorative or scored)
+  if (appState === STATE.IDLE) {
+    currentBand = band;
+    setAppState(STATE.LOGGING_IN);
+    showNotify(`The Dame welcomes ${bandDisplayName(band)}`);
+    setTimeout(() => {
+      if (appState !== STATE.LOGGING_IN) return; // state changed again already
+      setAppState(STATE.LOGGED_IN);
+      updateScoreTab();
+    }, 2800);
+    return;
+  }
+  if (appState === STATE.LOGOUT_PENDING) {
+    const name = bandDisplayName(currentBand);
+    if (simulateWriteFail) {
+      showNotify(`Failed write, please try again ${name}`, { kind: "error" });
+      return; // stays in LOGOUT_PENDING for a retry tap
+    }
+    showNotify(`Farewell ${name}!`);
+    currentBand = null;
+    setAppState(STATE.IDLE);
+    return;
+  }
+  // LOGGING_IN / LOGGED_IN: already have an active session, ignore extra taps.
+}
+
+function handleJoystickDown() {
+  if (anySpinning) return;
+  if (appState === STATE.IDLE) { performDecorativeSpin(); return; }
+  if (appState === STATE.LOGGED_IN) { performScoredSpin(); return; }
+  // LOGGING_IN / LOGOUT_PENDING: input locked.
+}
+
+function handleJoystickUp() {
+  if (anySpinning || appState !== STATE.LOGGED_IN) return;
+  setAppState(STATE.LOGOUT_PENDING);
+  showNotify(`Tap your NeoBand to save your winnings, ${bandDisplayName(currentBand)}`, { persistent: true, kind: "prompt" });
+}
+
+bandBtns.forEach(btn => {
+  const band = MOCK_BANDS.find(b => b.id === btn.dataset.band);
+  btn.addEventListener("click", () => handleBandTap(band));
+});
+joyDownBtn.addEventListener("click", handleJoystickDown);
+joyUpBtn.addEventListener("click", handleJoystickUp);
+writeFailBtn.addEventListener("click", () => {
+  simulateWriteFail = !simulateWriteFail;
+  writeFailBtn.textContent = `WRITE FAIL: ${simulateWriteFail ? "ON" : "OFF"}`;
+  writeFailBtn.classList.toggle("active", simulateWriteFail);
+});
+resetBandsBtn.addEventListener("click", () => {
+  bandStore.clear();
+  if (currentBand) updateScoreTab();
+});
+
+// QA/demo hooks, from the devtools console:
+//   debugForceResult("neotropolis")  -- force the next scored spin's result
+//   debugGrantLucky(3)               -- give the logged-in band lucky spins
 window.debugForceResult = function (iconName) {
   const idx = ICON_NAMES.indexOf(iconName);
   if (idx < 0) { console.warn("Unknown icon", iconName, ICON_NAMES); return; }
   forcedChosen = [idx, idx, idx];
 };
+window.debugGrantLucky = function (n) {
+  if (!currentBand) { console.warn("No band logged in"); return; }
+  getBandState(currentBand.id).luckySpins += n;
+  updateScoreTab();
+  updateLuckyVisual();
+};
+
+setAppState(STATE.IDLE);
 
 // ---- Animation loop ----
 let lastT = performance.now();
