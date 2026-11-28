@@ -95,20 +95,45 @@ const ICON_NAMES = ["reboot", "resistance", "helix", "endline", "neotropolis"];
 const ICON_DATA = {/*__ICON_DATA__*/};
 
 // Jackpot tiers: landing 3-of-a-kind on these icons is a bigger win than an
-// ordinary match, with its own color/flash/status text/score value.
-// Everything else that isn't listed here is a normal win.
+// ordinary corp match, with its own color/flash/status text/score value.
+// Everything else that isn't listed here is a normal "corp match" win.
 const JACKPOT_TIERS = {
-  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77", points: 100 },   // gold
+  neotropolis: { label: "JACKPOT", className: "jackpot", flashColor: "255,211,77", points: 250 },   // gold
   resistance:  { label: "SECONDARY JACKPOT", className: "silver-jackpot", flashColor: "224,228,235", points: 50 }, // silver
 };
 const NORMAL_WIN_POINTS = 10;
+const CORP_ICON_NAMES = ICON_NAMES.filter(name => !JACKPOT_TIERS[name]); // reboot/helix/endline
 
-// Relative weight of each icon appearing on the reel strip / as a spin
-// result -- jackpot symbols are rarer, like a classic machine's cherries
-// vs. its top-pay symbol. Lucky Mode swaps in much heavier jackpot weights.
+// Per-spin win odds are rolled directly (not derived from reel symbol
+// frequency) -- with only 5 icons, deriving a 1-in-250 jackpot from
+// independent-reel-match math would require individual icon weights that
+// can't coexist with the other tiers' targets. This keeps the designed
+// odds exact and easy to re-tune. Lucky Mode's "corpMatch" has no listed
+// probability because it's a guaranteed floor: whatever probability isn't
+// spent on the two jackpot tiers always lands at least a normal win.
+const SPIN_ODDS = {
+  normal: { major: 1 / 250, secondary: 1 / 50, corpMatch: 1 / 10 },
+  lucky: { major: 1 / 25, secondary: 1 / 5 }, // corpMatch guaranteed otherwise
+};
+let luckyMode = false;
+
+// Decide this spin's outcome tier by rolling against SPIN_ODDS. Returns
+// "major", "secondary", "corp" (normal corp-match win), or "none".
+function rollOutcome() {
+  const odds = luckyMode ? SPIN_ODDS.lucky : SPIN_ODDS.normal;
+  const roll = Math.random();
+  if (roll < odds.major) return "major";
+  if (roll < odds.major + odds.secondary) return "secondary";
+  if (luckyMode) return "corp"; // guaranteed win floor in Lucky Mode
+  if (roll < odds.major + odds.secondary + odds.corpMatch) return "corp";
+  return "none";
+}
+
+// Relative weight of each icon appearing on the *scrolling* reel strip --
+// purely cosmetic flavor (more jackpot symbols visibly drift by in Lucky
+// Mode); it has no bearing on actual win odds, which come from rollOutcome().
 const BASE_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 1 : 5);
 const LUCKY_WEIGHTS = ICON_NAMES.map(name => JACKPOT_TIERS[name] ? 9 : 5);
-let luckyMode = false;
 
 function weightedRandomIndex() {
   const weights = luckyMode ? LUCKY_WEIGHTS : BASE_WEIGHTS;
@@ -119,6 +144,30 @@ function weightedRandomIndex() {
     if (roll <= 0) return i;
   }
   return weights.length - 1;
+}
+
+// Build the 3 landed reel indices for a given outcome tier. "none" picks
+// independent random icons, rejecting the rare accidental 3-of-a-kind so
+// a "none" outcome never visually reads as an unintended win.
+function iconsForOutcome(outcome) {
+  if (outcome === "major") {
+    const idx = ICON_NAMES.indexOf("neotropolis");
+    return [idx, idx, idx];
+  }
+  if (outcome === "secondary") {
+    const idx = ICON_NAMES.indexOf("resistance");
+    return [idx, idx, idx];
+  }
+  if (outcome === "corp") {
+    const name = CORP_ICON_NAMES[Math.floor(Math.random() * CORP_ICON_NAMES.length)];
+    const idx = ICON_NAMES.indexOf(name);
+    return [idx, idx, idx];
+  }
+  let chosen;
+  do {
+    chosen = [weightedRandomIndex(), weightedRandomIndex(), weightedRandomIndex()];
+  } while (chosen[0] === chosen[1] && chosen[1] === chosen[2]);
+  return chosen;
 }
 
 const canvas = document.getElementById("reels");
@@ -389,7 +438,7 @@ function startSpin() {
   statusEl.className = "";
   spinBtn.disabled = true;
 
-  const chosen = forcedChosen || reels.map(() => weightedRandomIndex());
+  const chosen = forcedChosen || iconsForOutcome(rollOutcome());
   forcedChosen = null;
 
   reels.forEach((reel, i) => {

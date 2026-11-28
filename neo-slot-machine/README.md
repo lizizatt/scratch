@@ -164,17 +164,28 @@ python tools/build_slot_mockup.py   # regenerates slot_machine_mockup.html from 
 
 Open `mockups/slot_machine_mockup.html` directly in a browser. Edit `slot_machine_mockup.src.html` (not the generated file) and re-run the build script to iterate.
 
-The icon images themselves are texture-mapped onto the cylindrical drum: each icon is sliced into 14 horizontal strips and every strip is projected onto its own point on the curve, so an icon visibly bends top-to-bottom instead of being scaled as one flat rectangle. Landing 3-of-a-kind pays out a tiered win — **Neotropolis** (violet) is the rare **gold JACKPOT** (100 pts), **Resistance** is the rarer-than-normal **silver SECONDARY JACKPOT** (50 pts), and any other icon is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). The **Lucky Mode** button toggles a much higher jackpot-icon weight (lights the cabinet border gold while active) for testing/demoing the jackpot states without waiting on rare RNG; `window.debugForceResult("neotropolis" | "resistance" | <other icon name>)` in the browser devtools console forces the next spin's result deterministically for the same purpose.
+The icon images themselves are texture-mapped onto the cylindrical drum: each icon is sliced into 14 horizontal strips and every strip is projected onto its own point on the curve, so an icon visibly bends top-to-bottom instead of being scaled as one flat rectangle.
+
+Landing 3-of-a-kind pays out a tiered win — **Neotropolis** (violet) is the **gold JACKPOT** (250 pts), **Resistance** is the **silver SECONDARY JACKPOT** (50 pts), and matching any of the 3 corp icons (reboot/helix/endline) is a normal **WIN** (10 pts) — tracked by a running on-screen score (**Reset Score** zeroes it). Each spin's outcome tier is rolled directly against a designed probability table (`SPIN_ODDS`), not derived from reel symbol frequency — with only 5 icons, deriving a 1-in-250 jackpot via independent-reel-match math would require per-icon weights that can't coexist with the other tiers' targets (their implied probabilities would sum past 1). Designed odds:
+
+| Outcome | Normal mode | Lucky Mode |
+|---|---|---|
+| Gold jackpot (neotropolis) | 1 in 250 | 1 in 25 |
+| Silver jackpot (resistance) | 1 in 50 | 1 in 5 |
+| Normal win (any corp match) | 1 in 10 | guaranteed floor — always at least a win |
+| No win | remainder | never |
+
+The **Lucky Mode** button applies the right-hand column above (lights the cabinet border gold while active) — every spin while it's on wins at least a normal corp match, with a chance to upgrade to either jackpot. `window.debugForceResult("neotropolis" | "resistance" | <other icon name>)` in the browser devtools console forces the next spin's result deterministically, for testing a specific tier without waiting on RNG.
 
 ### Reward curve / odds simulator
 
-`tools/simulate_odds.py` simulates a large number of spins against the exact same weighted-icon odds as the mockup (kept in sync by hand — see the comment at the top of the file) and reports, for both normal and Lucky Mode: the probability of each outcome per spin, the analytic expected number of spins between hits (`1/p`), a Monte Carlo simulated average gap to cross-check it, and the expected score per spin:
+`tools/simulate_odds.py` simulates a large number of spins against the exact same `SPIN_ODDS` table as the mockup (kept in sync by hand — see the comment at the top of the file) and reports, for both normal and Lucky Mode: the designed probability of each outcome, a Monte Carlo simulated hit count / average gap between occurrences to cross-check those odds are actually what gets rolled, and the expected score per spin:
 
 ```
 python tools/simulate_odds.py --spins 300000 --seed 42
 ```
 
-As of the current weights, a gold or silver jackpot is roughly a 1-in-4,900-spin event in normal mode and a 1-in-50-spin event in Lucky Mode (~9x the base jackpot weight vs. ~1x for other icons), raising the expected score per spin roughly 4x.
+With the current odds, normal-mode expected score is 3.0 pts/spin; Lucky Mode's guaranteed-win floor raises that to 27.6 pts/spin (~9x).
 
 ## Tag schema analyzer
 

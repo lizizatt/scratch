@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """Simulate the slot-machine mockup's reward curve.
 
-Mirrors the win logic in mockups/slot_machine_mockup.src.html: each spin
-independently picks a weighted icon for each of the 3 reels, and a win is
-3-of-a-kind. Reports, for normal play and for Lucky Mode, the probability
-of each outcome per spin, the analytic expected number of spins between
-occurrences (1/p, geometric distribution), a Monte Carlo simulation to
-cross-check that, and the expected score earned per spin.
+Mirrors the win logic in mockups/slot_machine_mockup.src.html: each spin's
+*outcome tier* (major jackpot / secondary jackpot / normal corp-match win /
+no win) is rolled directly against designed probabilities -- it is not
+derived from reel symbol frequency, since squeezing a 1-in-250 jackpot and
+a 1-in-10 corp match out of only 5 icons via independent-reel-match math
+would require per-icon weights that can't coexist (their implied
+probabilities would sum past 1). Lucky Mode has no "no win" bucket: it
+guarantees at least a normal corp-match win, with a chance to upgrade to
+either jackpot tier.
 
-IMPORTANT: ICON_WEIGHTS / JACKPOT_TIERS / NORMAL_WIN_POINTS below must be
-kept in sync by hand with the matching constants in
-mockups/slot_machine_mockup.src.html -- there's no shared source of truth
-between the JS mockup and this Python tool.
+Reports, for normal play and for Lucky Mode, the probability of each
+outcome per spin, a Monte Carlo simulation to cross-check the designed
+odds are actually what's rolled, and the expected score per spin.
+
+IMPORTANT: SPIN_ODDS / POINTS below must be kept in sync by hand with the
+matching constants in mockups/slot_machine_mockup.src.html -- there's no
+shared source of truth between the JS mockup and this tool.
 
 Usage:
     python tools/simulate_odds.py [--spins 500000]
@@ -20,81 +26,50 @@ from __future__ import annotations
 
 import argparse
 import random
-from dataclasses import dataclass
 
 # Keep in sync with mockups/slot_machine_mockup.src.html
-ICON_NAMES = ["reboot", "resistance", "helix", "endline", "neotropolis"]
-
-# icon name -> (tier label, score points), only for jackpot icons.
-JACKPOT_TIERS = {
-    "neotropolis": ("GOLD JACKPOT", 100),
-    "resistance": ("SILVER JACKPOT", 50),
+SPIN_ODDS = {
+    "normal": {"major": 1 / 250, "secondary": 1 / 50, "corp": 1 / 10},
+    "lucky": {"major": 1 / 25, "secondary": 1 / 5},  # "corp" is a guaranteed floor
 }
-NORMAL_WIN_POINTS = 10
-
-BASE_WEIGHTS = [1 if name in JACKPOT_TIERS else 5 for name in ICON_NAMES]
-LUCKY_WEIGHTS = [9 if name in JACKPOT_TIERS else 5 for name in ICON_NAMES]
-
-
-@dataclass
-class Outcome:
-    label: str
-    points: int
+POINTS = {"major": 250, "secondary": 50, "corp": 10, "none": 0}
+LABELS = {
+    "major": "GOLD JACKPOT (neotropolis)",
+    "secondary": "SILVER JACKPOT (resistance)",
+    "corp": "NORMAL WIN (corp match)",
+    "none": "no win",
+}
 
 
-def outcome_for(icon_name: str) -> Outcome:
-    if icon_name in JACKPOT_TIERS:
-        label, points = JACKPOT_TIERS[icon_name]
-        return Outcome(label, points)
-    return Outcome("NORMAL WIN", NORMAL_WIN_POINTS)
+def roll_outcome(odds: dict[str, float], lucky: bool, rng: random.Random) -> str:
+    roll = rng.random()
+    if roll < odds["major"]:
+        return "major"
+    if roll < odds["major"] + odds["secondary"]:
+        return "secondary"
+    if lucky:
+        return "corp"  # guaranteed win floor
+    if roll < odds["major"] + odds["secondary"] + odds["corp"]:
+        return "corp"
+    return "none"
 
 
-def weighted_pick(weights: list[int], rng: random.Random) -> int:
-    total = sum(weights)
-    roll = rng.uniform(0, total)
-    for i, w in enumerate(weights):
-        roll -= w
-        if roll <= 0:
-            return i
-    return len(weights) - 1
-
-
-def analytic_probabilities(weights: list[int]) -> dict[str, float]:
-    total = sum(weights)
-    icon_p = [w / total for w in weights]
-    probs: dict[str, float] = {}
-    for name, p in zip(ICON_NAMES, icon_p):
-        probs[name] = p ** 3  # 3 independent reels landing on the same icon
-    return probs
-
-
-def simulate(weights: list[int], spins: int, rng: random.Random) -> dict:
-    counts = {name: 0 for name in ICON_NAMES}
-    counts["NO_WIN"] = 0
+def simulate(odds: dict[str, float], lucky: bool, spins: int, rng: random.Random) -> dict:
+    counts = {"major": 0, "secondary": 0, "corp": 0, "none": 0}
+    last_seen: dict[str, int | None] = {k: None for k in counts}
+    gaps: dict[str, list[int]] = {k: [] for k in counts}
     total_score = 0
-    last_seen = {name: None for name in ICON_NAMES}
-    gaps: dict[str, list[int]] = {name: [] for name in ICON_NAMES}
 
     for spin_i in range(1, spins + 1):
-        chosen = [weighted_pick(weights, rng) for _ in range(3)]
-        if chosen[0] == chosen[1] == chosen[2]:
-            name = ICON_NAMES[chosen[0]]
-            counts[name] += 1
-            total_score += outcome_for(name).points
-            if last_seen[name] is not None:
-                gaps[name].append(spin_i - last_seen[name])
-            last_seen[name] = spin_i
-        else:
-            counts["NO_WIN"] += 1
+        outcome = roll_outcome(odds, lucky, rng)
+        counts[outcome] += 1
+        total_score += POINTS[outcome]
+        if last_seen[outcome] is not None:
+            gaps[outcome].append(spin_i - last_seen[outcome])
+        last_seen[outcome] = spin_i
 
-    avg_gap = {
-        name: (sum(g) / len(g) if g else None) for name, g in gaps.items()
-    }
-    return {
-        "counts": counts,
-        "total_score": total_score,
-        "avg_gap": avg_gap,
-    }
+    avg_gap = {k: (sum(g) / len(g) if g else None) for k, g in gaps.items()}
+    return {"counts": counts, "total_score": total_score, "avg_gap": avg_gap}
 
 
 def format_spins(x: float | None) -> str:
@@ -102,41 +77,45 @@ def format_spins(x: float | None) -> str:
         return "n/a (0 hits)"
     if x >= 1000:
         return f"~{x:,.0f}"
-    return f"~{x:.1f}"
+    return f"~{x:.2f}"
 
 
-def report(mode_label: str, weights: list[int], spins: int, rng: random.Random) -> None:
+def report(mode_label: str, odds: dict[str, float], lucky: bool, spins: int, rng: random.Random) -> None:
     print(f"\n=== {mode_label} ({spins:,} simulated spins) ===")
-    analytic = analytic_probabilities(weights)
-    sim = simulate(weights, spins, rng)
+    sim = simulate(odds, lucky, spins, rng)
     counts = sim["counts"]
 
-    header = f"{'Icon':<12}{'Tier':<16}{'P(spin)':<12}{'1/p (spins)':<14}{'Sim hits':<10}{'Sim avg gap':<14}"
+    tiers = ["major", "secondary", "corp"]
+    header = f"{'Outcome':<30}{'Designed P':<18}{'1/p (spins)':<14}{'Sim hits':<10}{'Sim avg gap':<14}"
     print(header)
     print("-" * len(header))
-    for name in ICON_NAMES:
-        p = analytic[name]
-        outcome = outcome_for(name)
+    for tier in tiers:
+        if lucky and tier == "corp":
+            p = 1 - odds["major"] - odds["secondary"]
+            p_label = f"{p:.6f} (floor)"
+        else:
+            p = odds[tier]
+            p_label = f"{p:.6f}"
         one_in = (1 / p) if p > 0 else float("inf")
-        hits = counts[name]
-        sim_gap = sim["avg_gap"][name]
         print(
-            f"{name:<12}{outcome.label:<16}{p:<12.6f}{format_spins(one_in):<14}"
-            f"{hits:<10}{format_spins(sim_gap):<14}"
+            f"{LABELS[tier]:<30}{p_label:<18}{format_spins(one_in):<14}"
+            f"{counts[tier]:<10}{format_spins(sim['avg_gap'][tier]):<14}"
         )
+    if not lucky:
+        none_p = 1 - odds["major"] - odds["secondary"] - odds["corp"]
+        print(f"{LABELS['none']:<30}{none_p:<18.6f}{'n/a':<14}{counts['none']:<10}{'n/a':<14}")
+    else:
+        print(f"{LABELS['none']:<30}{'0.000000 (never)':<18}{'n/a':<14}{counts['none']:<10}{'n/a':<14}")
 
-    any_win_p = sum(analytic.values())
-    no_win = counts["NO_WIN"]
-    print("-" * len(header))
-    print(f"P(any win) = {any_win_p:.6f}  (1 in {format_spins(1 / any_win_p)} spins)")
-    print(f"Simulated: {spins - no_win:,} wins / {spins:,} spins ({(spins - no_win) / spins:.4%})")
-
-    expected_score_per_spin = sum(
-        analytic[name] * outcome_for(name).points for name in ICON_NAMES
-    )
+    expected_score = odds["major"] * POINTS["major"] + odds["secondary"] * POINTS["secondary"]
+    if lucky:
+        expected_score += (1 - odds["major"] - odds["secondary"]) * POINTS["corp"]
+    else:
+        expected_score += odds["corp"] * POINTS["corp"]
     sim_score_per_spin = sim["total_score"] / spins
+    print("-" * len(header))
     print(
-        f"Expected score/spin = {expected_score_per_spin:.4f}  "
+        f"Expected score/spin = {expected_score:.4f}  "
         f"(simulated = {sim_score_per_spin:.4f}, total over run = {sim['total_score']:,})"
     )
 
@@ -151,8 +130,8 @@ def main() -> None:
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
-    report("Normal mode", BASE_WEIGHTS, args.spins, rng)
-    report("Lucky mode", LUCKY_WEIGHTS, args.spins, rng)
+    report("Normal mode", SPIN_ODDS["normal"], False, args.spins, rng)
+    report("Lucky mode", SPIN_ODDS["lucky"], True, args.spins, rng)
 
 
 if __name__ == "__main__":
