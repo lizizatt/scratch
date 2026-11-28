@@ -145,6 +145,25 @@ This spawns `neoband_sim.exe`, drives its stdin with the same joystick/button co
 
 Note: this intentionally broadens one behavior from the original firmware as part of unifying the write path — `handleTap()` in `writelib.cpp` now surfaces a red `ERROR` banner for *any* write failure (auth/read/write failed, not just "no free slot"), where the original `main.cpp` only did this for the no-free-slot case.
 
+## Slot wheel icons + UI mockup (first pass, not wired into firmware yet)
+
+`assets/icons_raw/` holds the source art for the slot wheel symbols as provided (mixed webp/png/jpg, solid black or white backgrounds, no alpha). `tools/normalize_icons.py` chroma-keys each one to a transparent background (detects the background color per-image, then un-premultiplies anti-aliased edge pixels so no color fringe is left behind), crops to content, pads to a square, and resizes to a consistent size, writing clean RGBA PNGs to `assets/icons/`:
+
+```
+python tools/normalize_icons.py            # size/pad default to 256px / 20px
+python tools/normalize_icons.py --size 320  # re-run after dropping in new icons_raw/ art
+```
+
+`mockups/slot_machine_mockup.src.html` is a standalone, no-build-step browser mockup of the slot machine screen: three reel columns rendered on an HTML canvas with a "cylindrical drum" illusion (rows are foreshortened and darkened the further they are from the center payline, like symbols curving away on a physical wheel) and a classic staggered spin — left reel stops first, then middle, then right, easing to a stop on the payline. It's a pure UI exploration, independent of the ESP32/native-sim architecture above, meant for fast visual iteration before porting the look into `src/scene.cpp`.
+
+Since some embedded browser previews don't resolve relative `file://` image paths, the actual file to open is the **generated** `mockups/slot_machine_mockup.html`, which has the icons inlined as base64 data URIs so it's fully self-contained:
+
+```
+python tools/build_slot_mockup.py   # regenerates slot_machine_mockup.html from the .src.html + assets/icons/
+```
+
+Open `mockups/slot_machine_mockup.html` directly in a browser. Edit `slot_machine_mockup.src.html` (not the generated file) and re-run the build script to iterate.
+
 ## Tag schema analyzer
 
 `python tools/analyze_tags.py` reads `logs/tags.jsonl` and, per scanned UID, reports: which keys worked per sector, each block's content (empty / manufacturer / value-block / data, with decoded access-bit permissions), a MAD (MIFARE Application Directory) check, and — for Ultralight/NTAG — the capability container and any NDEF content. It also lists which empty, non-trailer blocks are safe to write to without touching existing data.

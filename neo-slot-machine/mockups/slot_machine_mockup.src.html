@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<!--
+  Slot machine UI first pass — standalone browser mockup, not wired into
+  the firmware yet. Renders 3 reel columns on an HTML canvas with a
+  "cylindrical wheel" illusion (vertical foreshortening + per-row shading)
+  and a classic staggered spin-and-stop.
+
+  Open directly in a browser (file://) — no build step, no server needed.
+  Icons are loaded from ../assets/icons/*.png (normalized, transparent PNGs).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neo Slot Machine — UI mockup (first pass)</title>
+<style>
+  html, body {
+    margin: 0; height: 100%;
+    background: #0a0d12;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    color: #cfe8ff;
+  }
+  #wrap { text-align: center; }
+  h1 {
+    font-size: 18px; letter-spacing: 3px; font-weight: 600;
+    color: #35e6c0; text-transform: uppercase; margin: 0 0 14px;
+  }
+  canvas {
+    background: #05070a;
+    border-radius: 18px;
+    box-shadow: 0 0 0 3px #1c232c, 0 0 40px rgba(53, 230, 192, 0.25), inset 0 0 60px rgba(0,0,0,0.6);
+  }
+  #controls { margin-top: 18px; display: flex; gap: 14px; justify-content: center; align-items: center; }
+  button {
+    font-family: inherit; font-size: 15px; font-weight: 600; letter-spacing: 1px;
+    padding: 12px 26px; border-radius: 10px; border: none; cursor: pointer;
+    background: linear-gradient(180deg, #35e6c0, #18a888); color: #04201a;
+    box-shadow: 0 4px 0 #0e7d66, 0 6px 10px rgba(0,0,0,0.4);
+    transition: transform 0.05s ease;
+  }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #0e7d66; }
+  button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+  #status { min-height: 22px; font-size: 14px; color: #8fa6b8; letter-spacing: 1px; }
+  #status.win { color: #ffd34d; font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>Neo Slot Machine &mdash; UI first pass</h1>
+  <canvas id="reels" width="480" height="340"></canvas>
+  <div id="controls">
+    <button id="spinBtn">SPIN</button>
+  </div>
+  <div id="status">&nbsp;</div>
+</div>
+
+<script>
+const ICON_NAMES = ["reboot", "resistance", "helix", "endline"];
+// Icon PNGs are embedded as base64 data URIs (see ICON_DATA below) rather
+// than loaded via relative <img src> paths, so this mockup is a single
+// self-contained file that works regardless of how it's served/previewed
+// (some embedded browser previews don't resolve relative file:// paths).
+// /*__ICON_DATA__*/ is replaced by tools/build_slot_mockup.py.
+const ICON_DATA = {/*__ICON_DATA__*/};
+
+const canvas = document.getElementById("reels");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+
+// ---- Layout ----
+const REEL_COUNT = 3;
+const REEL_MARGIN = 24;
+const REEL_GAP = 14;
+const REEL_W = (W - REEL_MARGIN * 2 - REEL_GAP * (REEL_COUNT - 1)) / REEL_COUNT;
+const REEL_TOP = 30;
+const REEL_H = H - REEL_TOP - 30;
+const CELL_H = 120;          // one icon's "slot" height along the drum
+const VISIBLE_HALF_ROWS = 2; // draw +/- this many extra rows beyond center for wraparound
+
+// ---- Load icons ----
+const images = {};
+let loadedCount = 0;
+function loadImages(onDone) {
+  ICON_NAMES.forEach(name => {
+    const img = new Image();
+    img.onload = () => { loadedCount++; if (loadedCount === ICON_NAMES.length) onDone(); };
+    img.onerror = () => { loadedCount++; if (loadedCount === ICON_NAMES.length) onDone(); };
+    img.src = ICON_DATA[name];
+    images[name] = img;
+  });
+}
+
+// ---- Reel state ----
+// Each reel has its own long strip of icon indices and a continuous
+// "position" (in cell units) that increases while spinning.
+function randomStrip(len) {
+  const strip = [];
+  for (let i = 0; i < len; i++) strip.push(Math.floor(Math.random() * ICON_NAMES.length));
+  return strip;
+}
+
+class Reel {
+  constructor(stripLen) {
+    this.strip = randomStrip(stripLen);
+    this.position = Math.random() * stripLen; // fractional index into strip
+    this.velocity = 0;
+    this.spinning = false;
+    this.targetPosition = null; // where we ease-out to, set when stopping
+  }
+  iconAt(offsetFromCenter) {
+    const idx = Math.floor(this.position + offsetFromCenter);
+    const n = this.strip.length;
+    return this.strip[((idx % n) + n) % n];
+  }
+  update(dt) {
+    if (this.spinning) {
+      this.position += this.velocity * dt;
+    } else if (this.targetPosition !== null) {
+      // Ease toward the chosen stop position.
+      const diff = this.targetPosition - this.position;
+      if (Math.abs(diff) < 0.01) {
+        this.position = this.targetPosition;
+        this.targetPosition = null;
+        this.velocity = 0;
+        return true; // fully stopped this frame
+      }
+      this.position += diff * Math.min(1, dt * 6);
+    }
+    return false;
+  }
+}
+
+const reels = [];
+for (let i = 0; i < REEL_COUNT; i++) reels.push(new Reel(16));
+
+// ---- Cylindrical drum projection ----
+// Map a row's signed distance from center (in cell units) to a vertical
+// screen offset, a Y-scale, and a brightness, as if icons sit on the
+// inside of a rotating drum viewed face-on with slight perspective.
+const DRUM_MAX_ANGLE = 62; // degrees from center to the edge of the visible window
+function projectRow(offsetCells) {
+  const t = Math.max(-1, Math.min(1, offsetCells / VISIBLE_HALF_ROWS));
+  const angle = t * DRUM_MAX_ANGLE * Math.PI / 180;
+  const screenY = Math.sin(angle) * (REEL_H / 2);
+  const scaleY = Math.cos(angle);          // foreshortening near top/bottom
+  const brightness = 0.35 + 0.65 * scaleY; // darker toward the curve's edge
+  return { screenY, scaleY, brightness };
+}
+
+function drawReel(reel, x) {
+  ctx.save();
+  // Clip to this reel's window so icons don't bleed outside it.
+  ctx.beginPath();
+  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
+  ctx.clip();
+
+  const centerX = x + REEL_W / 2;
+  const centerY = REEL_TOP + REEL_H / 2;
+  const frac = reel.position - Math.floor(reel.position);
+
+  for (let r = -VISIBLE_HALF_ROWS - 1; r <= VISIBLE_HALF_ROWS + 1; r++) {
+    const offsetCells = r - frac;
+    if (Math.abs(offsetCells) > VISIBLE_HALF_ROWS + 1) continue;
+    const { screenY, scaleY, brightness } = projectRow(offsetCells);
+    const iconIdx = reel.iconAt(r);
+    const img = images[ICON_NAMES[iconIdx]];
+    const size = REEL_W * 0.62;
+    const drawH = size * Math.max(0.08, Math.abs(scaleY));
+    const cy = centerY + screenY;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.15, Math.abs(scaleY));
+    ctx.filter = `brightness(${brightness})`;
+    if (img && img.complete && img.naturalWidth) {
+      ctx.drawImage(img, centerX - size / 2, cy - drawH / 2, size, drawH);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawFrame() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Reel background slots.
+  for (let i = 0; i < REEL_COUNT; i++) {
+    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
+    const grad = ctx.createLinearGradient(0, REEL_TOP, 0, REEL_TOP + REEL_H);
+    grad.addColorStop(0, "#02040a");
+    grad.addColorStop(0.5, "#141c24");
+    grad.addColorStop(1, "#02040a");
+    ctx.fillStyle = grad;
+    roundRect(ctx, x, REEL_TOP, REEL_W, REEL_H, 10);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < REEL_COUNT; i++) {
+    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
+    drawReel(reels[i], x);
+  }
+
+  // Payline across the center row.
+  const payY = REEL_TOP + REEL_H / 2;
+  ctx.save();
+  ctx.strokeStyle = winFlash > 0 ? "#ffd34d" : "rgba(53, 230, 192, 0.55)";
+  ctx.lineWidth = winFlash > 0 ? 4 : 2;
+  ctx.setLineDash(winFlash > 0 ? [] : [6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(REEL_MARGIN - 8, payY);
+  ctx.lineTo(W - REEL_MARGIN + 8, payY);
+  ctx.stroke();
+  ctx.restore();
+
+  // Reel bezels on top (drawn after icons so edges stay crisp).
+  for (let i = 0; i < REEL_COUNT; i++) {
+    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
+    ctx.save();
+    ctx.strokeStyle = "#263240";
+    ctx.lineWidth = 3;
+    roundRect(ctx, x, REEL_TOP, REEL_W, REEL_H, 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (winFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.35, winFlash);
+    ctx.fillStyle = "#ffd34d";
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+// ---- Spin control ----
+const spinBtn = document.getElementById("spinBtn");
+const statusEl = document.getElementById("status");
+let winFlash = 0;
+let anySpinning = false;
+
+function startSpin() {
+  if (anySpinning) return;
+  anySpinning = true;
+  winFlash = 0;
+  statusEl.textContent = "Spinning...";
+  statusEl.className = "";
+  spinBtn.disabled = true;
+
+  const chosen = reels.map(() => Math.floor(Math.random() * ICON_NAMES.length));
+
+  reels.forEach((reel, i) => {
+    reel.spinning = true;
+    reel.targetPosition = null;
+    reel.velocity = 14 + Math.random() * 2;
+    // Classic cascade: left reel stops first, then middle, then right.
+    const stopDelay = 900 + i * 650;
+    setTimeout(() => {
+      reel.spinning = false;
+      const n = reel.strip.length;
+      const currentFloor = Math.floor(reel.position);
+      // Rewrite the strip's center slot so it lands on the chosen icon,
+      // then ease to an exact integer position (lands dead-center).
+      const landIndex = currentFloor + 2;
+      reel.strip[((landIndex % n) + n) % n] = chosen[i];
+      reel.targetPosition = landIndex;
+    }, stopDelay);
+  });
+
+  const totalDelay = 900 + (REEL_COUNT - 1) * 650 + 700;
+  setTimeout(() => {
+    anySpinning = false;
+    spinBtn.disabled = false;
+    const allSame = chosen.every(v => v === chosen[0]);
+    if (allSame) {
+      winFlash = 1;
+      statusEl.textContent = `WIN! Three ${ICON_NAMES[chosen[0]]} in a row`;
+      statusEl.className = "win";
+    } else {
+      statusEl.textContent = "Try again";
+      statusEl.className = "";
+    }
+  }, totalDelay);
+}
+spinBtn.addEventListener("click", startSpin);
+
+// ---- Animation loop ----
+let lastT = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  reels.forEach(r => r.update(dt));
+  if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * 0.6);
+  drawFrame();
+  requestAnimationFrame(tick);
+}
+
+loadImages(() => {
+  requestAnimationFrame(tick);
+});
+</script>
+</body>
+</html>
