@@ -30,6 +30,16 @@ static bool gAbortDump = false;
 static uint8_t gCurUid[7];
 static uint8_t gCurUidLen = 0;
 
+// Tap counter test: block 9 (sector 2) is our own owned test data, separate
+// from block 8 (used by the WRITETEST probe). Every tap increments it unless
+// a wipe is queued, in which case that tap resets it to 0 and clears the
+// queue instead. Never touches any block we didn't write ourselves.
+static const int COUNTER_BLOCK = 9;
+static uint32_t gTapCount = 0;
+static bool gWipeArmed = false;
+static void drawStatusLine(); // forward decl; defined after drawUid, used by drawStatic
+static void drawClock();      // forward decl; defined after drawStatusLine, used by drawStatic
+
 static void ch422gWrite(uint8_t addr, uint8_t val) {
   Wire.beginTransmission(addr);
   Wire.write(val);
@@ -56,6 +66,8 @@ static void drawStatic() {
   gfx->setCursor(40, 140);
   gfx->print(adsOk ? "ADS1115 OK" : "ADS1115 NOT FOUND");
   drawRing();
+  drawStatusLine();
+  drawClock();
 }
 
 static void drawJoy(int x, int y, bool pressed) {
@@ -83,12 +95,32 @@ static void drawUid(const String &uid) {
   gfx->print("Tag UID: " + uid);
 }
 
-extern byte pn532_packetbuffer[];
+static void drawStatusLine() {
+  gfx->fillRect(0, 400, LCD_W, 36, RGB565_BLACK);
+  gfx->setTextSize(2);
+  gfx->setCursor(40, 408);
+  if (gWipeArmed) {
+    gfx->setTextColor(RGB565_ORANGE);
+    gfx->print("WIPE QUEUED: next tap resets counter to 0");
+  } else {
+    gfx->setTextColor(RGB565_CYAN);
+    gfx->printf("Tap count: %lu", (unsigned long)gTapCount);
+  }
+}
 
-static bool tagView = false;
-static int vrow = 0, vcol = 0;
-static const int BODY_Y = 70, LINE_H = 9, COL_W = 400;
-static const int LINES_PER_COL = (LCD_H - BODY_Y) / LINE_H;
+// Shows elapsed time since boot (not wall-clock -- there's no battery-backed
+// RTC on this board, so this resets to 0 on every power cycle).
+static void drawClock() {
+  uint32_t s = millis() / 1000;
+  int hh = s / 3600, mm = (s / 60) % 60, ss = s % 60;
+  gfx->fillRect(590, 15, 200, 26, RGB565_BLACK);
+  gfx->setTextColor(RGB565_WHITE);
+  gfx->setTextSize(2);
+  gfx->setCursor(590, 20);
+  gfx->printf("Uptime %02d:%02d:%02d", hh, mm, ss);
+}
+
+extern byte pn532_packetbuffer[];
 
 static String hexStr(const uint8_t *b, int n, bool sep = false) {
   String s;
@@ -108,22 +140,14 @@ static String asciiStr(const uint8_t *b, int n) {
 }
 
 static void viewHeader(int line, const String &s, uint16_t color) {
+  (void)line;
+  (void)color;
   Serial.println(s);
-  gfx->setTextSize(2);
-  gfx->setTextColor(color);
-  gfx->setCursor(8, 4 + line * 20);
-  gfx->print(s);
 }
 
 static void emit(const String &s, uint16_t color = RGB565_WHITE) {
+  (void)color;
   Serial.println(s);
-  if (vrow >= LINES_PER_COL) { vcol++; vrow = 0; }
-  if (vcol >= 2) return;
-  gfx->setTextSize(1);
-  gfx->setTextColor(color);
-  gfx->setCursor(4 + vcol * COL_W, BODY_Y + vrow * LINE_H);
-  gfx->print(s);
-  vrow++;
 }
 
 static void dumpNdef(const uint8_t *m, int len) {
@@ -253,9 +277,6 @@ static void dumpTag(const uint8_t *uid, uint8_t len) {
   else if (sak == 0x00) type = "MIFARE Ultralight / NTAG";
   else if (sak & 0x20) type = "ISO14443-4 (DESFire / smartcard)";
 
-  tagView = true;
-  vrow = vcol = 0;
-  gfx->fillScreen(RGB565_BLACK);
   Serial.printf("TAG_BEGIN uid=%s atqa=%04X sak=%02X type=%s\n", hexStr(uid, len).c_str(), atqa, sak, type);
   viewHeader(0, "UID(" + String(len) + "): " + hexStr(uid, len, true), RGB565_MAGENTA);
   uint8_t atqaB[2] = {(uint8_t)(atqa >> 8), (uint8_t)atqa};
@@ -356,8 +377,57 @@ static void writeTest(int block = 8) {
   Serial.printf("WRITETEST block %d restored to empty: %s\n", block, restoredOk ? "ok" : "FAILED (manual check needed!)");
 }
 
-// Lines from the PC: "J <x> <y> <btn>" for the virtual joystick, or
-// "WRITETEST [block]" to run the safe write/readback/restore probe above.
+// Runs on every newly-detected tag, before the full dump. Owns only
+// COUNTER_BLOCK (block 9 / sector 2) -- never touches sector 39 or anything
+// else. Normally increments the counter; if a wipe is queued, instead zeros
+// the block and clears the queue (so the wipe consumes exactly one tap).
+static void handleTapCounter(const uint8_t *uidIn, uint8_t len) {
+  uint8_t key[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  uint8_t uid[7];
+  memcpy(uid, uidIn, len);
+  if (!nfc.mifareclassic_AuthenticateBlock(uid, len, COUNTER_BLOCK, 0, key)) {
+    Serial.println("TAPCOUNT auth FAILED");
+    return;
+  }
+  if (gWipeArmed) {
+    uint8_t zero[16] = {0};
+    if (nfc.mifareclassic_WriteDataBlock(COUNTER_BLOCK, zero)) {
+      gTapCount = 0;
+      gWipeArmed = false;
+      Serial.printf("WIPE_DONE uid=%s block=%d\n", hexStr(uid, len, true).c_str(), COUNTER_BLOCK);
+    } else {
+      Serial.println("WIPE_DONE write FAILED");
+    }
+  } else {
+    uint8_t data[16];
+    if (!nfc.mifareclassic_ReadDataBlock(COUNTER_BLOCK, data)) {
+      Serial.println("TAPCOUNT read FAILED");
+      return;
+    }
+    // Only trust the block as "our" counter if bytes 4-15 are still zero
+    // (the shape every write from this code leaves behind); otherwise treat
+    // it as uninitialized rather than risk misreading foreign data.
+    bool looksLikeOurs = true;
+    for (int i = 4; i < 16; i++) if (data[i] != 0) looksLikeOurs = false;
+    uint32_t count = 0;
+    if (looksLikeOurs) memcpy(&count, data, 4);
+    count++;
+    uint8_t out[16] = {0};
+    memcpy(out, &count, 4);
+    if (nfc.mifareclassic_WriteDataBlock(COUNTER_BLOCK, out)) {
+      gTapCount = count;
+      Serial.printf("TAP_COUNT uid=%s n=%lu\n", hexStr(uid, len, true).c_str(), (unsigned long)count);
+    } else {
+      Serial.println("TAP_COUNT write FAILED");
+    }
+  }
+  drawStatusLine();
+}
+
+// Lines from the PC: "J <x> <y> <btn>" for the virtual joystick,
+// "WRITETEST [block]" to run the safe write/readback/restore probe above, or
+// "ARM_WIPE" / "DISARM_WIPE" to queue/cancel a one-shot counter reset on the
+// next tapped tag.
 static void pollVirtualJoystick() {
   static String line;
   while (Serial.available()) {
@@ -373,6 +443,14 @@ static void pollVirtualJoystick() {
       int block = 8;
       sscanf(line.c_str(), "WRITETEST %d", &block);
       writeTest(block);
+    } else if (line == "ARM_WIPE") {
+      gWipeArmed = true;
+      Serial.println("WIPE_ARMED");
+      drawStatusLine();
+    } else if (line == "DISARM_WIPE") {
+      gWipeArmed = false;
+      Serial.println("WIPE_DISARMED");
+      drawStatusLine();
     }
     line = "";
   }
@@ -399,19 +477,9 @@ bool pollJoystickPressed() {
 }
 
 void loop() {
-  static uint32_t lastJoy = 0, lastSeen = 0;
+  static uint32_t lastJoy = 0, lastSeen = 0, lastClock = 0;
   pollVirtualJoystick();
-  if (tagView) {
-    int x, y;
-    bool pressed;
-    readJoystick(x, y, pressed);
-    if (pressed) {
-      tagView = false;
-      drawStatic();
-      drawUid(lastUid);
-      delay(300);
-    }
-  } else if (millis() - lastJoy > 60) {
+  if (millis() - lastJoy > 60) {
     lastJoy = millis();
     int x, y;
     bool pressed;
@@ -423,6 +491,10 @@ void loop() {
       Serial.printf("joy x=%d y=%d btn=%d\n", x, y, pressed);
     }
   }
+  if (millis() - lastClock > 1000) {
+    lastClock = millis();
+    drawClock();
+  }
 
   if (nfcOk) {
     uint8_t uid[7];
@@ -432,8 +504,9 @@ void loop() {
       String s = hexStr(uid, len, true);
       if (s != lastUid) {
         lastUid = s;
+        handleTapCounter(uid, len);
         dumpTag(uid, len);
-        if (!tagView) drawUid(s);
+        drawUid(s);
         lastSeen = millis();
       }
     } else if (lastUid != "-" && millis() - lastSeen > 1500) {

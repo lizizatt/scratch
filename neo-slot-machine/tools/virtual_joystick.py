@@ -30,7 +30,7 @@ serial_log = open(LOG_DIR / "serial.log", "a", encoding="utf-8")
 tags_log = LOG_DIR / "tags.jsonl"
 rx_buf = b""
 cur_tag = None
-status = {"uid": "-", "type": "-", "sectors": "-"}
+status = {"uid": "-", "type": "-", "sectors": "-", "tap_count": "-", "wipe_armed": False}
 console_lines = []  # (text, is_joy) tuples fed to the on-screen console
 
 
@@ -59,6 +59,15 @@ def handle_line(line):
         status["sectors"] = m[1]
         if cur_tag is not None:
             cur_tag["notes"].append(line)
+    elif line == "WIPE_ARMED":
+        status["wipe_armed"] = True
+    elif line == "WIPE_DISARMED":
+        status["wipe_armed"] = False
+    elif line.startswith("WIPE_DONE"):
+        status["wipe_armed"] = False
+        status["tap_count"] = 0
+    elif m := re.match(r"TAP_COUNT uid=\S+ n=(\d+)", line):
+        status["tap_count"] = int(m[1])
     elif cur_tag is not None:
         if line.startswith("TAG_END"):
             with open(tags_log, "a", encoding="utf-8") as fh:
@@ -173,6 +182,12 @@ write_test = tk.Button(left, text="Write Test (block 8)",
                         command=lambda: ser.write(b"WRITETEST 8\n"))
 write_test.pack(pady=4, fill="x")
 
+# Queues a one-shot reset of the tap counter (block 9) on the next tapped tag
+# only; never touches sector 39 or any block other than the counter's own.
+queue_wipe = tk.Button(left, text="Queue Wipe (next tap)",
+                       command=lambda: ser.write(b"ARM_WIPE\n"))
+queue_wipe.pack(pady=4, fill="x")
+
 # --- Right pane: live console + raw command backdoor into the firmware ---
 console = tk.Text(right, bg="#111", fg="#ddd", font=("Consolas", 9), wrap="none", state="disabled")
 console.pack(fill="both", expand=True)
@@ -226,7 +241,10 @@ def tick():
     draw()
     refresh_console()
     label.config(text=f"x={x:5d} y={y:5d} btn={int(state['btn'])}")
-    status_label.config(text=f"Last tag: {status['uid']}\nType: {status['type']}\nSectors: {status['sectors']}")
+    queued = "WIPE QUEUED (next tap)" if status["wipe_armed"] else "none"
+    status_label.config(
+        text=f"Last tag: {status['uid']}\nType: {status['type']}\nSectors: {status['sectors']}\n"
+             f"Tap count: {status['tap_count']}\nQueued action: {queued}")
     root.after(50, tick)
 
 

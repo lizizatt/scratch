@@ -6,7 +6,7 @@ Bring-up firmware for:
 - **XD2PA22 joystick** — read via an **ADS1115** I2C ADC (board has only one free analog pin). Confirmed working so far via the virtual joystick tool (`tools/virtual_joystick.py`); a physical joystick hasn't been wired in yet.
 - **EC16920301 RFID kit** — PN532 NFC/RFID V3 in **I2C** mode, confirmed working: reads MIFARE Classic/Ultralight UIDs and dumps full tag contents.
 
-Shows "Hello World", a live joystick position/raw values/button, and a full-screen dump of the last scanned tag (UID, sector/page contents, decoded access bits, NDEF). Also logs to Serial (115200) and, via `tools/virtual_joystick.py`, to `logs/` on the PC. The earlier 1.28" round-LCD version is in git history.
+Shows "Hello World", a live joystick position/raw values/button, a tap counter + uptime clock, and the last scanned tag's UID. Full tag dumps (sector/page contents, decoded access bits, NDEF) go only to Serial/logs — the LCD stays on the joystick view the whole time (see "Tag dump" below). Also logs to Serial (115200) and, via `tools/virtual_joystick.py`, to `logs/` on the PC. The earlier 1.28" round-LCD version is in git history.
 
 ## Why the wiring is unusual
 
@@ -55,13 +55,17 @@ Use the Type-C port next to the **UART** silkscreen (CH343 auto-download). If no
 
 ## Tag dump
 
-When a card is tapped, the screen switches to a full-screen scrolling dump instead of the joystick view:
+When a card is tapped, the firmware dumps it over Serial only — the LCD stays on the joystick view the entire time (no full-screen switch), so you can watch the live joystick/tap-counter/uptime readout while a dump runs in the background:
 
-- **MIFARE Classic**: tries 8 common default keys (both A/B) per sector, reads every block, shows which key worked (also printed over Serial as `KEY S<n> <A|B> <hexkey>`), and decodes the sector trailer access bits.
+- **MIFARE Classic**: tries 8 common default keys (both A/B) per sector, reads every block, shows which key worked (printed over Serial as `KEY S<n> <A|B> <hexkey>`), and decodes the sector trailer access bits.
 - **MIFARE Ultralight / NTAG**: reads all pages and parses any NDEF Text/URI records.
-- Press the joystick button at any time to abort a dump early and return to the joystick view (useful since a full 4K Classic dump with locked sectors can take ~30-60s).
+- Press the joystick button at any time to abort a dump early (useful since a full 4K Classic dump with locked sectors can take ~30-60s) — this still works even though there's no separate view to exit.
 
-Serial also prints structured markers per scan (`TAG_BEGIN uid=... atqa=... sak=... type=...`, `KEY S<n> ...`, `TAG_END`) used by the logging tool below.
+Serial also prints structured markers per scan (`TAG_BEGIN uid=... atqa=... sak=... type=...`, `KEY S<n> ...`, `TAG_END`) used by the logging tool below; the dump is best viewed in `tools/virtual_joystick.py`'s console pane or `logs/serial.log`, since the physical screen no longer shows it.
+
+## Uptime clock
+
+The top-right of the LCD shows **"Uptime HH:MM:SS"**, counted from `millis()` since boot. There's no battery-backed RTC on this board (or in the ESP32-S3 itself — its RTC timer only survives deep sleep, not a full power loss), so this is elapsed-time-since-last-boot only, not wall-clock time, and it resets to zero on every power cycle or reflash. If a feature ever needs real time tracking across power cycles (e.g. a daily free-spins reset), it would need an external battery-backed RTC module (e.g. DS3231 over I2C) or a WiFi+NTP sync at each boot — neither is wired up currently.
 
 ## Virtual joystick (no physical joystick needed yet)
 
@@ -74,8 +78,18 @@ python tools/virtual_joystick.py COM17
 
 - Drag the pad, use arrow keys/WASD, or hold **Press** for the button.
 - **Write Test (block 8)** button sends `WRITETEST 8` to the firmware, which runs a safe write→read-back→restore probe on a confirmed-empty block (refuses to touch anything already in use, and always restores the block to zero afterward). Watch the console/`logs/serial.log` for the `WRITETEST ... PASS/FAIL` result.
+- **Queue Wipe (next tap)** button sends `ARM_WIPE`. See "Tap counter + wipe queue" below.
 - All non-joystick serial output is appended to `logs/serial.log`; each tag dump is also parsed into a JSON record in `logs/tags.jsonl` (`logs/` is gitignored).
 - Firmware falls back to the real ADS1115/GPIO6 joystick automatically ~1s after the script stops sending.
+
+## Tap counter + wipe queue (block 9 test feature)
+
+Every tag tap increments a 4-byte counter in block 9 (sector 2) — a block we own exclusively, separate from the `WRITETEST` scratch block 8 and never overlapping sector 39's real NeoBand data. The firmware authenticates block 9 with the default transport key, reads/writes only those 16 bytes, and leaves everything else on the tag untouched.
+
+- The physical LCD shows **"Tap count: N"** above the UID bar in the joystick/idle view.
+- `tools/virtual_joystick.py`'s status panel mirrors the same count plus a queued-action line.
+- Sending `ARM_WIPE` (via the **Queue Wipe (next tap)** button or the raw command box) arms a one-shot reset: the physical screen and the app both switch to **"WIPE QUEUED: next tap resets counter to 0"**, and the *next* tag tapped has its counter zeroed and the queue cleared instead of being incremented — a single tap, then back to normal counting. `DISARM_WIPE` cancels a queued wipe without waiting for a tap.
+- Serial markers: `TAP_COUNT uid=... n=<value>`, `WIPE_ARMED`, `WIPE_DISARMED`, `WIPE_DONE uid=... block=9`.
 
 ## Tag schema analyzer
 

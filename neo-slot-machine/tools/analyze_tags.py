@@ -30,6 +30,8 @@ KNOWN_FIELDS = {
     240: "player name",
     241: "unknown (observed value '0' -- counter/level/team-index?)",
     242: "corp/faction name",
+    8: "our WRITETEST probe scratch block (should read back empty)",
+    9: "our tap-counter test field (src/main.cpp handleTapCounter, 4-byte LE count)",
 }
 
 
