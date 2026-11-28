@@ -36,8 +36,14 @@ def handle_line(line):
     serial_log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
     serial_log.flush()
     if line.startswith("TAG_BEGIN"):
-        f = dict(p.split("=", 1) for p in line.split()[1:])
-        cur_tag = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **f, "keys": {}, "blocks": {}, "unreadable": [], "notes": []}
+        m = re.match(r"TAG_BEGIN uid=(\S+) atqa=(\S+) sak=(\S+) type=(.*)", line)
+        if not m:
+            return
+        cur_tag = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "uid": m[1], "atqa": m[2], "sak": m[3], "type": m[4],
+            "keys": {}, "blocks": {}, "unreadable": [], "notes": [],
+        }
     elif cur_tag is not None:
         if line.startswith("TAG_END"):
             with open(tags_log, "a", encoding="utf-8") as fh:
@@ -62,7 +68,11 @@ def pump_serial():
     rx_buf += ser.read(4096)
     while b"\n" in rx_buf:
         raw, rx_buf = rx_buf.split(b"\n", 1)
-        handle_line(raw.decode("utf-8", "replace").strip())
+        try:
+            handle_line(raw.decode("utf-8", "replace").strip())
+        except Exception as e:
+            serial_log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [parse error: {e}] {raw!r}\n")
+            serial_log.flush()
 
 ser = serial.Serial()
 ser.port, ser.baudrate, ser.timeout = PORT, 115200, 0
