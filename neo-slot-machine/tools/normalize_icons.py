@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Normalize slot-wheel icon artwork into clean transparent-background PNGs.
 
-Input icons (assets/icons_raw/*) come from various sources with a solid
-black or white background (no alpha channel), in mixed formats (webp/png/jpg)
-and sizes. This script:
+Input icons (assets/icons_raw/*) come from various sources, either with a
+solid black/white background (no alpha channel) or already-transparent
+artwork (e.g. a webp silhouette). In both cases this script:
 
-  1. Detects the background color by sampling a corner pixel.
-  2. Chroma-keys it out to alpha, "despilling" anti-aliased edge pixels so no
-     background color fringe remains (standard un-premultiply technique).
+  1. If the source has no real transparency yet, detects the background
+     color by sampling a corner pixel and chroma-keys it out to alpha,
+     despilling anti-aliased edge pixels so no background color fringe
+     remains (standard un-premultiply technique). Already-transparent
+     sources are passed through this step unchanged.
+  2. Optionally recolors flat/silhouette artwork to a target color via
+     RECOLOR_MAP below, preserving each pixel's existing alpha (so
+     anti-aliased edges stay soft) -- useful for single-color line art
+     that needs a palette swap to fit the other icons' theme.
   3. Crops to the opaque content's bounding box (with a small padding).
   4. Pads to a square canvas and resizes to a fixed icon size.
   5. Saves as RGBA PNG into assets/icons/.
@@ -33,9 +39,23 @@ OUT_DIR = ROOT / "assets" / "icons"
 LOW_THRESH = 18.0
 HIGH_THRESH = 60.0
 
+# Icon stem -> target RGB to flatten single-color/silhouette artwork to, so
+# it fits the other icons' neon palette. Alpha is preserved untouched.
+RECOLOR_MAP = {
+    "neotropolis": (157, 78, 255),  # vivid violet -- distinct from the other
+                                     # 4 icons' teal/black/yellow/red hues
+}
+
 
 def dist(a, b):
     return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
+
+
+def has_real_alpha(im):
+    """True if the image already carries meaningful transparency (e.g. a
+    pre-keyed silhouette), as opposed to a fully-opaque flat background."""
+    lo, hi = im.getchannel("A").getextrema()
+    return lo < 10 and hi > 200
 
 
 def detect_background(im):
@@ -76,6 +96,18 @@ def dechroma(im, bg):
     return im
 
 
+def recolor(im, rgb):
+    """Flatten every pixel's RGB to `rgb`, keeping its existing alpha -- for
+    single-color silhouette artwork getting a palette swap."""
+    w, h = im.size
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            a = px[x, y][3]
+            px[x, y] = (rgb[0], rgb[1], rgb[2], a)
+    return im
+
+
 def crop_and_pad(im, pad, size):
     bbox = im.getbbox()  # relies on alpha channel for transparent bounds
     if bbox:
@@ -96,8 +128,12 @@ def process_one(path: pathlib.Path, size: int, pad: int) -> pathlib.Path:
     inset = 2
     if w > inset * 4 and h > inset * 4:
         im = im.crop((inset, inset, w - inset, h - inset))
-    bg = detect_background(im)
-    im = dechroma(im, bg)
+    if not has_real_alpha(im):
+        bg = detect_background(im)
+        im = dechroma(im, bg)
+    recolor_rgb = RECOLOR_MAP.get(path.stem)
+    if recolor_rgb:
+        im = recolor(im, recolor_rgb)
     im = crop_and_pad(im, pad, size)
     out_path = OUT_DIR / (path.stem + ".png")
     im.save(out_path)
