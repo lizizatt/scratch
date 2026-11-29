@@ -531,7 +531,9 @@ function buildCylinderMesh() {
   }
   for (let k = 0; k < CYL_SEGMENTS; k++) {
     const a = k * 2, b = a + 1, c = a + 2, d = a + 3;
-    idx.push(a, b, c, b, d, c);
+    // Counter-clockwise when viewed from +Z (front of cylinder), so CULL_FACE
+    // keeps the convex outer surface and culls the inside back wall.
+    idx.push(a, c, b, b, c, d);
   }
   // 2) Left & right metallic side rims (u < 0 sentinel for metal shader)
   [-1, 1].forEach(side => {
@@ -548,8 +550,8 @@ function buildCylinderMesh() {
     }
     for (let k = 0; k < CYL_SEGMENTS; k++) {
       const a = base + k * 2, b = a + 1, c = a + 2, d = a + 3;
-      if (side > 0) idx.push(a, c, b, b, c, d);
-      else idx.push(a, b, c, b, d, c);
+      if (side > 0) idx.push(a, b, c, b, d, c);
+      else idx.push(a, c, b, b, c, d);
     }
   });
 
@@ -651,8 +653,8 @@ function drawFrame() {
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.useProgram(glProg);
 
-  const camZ = 3.85;
-  const proj = makePerspective(28 * Math.PI / 180, W / H, 0.1, 20.0);
+  const camZ = 6.1;
+  const proj = makePerspective(30 * Math.PI / 180, W / H, 0.1, 20.0);
   gl.uniformMatrix4fv(gl.getUniformLocation(glProg, "uProj"), false, proj);
   gl.uniform3f(gl.getUniformLocation(glProg, "uCamPos"), 0, 0, camZ);
 
