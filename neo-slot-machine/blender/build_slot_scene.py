@@ -27,7 +27,7 @@ OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 REEL_X = [-1.18, 0.0, 1.18]
 CYL_RADIUS = 1.45
-CYL_WIDTH = 0.86
+CYL_WIDTH = 0.96
 CYL_RIM_THICK = 0.035
 CYL_FACES = 16
 
