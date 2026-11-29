@@ -419,6 +419,8 @@ const TEX_H = STRIP_LEN * TEX_SLOT_H; // 2048
 let gl = null;
 let glProg = null;
 let glBuffers = null;
+let bgBuffers = null;
+let bgTexture = null;
 let reelTextures = [];
 let reelCanvases = [];
 
@@ -449,12 +451,21 @@ const FS_SRC = `
   uniform vec3 uCamPos;
   uniform float uSpinBlur;
   uniform float uWinFlash;
+  uniform float uIsBackplane;
   uniform vec3 uInnerColor;
   uniform float uInnerInt;
   varying vec3 vNorm;
   varying vec3 vWorldPos;
   varying vec2 vUv;
   void main() {
+    if (uIsBackplane > 0.5) {
+      vec3 pcb = texture2D(uTex, vUv).rgb;
+      float gapMask = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x) *
+                      smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.8, vUv.y);
+      vec3 lit = pcb * (0.28 + uInnerColor * uInnerInt * 0.65) * gapMask;
+      gl_FragColor = vec4(lit, 1.0);
+      return;
+    }
     vec3 N = normalize(vNorm);
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L = normalize(vec3(-0.25, 0.65, 1.0));
@@ -584,6 +595,79 @@ function buildCylinderMesh() {
   };
 }
 
+function buildBackplaneMesh() {
+  const w = 1.9, h = 1.65, z = -0.35;
+  const pos = new Float32Array([-w, -h, z,  w, -h, z,  -w, h, z,  w, h, z]);
+  const norm = new Float32Array([0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1]);
+  const uv = new Float32Array([0, 1,  1, 1,  0, 0,  1, 0]);
+  const idx = new Uint16Array([0, 1, 2, 1, 3, 2]);
+  const makeBuf = (target, data) => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(target, buf);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return buf;
+  };
+  return {
+    pos: makeBuf(gl.ARRAY_BUFFER, pos),
+    norm: makeBuf(gl.ARRAY_BUFFER, norm),
+    uv: makeBuf(gl.ARRAY_BUFFER, uv),
+    idx: makeBuf(gl.ELEMENT_ARRAY_BUFFER, idx),
+    count: idx.length,
+  };
+}
+
+function paintCircuitTexture() {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const g = c.getContext("2d");
+  g.fillStyle = "#04070a";
+  g.fillRect(0, 0, 512, 512);
+
+  // Subtle dark PCB traces, 45-degree bus lines, and vias concentrated
+  // around the center/gap columns between the three drums.
+  g.strokeStyle = "#18384a";
+  g.lineWidth = 2;
+  const cols = [155, 170, 185, 327, 342, 357];
+  cols.forEach((x, idx) => {
+    g.beginPath();
+    g.moveTo(x, 20);
+    g.lineTo(x, 140 + (idx % 3) * 35);
+    g.lineTo(x + (idx % 2 ? 18 : -18), 190 + (idx % 3) * 35);
+    g.lineTo(x + (idx % 2 ? 18 : -18), 360);
+    g.lineTo(x, 410);
+    g.lineTo(x, 495);
+    g.stroke();
+  });
+
+  // Cross-traces & SMD pads/vias
+  g.strokeStyle = "#122a38";
+  g.lineWidth = 1.5;
+  for (let y = 48; y < 480; y += 36) {
+    g.beginPath();
+    g.moveTo(120, y);
+    g.lineTo(195, y);
+    g.moveTo(317, y + 14);
+    g.lineTo(392, y + 14);
+    g.stroke();
+
+    g.fillStyle = "#2b5b70";
+    [155, 185, 327, 357].forEach(vx => {
+      g.beginPath();
+      g.arc(vx, y + (vx > 250 ? 14 : 0), 3, 0, Math.PI * 2);
+      g.fill();
+    });
+  }
+
+  // Small dark IC packages in the gaps
+  g.fillStyle = "#0b1117";
+  g.strokeStyle = "#224659";
+  [[152, 220, 32, 48], [326, 260, 32, 48]].forEach(([rx, ry, rw, rh]) => {
+    g.fillRect(rx, ry, rw, rh);
+    g.strokeRect(rx, ry, rw, rh);
+  });
+  return c;
+}
+
 function paintReelAtlas(reel, texCanvas) {
   const c = texCanvas.getContext("2d");
   for (let i = 0; i < STRIP_LEN; i++) {
@@ -639,8 +723,17 @@ function initWebGL() {
   gl.useProgram(glProg);
 
   glBuffers = buildCylinderMesh();
+  bgBuffers = buildBackplaneMesh();
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
+
+  bgTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, bgTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paintCircuitTexture());
 
   for (let i = 0; i < REEL_COUNT; i++) {
     const tc = document.createElement("canvas");
@@ -680,9 +773,8 @@ function drawFrame() {
     innerInt += 1.6 * winFlash;
   }
 
-  // Cabinet interior glow visible in the gaps between/around the drums
-  const bgScale = 0.16 * innerInt;
-  gl.clearColor(0.01 + innerR * bgScale, 0.015 + innerG * bgScale, 0.025 + innerB * bgScale, 1.0);
+  // Keep the outer background behind the wheels pure black.
+  gl.clearColor(0.0, 0.0, 0.0, 1.0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
   const camZ = 6.1;
@@ -699,10 +791,27 @@ function drawFrame() {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
   };
+
+  // Draw recessed circuitry backplane behind/between the reels
+  bindAttr("aPos", bgBuffers.pos, 3);
+  bindAttr("aNorm", bgBuffers.norm, 3);
+  bindAttr("aUv", bgBuffers.uv, 2);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bgBuffers.idx);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, bgTexture);
+  gl.uniform1i(gl.getUniformLocation(glProg, "uTex"), 0);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uIsBackplane"), 1.0);
+  gl.uniform3f(gl.getUniformLocation(glProg, "uOffset"), 0, 0, -camZ);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uRotX"), 0.0);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uSpinBlur"), 0.0);
+  gl.drawElements(gl.TRIANGLES, bgBuffers.count, gl.UNSIGNED_SHORT, 0);
+
+  // Draw the 3 physical 3D drums
   bindAttr("aPos", glBuffers.pos, 3);
   bindAttr("aNorm", glBuffers.norm, 3);
   bindAttr("aUv", glBuffers.uv, 2);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glBuffers.idx);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uIsBackplane"), 0.0);
 
   for (let i = 0; i < REEL_COUNT; i++) {
     syncReelTexture(i);
