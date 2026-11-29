@@ -604,6 +604,8 @@ let forcedChosen = null; // set via window.debugForceResult() for QA
 let winFlash = 0;
 let winColor = "53,230,192";
 const NOTIFY_DEFAULT_MS = 2800;
+let currentSpinId = 0; // bumped on every runSpin() call/cancellation so stale scheduled callbacks can no-op
+let decorativeSpinActive = false; // true only for the purely cosmetic idle/attract spin, never a scored one
 
 // A band's entry in bandStore is its real persisted balance -- only ever
 // read when a band taps in, and only ever written when that same band
@@ -806,7 +808,11 @@ function showLoot(mainText, subText) {
 // ---- Reel spin engine ----
 // Shared by both a real (scored) spin and the idle decorative auto-spin;
 // only decides how the reels physically land, never scoring/state.
+// Each call gets a spinId so a cancellation (see cancelDecorativeSpin)
+// can invalidate its still-pending reel-stop/onComplete timeouts.
 function runSpin(chosen, onComplete) {
+  currentSpinId++;
+  const spinId = currentSpinId;
   winFlash = 0;
   reels.forEach((reel, i) => {
     reel.spinning = true;
@@ -815,6 +821,7 @@ function runSpin(chosen, onComplete) {
     // Classic cascade: left reel stops first, then middle, then right.
     const stopDelay = 900 + i * 650;
     setTimeout(() => {
+      if (spinId !== currentSpinId) return; // this spin was cancelled/superseded
       reel.spinning = false;
       const n = reel.strip.length;
       const currentFloor = Math.floor(reel.position);
@@ -826,21 +833,46 @@ function runSpin(chosen, onComplete) {
     }, stopDelay);
   });
   const totalDelay = 900 + (REEL_COUNT - 1) * 650 + 700;
-  setTimeout(() => onComplete(chosen), totalDelay);
+  setTimeout(() => {
+    if (spinId !== currentSpinId) return;
+    onComplete(chosen);
+  }, totalDelay);
 }
 
 // Background "attract mode" spin: always lands one of the 3 corp icons
 // (never a jackpot), never scores, never shows any notification -- purely
 // visual so the reels never look frozen/jump when the real loop starts.
+// Unlike a scored spin, a NeoBand tap can interrupt this one immediately
+// (see cancelDecorativeSpin) -- there's nothing riding on it, so there's
+// no reason to make someone who just walked up wait out a cosmetic spin.
 function performDecorativeSpin() {
   if (anySpinning) return;
   anySpinning = true;
-  setPlayControlsEnabled(false); // taps/joystick are no-ops mid-spin; don't leave them looking live
+  decorativeSpinActive = true;
+  // Joystick/reset-bands are locked as usual, but NeoBand tap buttons are
+  // deliberately left enabled so a tap can interrupt this spin below.
+  setPlayControlsEnabled(false, { lockBandTaps: false });
   const name = CORP_ICON_NAMES[Math.floor(Math.random() * CORP_ICON_NAMES.length)];
   const idx = ICON_NAMES.indexOf(name);
   runSpin([idx, idx, idx], () => {
     anySpinning = false;
+    decorativeSpinActive = false;
     setPlayControlsEnabled(true);
+  });
+}
+
+// Interrupts an in-flight decorative spin so a NeoBand tap can be acted
+// on immediately instead of being dropped. Reels ease to the nearest
+// resting position rather than freezing abruptly.
+function cancelDecorativeSpin() {
+  if (!decorativeSpinActive) return;
+  currentSpinId++; // invalidate this spin's pending reel-stop/onComplete timeouts
+  decorativeSpinActive = false;
+  anySpinning = false;
+  setPlayControlsEnabled(true);
+  reels.forEach(reel => {
+    reel.spinning = false;
+    reel.targetPosition = Math.round(reel.position);
   });
 }
 
@@ -887,10 +919,10 @@ function resolveScoredSpin(chosen) {
   updateLuckyVisual();
 }
 
-function setPlayControlsEnabled(enabled) {
+function setPlayControlsEnabled(enabled, { lockBandTaps = true } = {}) {
   joyDownBtn.disabled = !enabled;
   joyUpBtn.disabled = !enabled;
-  bandBtns.forEach(b => { b.disabled = !enabled; });
+  if (lockBandTaps) bandBtns.forEach(b => { b.disabled = !enabled; });
   // Reset-bands mutates the same bandStore entry a spin in flight is
   // about to write its winnings into -- if it ran mid-spin, the spin's
   // result would land on a freshly zeroed record instead of being
@@ -902,7 +934,16 @@ function setPlayControlsEnabled(enabled) {
 
 // ---- Input handlers (simulated NeoBand taps + joystick) ----
 function handleBandTap(band) {
-  if (anySpinning) return; // locked out mid-spin (decorative or scored)
+  if (anySpinning) {
+    // The cosmetic idle/attract spin never scores anything, so a tap can
+    // interrupt it outright instead of being dropped. A real (scored)
+    // spin still locks out taps until it resolves.
+    if (decorativeSpinActive) {
+      cancelDecorativeSpin();
+    } else {
+      return;
+    }
+  }
   if (appState === STATE.IDLE) {
     currentBand = band;
     sessionPot = { points: 0, luckySpins: 0 };
