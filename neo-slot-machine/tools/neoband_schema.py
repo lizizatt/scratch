@@ -181,14 +181,14 @@ def read_corp(blocks: dict) -> CorpReadResult:
 # against `alleycatassetacquisitions/neoband-app` before the event.
 #
 # Safety invariant: every block we write MUST begin with `SLOT_MACHINE_MAGIC`
-# ("NEO1"), and any writer MUST call `slot_machine_region_status(blocks)` on
+# ("DAME"), and any writer MUST call `slot_machine_region_status(blocks)` on
 # every tap. If any block in our region contains non-empty data without our
 # magic prefix, a writer MUST treat it as foreign data, back off immediately,
 # and never overwrite it.
 # ---------------------------------------------------------------------------
 
 SLOT_MACHINE_REL_BLOCKS = (12, 13, 14)  # User Field 13..15 (abs 252-254)
-SLOT_MACHINE_MAGIC = "NEO1"
+SLOT_MACHINE_MAGIC = "DAME"
 
 
 def classify_block(sector: int, rel_block: int) -> str:
@@ -210,7 +210,7 @@ def classify_block(sector: int, rel_block: int) -> str:
         if rel_block == DOCUMENTED_CORP_BLOCK:
             return "Allegiance Affiliation field (never write -- this is what we read)"
         if rel_block in SLOT_MACHINE_REL_BLOCKS:
-            return "slot-machine claimed placeholder (User Field 13-15 -- verify empty or NEO1 magic before writing)"
+            return "slot-machine claimed placeholder (User Field 13-15 -- verify empty or DAME magic before writing)"
         return "user field (part of FIELD_MAP, currently a generic placeholder -- avoid writing)"
     return "unclassified"
 
@@ -222,7 +222,7 @@ def safe_write_candidates(blocks: dict) -> list:
 
     Every other sector/block (reserved, faction, allegiance, and the front
     user fields 0-11) is excluded. If any block in `SLOT_MACHINE_REL_BLOCKS`
-    holds foreign (non-NEO1) data, that block is excluded as unsafe.
+    holds foreign (non-DAME) data, that block is excluded as unsafe.
     """
     candidates = []
     first, _ = sector_range(USERNAME_SECTOR)
@@ -244,7 +244,7 @@ def slot_machine_region_status(blocks: dict) -> dict:
       - `status`: "free" (all empty), "ours" (non-empty blocks all start with
         `SLOT_MACHINE_MAGIC`), or "conflict" (foreign data found).
       - `writable`: bool — True for "free" or "ours", False for "conflict".
-      - `foreign_blocks`: list of absolute block numbers with non-NEO1 data.
+      - `foreign_blocks`: list of absolute block numbers with non-DAME data.
       - `notes`: human-readable diagnostic messages.
     """
     first, _ = sector_range(USERNAME_SECTOR)
