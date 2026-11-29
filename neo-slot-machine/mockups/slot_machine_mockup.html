@@ -482,26 +482,26 @@ const FS_SRC = `
       baseColor = texture2D(uTex, vUv).rgb;
     }
 
+    // Base front-lit shading (drums are solid opaque metal)
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, H), 0.0), specPow) * specAmt;
     float edgeAO = smoothstep(-1.35, -0.35, vWorldPos.y) * smoothstep(1.35, 0.35, vWorldPos.y);
-
-    // Base front-lit shading
-    float light = (0.42 + 0.75 * diff) * (0.40 + 0.60 * edgeAO);
+    float light = (0.42 + 0.72 * diff) * (0.38 + 0.62 * edgeAO);
     vec3 col = baseColor * light + vec3(0.85, 0.93, 1.0) * spec * (0.35 + 0.65 * edgeAO);
 
-    // Internal cabinet light: illuminates side rims, grazing drum edges,
-    // and bounces off the brushed metal from within the machine.
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.0);
+    // Internal cabinet light: leaks ONLY through the cracks (the 3D side rims,
+    // the left/right edges next to the reel gaps, the top/bottom housing
+    // edges, and thin slits between faces), leaving the drum faces opaque.
     vec3 innerBounce = uInnerColor * uInnerInt;
     if (isRim) {
-      col += baseColor * innerBounce * 1.15 + innerBounce * 0.28;
+      col += baseColor * innerBounce * 1.15 + innerBounce * 0.32;
     } else {
-      col += baseColor * innerBounce * (0.22 + 0.35 * diff);
-      col += innerBounce * fresnel * 0.55;
-    }
-    if (uWinFlash > 0.0) {
-      col += innerBounce * (0.22 * uWinFlash);
+      float sideCrack = pow(abs(vUv.x * 2.0 - 1.0), 4.5);
+      float vertCrack = pow(1.0 - max(dot(N, V), 0.0), 3.5);
+      float seamPos = fract(vUv.y * 16.0);
+      float seamCrack = smoothstep(0.03, 0.0, min(seamPos, 1.0 - seamPos)) * 0.25;
+      float leak = sideCrack * 0.75 + vertCrack * 0.45 + seamCrack;
+      col += innerBounce * leak;
     }
     gl_FragColor = vec4(col, 1.0);
   }
@@ -681,7 +681,7 @@ function drawFrame() {
   }
 
   // Cabinet interior glow visible in the gaps between/around the drums
-  const bgScale = 0.09 * innerInt;
+  const bgScale = 0.16 * innerInt;
   gl.clearColor(0.01 + innerR * bgScale, 0.015 + innerG * bgScale, 0.025 + innerB * bgScale, 1.0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
