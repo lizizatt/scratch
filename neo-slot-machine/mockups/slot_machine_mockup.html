@@ -14,7 +14,17 @@
        banked, and one is consumed on every spin while logged in.
     3. Joystick-up prompts "tap to save"; tapping completes the write
        (or shows a retryable failure if "write fail" fault injection is
-       on) and returns to idle with a farewell popup.
+       on) and returns to idle with a farewell popup. Points/lucky spins
+       earned this session only live in volatile "session pot" memory
+       until that write succeeds -- the NeoBand's real persisted balance
+       (read at login, written at logout) never changes mid-session.
+    4. If no one ever comes back to tap out (band lost/owner walked off),
+       "FORGOT TO TAP OUT?" starts an unattended-recovery challenge: match
+       a randomized 5-step up/down sequence on the joystick to force the
+       session closed. Success forfeits that session's pot into a shared
+       "unclaimed pot" that automatically folds into whoever logs in
+       next -- the stuck band's own balance is untouched, since it was
+       never successfully written.
 
   Open directly in a browser (file://) — no build step, no server needed.
   Icons are loaded from ../assets/icons/*.png (normalized, transparent PNGs).
@@ -125,6 +135,10 @@
     background: linear-gradient(180deg, #4a5564, #2c3540); color: #d7e3ee;
     box-shadow: 0 3px 0 #1a2129, 0 5px 8px rgba(0,0,0,0.4);
   }
+  #releaseBtn {
+    background: linear-gradient(180deg, #ffb24a, #c9701f); color: #2a1300;
+    box-shadow: 0 3px 0 #8a4c12, 0 5px 8px rgba(0,0,0,0.4);
+  }
 </style>
 </head>
 <body>
@@ -156,6 +170,12 @@
       <div class="row">
         <button id="joyDownBtn" class="sim-btn joy-btn">&#9660; SPIN</button>
         <button id="joyUpBtn" class="sim-btn joy-btn">&#9650; SIGN OUT</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <div class="control-label">Unattended recovery (touch)</div>
+      <div class="row">
+        <button id="releaseBtn" disabled>FORGOT TO TAP OUT?</button>
       </div>
     </div>
     <div class="control-group">
@@ -570,7 +590,12 @@ function roundRect(c, x, y, w, h, r) {
 // LOGGED_IN: band is active, joystick-down spins for score.
 // LOGOUT_PENDING: joystick-up was pressed; waiting on a confirming tap
 //   (which writes the final state back to the band) to actually sign out.
-const STATE = { IDLE: "idle", LOGGING_IN: "loggingIn", LOGGED_IN: "loggedIn", LOGOUT_PENDING: "logoutPending" };
+// RECOVERY_CHALLENGE: "FORGOT TO TAP OUT?" was pressed from
+//   LOGOUT_PENDING because no one came back to confirm; a randomized
+//   joystick up/down sequence must be matched to force the session
+//   closed (the original owner's own band tap still works normally here
+//   too, cancelling the challenge and completing an ordinary sign-out).
+const STATE = { IDLE: "idle", LOGGING_IN: "loggingIn", LOGGED_IN: "loggedIn", LOGOUT_PENDING: "logoutPending", RECOVERY_CHALLENGE: "recoveryChallenge" };
 let appState = STATE.IDLE;
 let currentBand = null; // the MOCK_BANDS entry currently tapped in
 let simulateWriteFail = false;
@@ -578,8 +603,27 @@ let anySpinning = false;
 let forcedChosen = null; // set via window.debugForceResult() for QA
 let winFlash = 0;
 let winColor = "53,230,192";
+const NOTIFY_DEFAULT_MS = 2800;
+
+// A band's entry in bandStore is its real persisted balance -- only ever
+// read when a band taps in, and only ever written when that same band
+// successfully taps out. sessionPot is everything earned since the
+// current login that hasn't been committed to the balance yet; it's
+// volatile (lives only in this tab's memory) by design, mirroring real
+// NeoBand hardware that isn't physically present at the reader for the
+// whole session. unclaimedPot holds a session's pot when it gets force-
+// released via the recovery challenge instead of a normal tap-out --
+// the next person who logs in (with any band) inherits it.
+let sessionPot = { points: 0, luckySpins: 0 };
+let unclaimedPot = { points: 0, luckySpins: 0 };
+let challengeSequence = null;
+let challengeProgress = 0;
+const CHALLENGE_LENGTH = 5;
+const JOY_DOWN_DEFAULT = "\u25bc SPIN";
+const JOY_UP_DEFAULT = "\u25b2 SIGN OUT";
 
 const idleOverlayEl = document.getElementById("idleOverlay");
+const idleOverlayBaseHTML = idleOverlayEl.innerHTML;
 const notifyEl = document.getElementById("notify");
 const lootEl = document.getElementById("loot");
 const lootMainEl = document.getElementById("lootMain");
@@ -592,6 +636,7 @@ const joyDownBtn = document.getElementById("joyDownBtn");
 const joyUpBtn = document.getElementById("joyUpBtn");
 const writeFailBtn = document.getElementById("writeFailBtn");
 const resetBandsBtn = document.getElementById("resetBandsBtn");
+const releaseBtn = document.getElementById("releaseBtn");
 const bandBtns = Array.from(document.querySelectorAll(".sim-btn[data-band]"));
 
 // ---- Idle decorative auto-spin ----
@@ -613,17 +658,42 @@ function clearIdleSpinTimer() {
 function setAppState(next) {
   appState = next;
   idleOverlayEl.style.display = next === STATE.IDLE ? "flex" : "none";
-  scoreTabEl.style.display = (next === STATE.LOGGED_IN || next === STATE.LOGOUT_PENDING) ? "flex" : "none";
+  if (next === STATE.IDLE) updateIdleOverlayText();
+  scoreTabEl.style.display = (next === STATE.LOGGED_IN || next === STATE.LOGOUT_PENDING || next === STATE.RECOVERY_CHALLENGE) ? "flex" : "none";
+  releaseBtn.disabled = next !== STATE.LOGOUT_PENDING;
+  setJoystickLabels(next === STATE.RECOVERY_CHALLENGE);
   if (next === STATE.IDLE) scheduleIdleSpin(); else clearIdleSpinTimer();
   updateLuckyVisual();
+}
+
+// While idle, hint that an abandoned session's pot is waiting to be
+// folded into the next login (see unclaimedPot / the recovery challenge).
+function updateIdleOverlayText() {
+  if (unclaimedPot.points > 0 || unclaimedPot.luckySpins > 0) {
+    const luckyPart = unclaimedPot.luckySpins > 0 ? `, +${unclaimedPot.luckySpins} lucky spin${unclaimedPot.luckySpins > 1 ? "s" : ""}` : "";
+    idleOverlayEl.innerHTML = `${idleOverlayBaseHTML}<br><span style="color:#ffd34d;font-weight:700;">Unclaimed pot waiting: +${unclaimedPot.points} pts${luckyPart}</span>`;
+  } else {
+    idleOverlayEl.innerHTML = idleOverlayBaseHTML;
+  }
+}
+
+// The joystick buttons double as the recovery challenge's up/down input
+// -- relabel them while that challenge is active so it's clear they're
+// not spinning/signing out right now.
+function setJoystickLabels(challengeMode) {
+  joyDownBtn.textContent = challengeMode ? "\u25bc DOWN" : JOY_DOWN_DEFAULT;
+  joyUpBtn.textContent = challengeMode ? "\u25b2 UP" : JOY_UP_DEFAULT;
 }
 
 // Lucky-mode visuals (gold border + gold-weighted scrolling reel flavor)
 // are only shown while actively logged in and playing with banked lucky
 // spins -- turned off during the logout prompt per the design, and of
-// course while no one's logged in at all.
+// course while no one's logged in at all. Checks the persisted balance
+// plus whatever's accrued in the live session pot, since lucky spins
+// earned just now are usable immediately even though they're not
+// written back to the band yet.
 function updateLuckyVisual() {
-  const active = appState === STATE.LOGGED_IN && currentBand && getBandState(currentBand.id).luckySpins > 0;
+  const active = appState === STATE.LOGGED_IN && currentBand && (getBandState(currentBand.id).luckySpins + sessionPot.luckySpins) > 0;
   luckyMode = active;
   canvas.classList.toggle("lucky", active);
 }
@@ -631,18 +701,21 @@ function updateLuckyVisual() {
 function updateScoreTab() {
   if (!currentBand) return;
   const bs = getBandState(currentBand.id);
+  const points = bs.points + sessionPot.points;
+  const lucky = bs.luckySpins + sessionPot.luckySpins;
   scoreTabNameEl.textContent = bandDisplayName(currentBand);
-  scoreTabPointsEl.textContent = `SCORE: ${bs.points}`;
-  scoreTabLuckyEl.textContent = `LUCKY SPINS: ${bs.luckySpins}`;
-  scoreTabLuckyEl.classList.toggle("hidden", bs.luckySpins <= 0);
+  scoreTabPointsEl.textContent = `SCORE: ${points}`;
+  scoreTabLuckyEl.textContent = `LUCKY SPINS: ${lucky}`;
+  scoreTabLuckyEl.classList.toggle("hidden", lucky <= 0);
 }
 
 // ---- Notifications ----
 // Generic fading popup for status text (greeting/farewell/errors). The
-// logout-prompt ("tap to save") uses persistent:true since it must stay
-// up until the user actually taps, unlike every other message here.
+// logout-prompt ("tap to save") and the recovery-challenge sequence use
+// persistent:true since they must stay up until resolved, unlike every
+// other message here.
 let notifyTimer = null;
-function showNotify(text, { persistent = false, duration = 2800, kind = "" } = {}) {
+function showNotify(text, { persistent = false, duration = NOTIFY_DEFAULT_MS, kind = "" } = {}) {
   notifyEl.textContent = text;
   notifyEl.className = `show ${kind}`;
   clearTimeout(notifyTimer);
@@ -650,6 +723,69 @@ function showNotify(text, { persistent = false, duration = 2800, kind = "" } = {
 }
 function hideNotify() {
   notifyEl.classList.remove("show");
+}
+
+// A transient error shown while LOGOUT_PENDING/RECOVERY_CHALLENGE must
+// not just permanently clobber the persistent prompt/challenge display
+// underneath it -- restore whichever one is still active once it fades.
+function showLogoutError(text) {
+  showNotify(text, { kind: "error" });
+  if (appState === STATE.RECOVERY_CHALLENGE) {
+    setTimeout(() => { if (appState === STATE.RECOVERY_CHALLENGE) renderChallenge(); }, NOTIFY_DEFAULT_MS);
+  } else if (appState === STATE.LOGOUT_PENDING) {
+    const name = bandDisplayName(currentBand);
+    setTimeout(() => {
+      if (appState === STATE.LOGOUT_PENDING) showNotify(`Tap your NeoBand to save your winnings, ${name}`, { persistent: true, kind: "prompt" });
+    }, NOTIFY_DEFAULT_MS);
+  }
+}
+
+// ---- Unattended-session recovery challenge ----
+// Started from LOGOUT_PENDING via "FORGOT TO TAP OUT?" when no one comes
+// back to confirm. Matching a randomized 5-step up/down sequence on the
+// joystick force-releases the kiosk; the session's pot is never written
+// to the stuck band (it was never successfully tapped out) -- instead it
+// becomes an unclaimedPot that the next login (any band) inherits.
+function generateChallenge() {
+  challengeSequence = Array.from({ length: CHALLENGE_LENGTH }, () => (Math.random() < 0.5 ? "UP" : "DOWN"));
+  challengeProgress = 0;
+  renderChallenge();
+}
+function renderChallenge() {
+  const glyphs = challengeSequence.map((dir, i) => {
+    const arrow = dir === "UP" ? "\u25b2" : "\u25bc";
+    if (i < challengeProgress) return "\u2713";
+    if (i === challengeProgress) return `[${arrow}]`;
+    return arrow;
+  }).join(" ");
+  showNotify(`UNATTENDED — match the sequence to release:  ${glyphs}`, { persistent: true, kind: "prompt" });
+}
+function startRecoveryChallenge() {
+  if (appState !== STATE.LOGOUT_PENDING) return;
+  setAppState(STATE.RECOVERY_CHALLENGE);
+  generateChallenge();
+}
+function handleChallengeInput(dir) {
+  if (appState !== STATE.RECOVERY_CHALLENGE) return;
+  if (challengeSequence[challengeProgress] === dir) {
+    challengeProgress += 1;
+    if (challengeProgress >= CHALLENGE_LENGTH) { releaseSession(); return; }
+    renderChallenge();
+  } else {
+    showNotify("Wrong input — new sequence generated", { kind: "error" });
+    setTimeout(() => { if (appState === STATE.RECOVERY_CHALLENGE) generateChallenge(); }, NOTIFY_DEFAULT_MS);
+  }
+}
+function releaseSession() {
+  unclaimedPot = {
+    points: unclaimedPot.points + sessionPot.points,
+    luckySpins: unclaimedPot.luckySpins + sessionPot.luckySpins,
+  };
+  showNotify("Session released — pot is up for grabs!", { kind: "prompt" });
+  currentBand = null;
+  sessionPot = { points: 0, luckySpins: 0 };
+  challengeSequence = null;
+  setAppState(STATE.IDLE);
 }
 
 // "Loot toast" for score gains -- deliberately distinct from showNotify()
@@ -713,9 +849,9 @@ function performScoredSpin() {
   anySpinning = true;
   setPlayControlsEnabled(false);
   const bs = getBandState(currentBand.id);
-  const lucky = bs.luckySpins > 0;
+  const lucky = (bs.luckySpins + sessionPot.luckySpins) > 0;
   if (lucky) {
-    bs.luckySpins -= 1; // consumed on every spin while banked, win or not
+    sessionPot.luckySpins -= 1; // consumed on every spin while banked, win or not
     updateScoreTab();
     updateLuckyVisual();
   }
@@ -728,22 +864,21 @@ function performScoredSpin() {
 function resolveScoredSpin(chosen) {
   anySpinning = false;
   setPlayControlsEnabled(true);
-  const bs = getBandState(currentBand.id);
   const allSame = chosen.every(v => v === chosen[0]);
   const matchedName = ICON_NAMES[chosen[0]];
   const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
   if (allSame && tier) {
     winFlash = 1;
     winColor = tier.flashColor;
-    bs.points += tier.points;
-    bs.luckySpins += tier.luckySpins;
+    sessionPot.points += tier.points;
+    sessionPot.luckySpins += tier.luckySpins;
     showLoot(`+${tier.points}`, `+${tier.luckySpins} LUCKY SPIN${tier.luckySpins > 1 ? "S" : ""}`);
   } else if (allSame) {
     const ownCorp = currentBand.corp === matchedName;
     const pts = ownCorp ? OWN_CORP_POINTS : OTHER_CORP_POINTS;
     winFlash = 1;
     winColor = "53,230,192";
-    bs.points += pts;
+    sessionPot.points += pts;
     showLoot(`+${pts}`);
   }
   // A non-matching spin intentionally shows nothing -- real slot machines
@@ -770,45 +905,74 @@ function handleBandTap(band) {
   if (anySpinning) return; // locked out mid-spin (decorative or scored)
   if (appState === STATE.IDLE) {
     currentBand = band;
+    sessionPot = { points: 0, luckySpins: 0 };
+    // Inherit any pot left behind by a previous session that was force-
+    // released via the recovery challenge instead of a normal tap-out.
+    let claimedPot = null;
+    if (unclaimedPot.points > 0 || unclaimedPot.luckySpins > 0) {
+      claimedPot = unclaimedPot;
+      sessionPot = { ...unclaimedPot };
+      unclaimedPot = { points: 0, luckySpins: 0 };
+    }
     setAppState(STATE.LOGGING_IN);
     showNotify(`The Dame welcomes ${bandDisplayName(band)}`);
     setTimeout(() => {
       if (appState !== STATE.LOGGING_IN) return; // state changed again already
       setAppState(STATE.LOGGED_IN);
       updateScoreTab();
+      if (claimedPot) {
+        const luckyPart = claimedPot.luckySpins > 0 ? `+${claimedPot.luckySpins} LUCKY SPIN${claimedPot.luckySpins > 1 ? "S" : ""}` : "";
+        showLoot(`+${claimedPot.points} UNCLAIMED`, luckyPart);
+      }
     }, 2800);
     return;
   }
-  if (appState === STATE.LOGOUT_PENDING) {
+  if (appState === STATE.LOGOUT_PENDING || appState === STATE.RECOVERY_CHALLENGE) {
     const name = bandDisplayName(currentBand);
     // Must write the session's final points/lucky-spins back onto the
     // same physical band that logged in -- a different band tapped here
     // (someone else's, or a stale/mixed-up read) must not be touched.
+    // This still works normally even mid-recovery-challenge: the real
+    // owner tapping back in cancels the challenge and signs out as usual.
     if (band.id !== currentBand.id) {
-      showNotify(`Wrong NeoBand — tap ${name}'s band to save`, { kind: "error" });
-      return; // stays in LOGOUT_PENDING, no write attempted
+      showLogoutError(`Wrong NeoBand — tap ${name}'s band to save`);
+      return; // stays put, no write attempted
     }
     if (simulateWriteFail) {
-      showNotify(`Failed write, please try again ${name}`, { kind: "error" });
-      return; // stays in LOGOUT_PENDING for a retry tap
+      showLogoutError(`Failed write, please try again ${name}`);
+      return; // stays put for a retry tap
     }
-    showNotify(`Farewell ${name}!`);
-    currentBand = null;
-    setAppState(STATE.IDLE);
+    commitSession(`Farewell ${name}!`);
     return;
   }
   // LOGGING_IN / LOGGED_IN: already have an active session, ignore extra taps.
 }
 
+// Successful tap-out: this is the one moment the session's pot actually
+// gets written to the band's persisted balance.
+function commitSession(message) {
+  const bs = getBandState(currentBand.id);
+  bs.points += sessionPot.points;
+  bs.luckySpins += sessionPot.luckySpins;
+  showNotify(message);
+  currentBand = null;
+  sessionPot = { points: 0, luckySpins: 0 };
+  challengeSequence = null;
+  setAppState(STATE.IDLE);
+}
+
 function handleJoystickDown() {
   if (anySpinning) return;
+  if (appState === STATE.RECOVERY_CHALLENGE) { handleChallengeInput("DOWN"); return; }
   if (appState === STATE.IDLE) { performDecorativeSpin(); return; }
   if (appState === STATE.LOGGED_IN) { performScoredSpin(); return; }
   // LOGGING_IN / LOGOUT_PENDING: input locked.
 }
 
 function handleJoystickUp() {
-  if (anySpinning || appState !== STATE.LOGGED_IN) return;
+  if (anySpinning) return;
+  if (appState === STATE.RECOVERY_CHALLENGE) { handleChallengeInput("UP"); return; }
+  if (appState !== STATE.LOGGED_IN) return;
   setAppState(STATE.LOGOUT_PENDING);
   showNotify(`Tap your NeoBand to save your winnings, ${bandDisplayName(currentBand)}`, { persistent: true, kind: "prompt" });
 }
@@ -819,6 +983,7 @@ bandBtns.forEach(btn => {
 });
 joyDownBtn.addEventListener("click", handleJoystickDown);
 joyUpBtn.addEventListener("click", handleJoystickUp);
+releaseBtn.addEventListener("click", startRecoveryChallenge);
 writeFailBtn.addEventListener("click", () => {
   simulateWriteFail = !simulateWriteFail;
   writeFailBtn.textContent = `WRITE FAIL: ${simulateWriteFail ? "ON" : "OFF"}`;
@@ -842,7 +1007,7 @@ window.debugForceResult = function (iconName) {
 };
 window.debugGrantLucky = function (n) {
   if (!currentBand) { console.warn("No band logged in"); return; }
-  getBandState(currentBand.id).luckySpins += n;
+  sessionPot.luckySpins += n; // earned-this-session, not written to the band until tap-out
   updateScoreTab();
   updateLuckyVisual();
 };
