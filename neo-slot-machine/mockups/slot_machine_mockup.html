@@ -65,7 +65,7 @@
   /* The canvas + all overlay layers share one positioning context so the
      reels never have to move/resize for any UI state -- only semi
      transparent panels appear/disappear on top of them. */
-  #stage { position: relative; }
+  #stage { position: relative; display: inline-block; }
 
   #idleOverlay {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -102,14 +102,15 @@
 
   #scoreTab {
     position: absolute; left: 10px; right: 10px; bottom: 10px; display: none;
-    grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
-    padding: 6px 14px; border-radius: 10px;
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px;
+    padding: 6px 10px; border-radius: 10px;
     background: rgba(5, 7, 10, 0.72); border: 1px solid #263240;
-    font-size: 12px; letter-spacing: 0.5px; color: #cfe8ff;
+    font-size: 11px; letter-spacing: 0.5px; color: #cfe8ff;
   }
-  #scoreTabName { font-weight: 700; color: #35e6c0; text-align: left; }
-  #scoreTabPoints { text-align: center; }
-  #scoreTabLucky { color: #ffd34d; font-weight: 700; text-align: right; }
+  #scoreTabName { font-weight: 700; color: #35e6c0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #scoreTabPoints { text-align: center; white-space: nowrap; }
+  #scoreTabLucky { color: #ffd34d; font-weight: 700; text-align: right; white-space: nowrap; }
 
   /* Current session's not-yet-banked winnings -- kept visually distinct
      from (and floating just above) the persisted-balance bar below it,
@@ -731,7 +732,7 @@ function updateScoreTab() {
   if (!currentBand) return;
   const bs = getBandState(currentBand.id);
   const lucky = bs.luckySpins + sessionPot.luckySpins; // banked + earned-this-session, both usable right now
-  scoreTabNameEl.textContent = `${bandDisplayName(currentBand)} #`;
+  scoreTabNameEl.textContent = bandDisplayName(currentBand);
   scoreTabPointsEl.textContent = `BANK: ${bs.points}`; // persisted balance only -- this session's pot is shown separately until it's committed
   scoreTabLuckyEl.textContent = `LUCKY ROLLS: ${lucky}`;
   potValueEl.textContent = sessionPot.points;
@@ -985,17 +986,15 @@ function handleBandTap(band) {
       sessionPot = { ...unclaimedPot };
       unclaimedPot = { points: 0, luckySpins: 0 };
     }
-    setAppState(STATE.LOGGING_IN);
-    showNotify(`The Dame welcomes ${bandDisplayName(band)}`);
-    setTimeout(() => {
-      if (appState !== STATE.LOGGING_IN) return; // state changed again already
-      setAppState(STATE.LOGGED_IN);
-      updateScoreTab();
-      if (claimedPot) {
-        const luckyPart = claimedPot.luckySpins > 0 ? `+${claimedPot.luckySpins} LUCKY SPIN${claimedPot.luckySpins > 1 ? "S" : ""}` : "";
-        showLoot(`+${claimedPot.points} UNCLAIMED`, luckyPart);
-      }
-    }, 2800);
+    const returning = getBandState(band.id).points > 0;
+    const name = bandDisplayName(band);
+    setAppState(STATE.LOGGED_IN);
+    updateScoreTab();
+    showNotify(returning ? `The Dame welcomes you back, ${name}.` : `The Dame welcomes ${name}.`);
+    if (claimedPot) {
+      const luckyPart = claimedPot.luckySpins > 0 ? `+${claimedPot.luckySpins} LUCKY SPIN${claimedPot.luckySpins > 1 ? "S" : ""}` : "";
+      showLoot(`+${claimedPot.points} UNCLAIMED`, luckyPart);
+    }
     return;
   }
   if (appState === STATE.LOGOUT_PENDING || appState === STATE.RECOVERY_CHALLENGE) {
