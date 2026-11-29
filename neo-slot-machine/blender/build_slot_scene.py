@@ -298,10 +298,14 @@ def main():
     blend_path = os.path.join(OUT_DIR, "neo_slot_machine.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 
-    # Pass 1: Beauty render
+    # Pass 1: Beauty render (800x480)
     beauty_path = os.path.join(OUT_DIR, "render_beauty.png")
     bpy.context.scene.render.filepath = beauty_path
     bpy.ops.render.render(write_still=True)
+
+    # Switch to 480x340 for mockup-matched passes
+    bpy.context.scene.render.resolution_x = 480
+    bpy.context.scene.render.resolution_y = 340
 
     # Pass 2: Static internal light-leak mask (front key off, drum faces matte black)
     key_light.hide_render = True
@@ -321,6 +325,21 @@ def main():
 
     mask_path = os.path.join(OUT_DIR, "render_light_mask.png")
     bpy.context.scene.render.filepath = mask_path
+    bpy.ops.render.render(write_still=True)
+
+    # Pass 3: Drumless mechanical internals + PCB backplane (for behind WebGL reels)
+    for obj in bpy.data.objects:
+        if obj.name.startswith(("ReelDrum_", "ReelRim_", "ReelSeam_")):
+            obj.hide_render = True
+    key_light.hide_render = False
+    key_light.data.energy = 220.0
+    for lo in inner_lights:
+        lo.data.color = (0.75, 0.85, 0.95)
+        lo.data.energy = 60.0
+    bpy.context.scene.eevee.use_bloom = False
+
+    internals_path = os.path.join(OUT_DIR, "render_internals.png")
+    bpy.context.scene.render.filepath = internals_path
     bpy.ops.render.render(write_still=True)
 
 
