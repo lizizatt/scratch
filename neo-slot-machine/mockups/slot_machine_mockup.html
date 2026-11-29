@@ -60,14 +60,14 @@
     font-size: 18px; letter-spacing: 3px; font-weight: 600;
     color: #35e6c0; text-transform: uppercase; margin: 0 0 14px;
   }
-  canvas {
+  #reels {
     display: block;
     background: #05070a;
     border-radius: 18px;
     box-shadow: 0 0 0 3px #1c232c, 0 0 40px rgba(53, 230, 192, 0.25), inset 0 0 60px rgba(0,0,0,0.6);
     transition: box-shadow 0.3s ease;
   }
-  canvas.lucky {
+  #reels.lucky {
     box-shadow: 0 0 0 3px #ffd34d, 0 0 55px rgba(255, 211, 77, 0.65), inset 0 0 60px rgba(0,0,0,0.6);
   }
 
@@ -75,6 +75,10 @@
      reels never have to move/resize for any UI state -- only semi
      transparent panels appear/disappear on top of them. */
   #stage { position: relative; display: inline-block; }
+  #fxCanvas {
+    position: absolute; left: 0; top: 0; width: 480px; height: 340px;
+    border-radius: 18px; pointer-events: none;
+  }
 
   #idleOverlay {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -173,6 +177,7 @@
   <h1>Neo Slot Machine &mdash; UI mockup</h1>
   <div id="stage">
     <canvas id="reels" width="480" height="340"></canvas>
+    <canvas id="fxCanvas" width="480" height="340"></canvas>
     <div id="idleOverlay">Tap NeoBand to Login</div>
     <div id="notify"></div>
     <div id="loot"><div id="lootMain"></div><div id="lootSub"></div></div>
@@ -213,6 +218,8 @@
         <button id="writeFailBtn">WRITE FAIL: OFF</button>
         <button id="resetBandsBtn">WIPE ALL BAND DATA</button>
         <button id="grantLuckyBtn" disabled>+1 LUCKY SPIN</button>
+        <button id="forceMajorBtn" disabled>FORCE JACKPOT</button>
+        <button id="forceMinorBtn" disabled>FORCE 2ND JACKPOT</button>
       </div>
     </div>
   </div>
@@ -768,10 +775,11 @@ function drawFrame() {
   if (winFlash > 0) {
     const rgb = winColor.split(",").map(n => parseInt(n.trim(), 10) / 255);
     const k = Math.min(1, winFlash * 1.4);
+    const pulse = winStrobe ? (1.0 + 0.35 * Math.sin(performance.now() * 0.024)) : 1.0;
     innerR = innerR + (rgb[0] - innerR) * k;
     innerG = innerG + (rgb[1] - innerG) * k;
     innerB = innerB + (rgb[2] - innerB) * k;
-    innerInt += 1.6 * winFlash;
+    innerInt += 1.6 * winFlash * pulse;
   }
 
   // Keep the outer background behind the wheels pure black.
@@ -888,6 +896,85 @@ const writeFailBtn = document.getElementById("writeFailBtn");
 const resetBandsBtn = document.getElementById("resetBandsBtn");
 const releaseBtn = document.getElementById("releaseBtn");
 const grantLuckyBtn = document.getElementById("grantLuckyBtn");
+const forceMajorBtn = document.getElementById("forceMajorBtn");
+const forceMinorBtn = document.getElementById("forceMinorBtn");
+const fxCanvas = document.getElementById("fxCanvas");
+const fxCtx = fxCanvas.getContext("2d");
+const stageEl = document.getElementById("stage");
+let winFlashDecay = 0.7;
+let winStrobe = false;
+let shakeTime = 0;
+let fxParticles = [];
+let fxRings = [];
+
+function spawnJackpotFX(isMajor) {
+  const count = isMajor ? 80 : 38;
+  const palette = isMajor
+    ? ["#ffd34d", "#fff1a8", "#ff9e2c", "#ffffff"]
+    : ["#e6eef8", "#9cd3ff", "#ffffff"];
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.random() - 0.5) * Math.PI * 1.4 + (Math.random() < 0.5 ? 0 : Math.PI);
+    const speed = (isMajor ? 140 : 95) + Math.random() * (isMajor ? 280 : 180);
+    fxParticles.push({
+      x: W * (0.2 + Math.random() * 0.6),
+      y: H * 0.5 + (Math.random() - 0.5) * 30,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - (isMajor ? 90 : 50),
+      size: (isMajor ? 2.5 : 2) + Math.random() * (isMajor ? 4 : 2.5),
+      life: 0,
+      maxLife: (isMajor ? 1.1 : 0.75) + Math.random() * 0.6,
+      color: palette[i % palette.length],
+    });
+  }
+  fxRings.push({
+    r: 18,
+    maxR: isMajor ? 320 : 220,
+    life: 0,
+    maxLife: isMajor ? 0.85 : 0.6,
+    color: isMajor ? "255,214,65" : "220,235,255",
+  });
+  if (isMajor) shakeTime = 0.45;
+}
+
+function updateAndDrawFX(dt) {
+  fxCtx.clearRect(0, 0, W, H);
+  if (shakeTime > 0) {
+    shakeTime = Math.max(0, shakeTime - dt);
+    const mag = (shakeTime / 0.45) * 5;
+    stageEl.style.transform = `translate(${((Math.random() - 0.5) * 2 * mag).toFixed(1)}px, ${((Math.random() - 0.5) * 2 * mag).toFixed(1)}px)`;
+    if (shakeTime === 0) stageEl.style.transform = "";
+  }
+  fxCtx.save();
+  fxCtx.globalCompositeOperation = "lighter";
+  for (let i = fxRings.length - 1; i >= 0; i--) {
+    const ring = fxRings[i];
+    ring.life += dt;
+    const p = ring.life / ring.maxLife;
+    if (p >= 1) { fxRings.splice(i, 1); continue; }
+    const radius = ring.r + (ring.maxR - ring.r) * (1 - Math.pow(1 - p, 3));
+    fxCtx.strokeStyle = `rgba(${ring.color},${((1 - p) * 0.75).toFixed(3)})`;
+    fxCtx.lineWidth = (1 - p) * 6 + 1;
+    fxCtx.beginPath();
+    fxCtx.arc(W / 2, H / 2, radius, 0, Math.PI * 2);
+    fxCtx.stroke();
+  }
+  for (let i = fxParticles.length - 1; i >= 0; i--) {
+    const pt = fxParticles[i];
+    pt.life += dt;
+    if (pt.life >= pt.maxLife) { fxParticles.splice(i, 1); continue; }
+    pt.vy += 260 * dt; // gravity
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    const alpha = 1 - pt.life / pt.maxLife;
+    fxCtx.globalAlpha = alpha;
+    fxCtx.fillStyle = pt.color;
+    fxCtx.beginPath();
+    fxCtx.arc(pt.x, pt.y, pt.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+    fxCtx.fill();
+  }
+  fxCtx.restore();
+}
+
 const bandBtns = Array.from(document.querySelectorAll(".sim-btn[data-band]"));
 
 // ---- Idle decorative auto-spin ----
@@ -915,6 +1002,8 @@ function setAppState(next) {
   potDisplayEl.style.display = sessionUIVisible ? "block" : "none";
   releaseBtn.disabled = next !== STATE.LOGOUT_PENDING;
   grantLuckyBtn.disabled = next !== STATE.LOGGED_IN;
+  forceMajorBtn.disabled = next !== STATE.LOGGED_IN;
+  forceMinorBtn.disabled = next !== STATE.LOGGED_IN;
   setJoystickLabels(next === STATE.RECOVERY_CHALLENGE);
   if (next === STATE.IDLE) scheduleIdleSpin(); else clearIdleSpinTimer();
   updateLuckyVisual();
@@ -1154,16 +1243,22 @@ function resolveScoredSpin(chosen, wasLucky) {
   const matchedName = ICON_NAMES[chosen[0]];
   const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
   if (allSame && tier) {
-    winFlash = 1;
+    const isMajor = matchedName === "neotropolis";
+    winFlash = isMajor ? 1.85 : 1.25;
+    winFlashDecay = isMajor ? 0.38 : 0.52;
+    winStrobe = true;
     winColor = tier.flashColor;
+    spawnJackpotFX(isMajor);
     sessionPot.points += tier.points;
     sessionPot.luckySpins += tier.luckySpins;
     showLoot(`+${tier.points}`, `+${tier.luckySpins} LUCKY SPIN${tier.luckySpins > 1 ? "S" : ""}`);
   } else if (allSame) {
     const ownCorp = currentBand.corp === matchedName;
     const pts = ownCorp ? OWN_CORP_POINTS : OTHER_CORP_POINTS;
-    winFlash = 1;
-    winColor = "65,215,255"; // brighter Cherenkov blue flash on minor win
+    winFlash = wasLucky ? 0.58 : 0.72;
+    winFlashDecay = 0.95;
+    winStrobe = false;
+    winColor = wasLucky ? "255,195,65" : "65,215,255"; // restrained gold if lucky, Cherenkov blue otherwise
     sessionPot.points += pts;
     showLoot(`+${pts}`);
   }
@@ -1176,6 +1271,9 @@ function resolveScoredSpin(chosen, wasLucky) {
 function setPlayControlsEnabled(enabled, { lockBandTaps = true } = {}) {
   joyDownBtn.disabled = !enabled;
   joyUpBtn.disabled = !enabled;
+  forceMajorBtn.disabled = !enabled || appState !== STATE.LOGGED_IN;
+  forceMinorBtn.disabled = !enabled || appState !== STATE.LOGGED_IN;
+  grantLuckyBtn.disabled = !enabled || appState !== STATE.LOGGED_IN;
   if (lockBandTaps) bandBtns.forEach(b => { b.disabled = !enabled; });
   // Reset-bands mutates the same bandStore entry a spin in flight is
   // about to write its winnings into -- if it ran mid-spin, the spin's
@@ -1316,17 +1414,31 @@ window.debugGrantLucky = function (n) {
 
 setAppState(STATE.IDLE);
 
+forceMajorBtn.addEventListener("click", () => {
+  if (appState !== STATE.LOGGED_IN || anySpinning) return;
+  const idx = ICON_NAMES.indexOf("neotropolis");
+  forcedChosen = [idx, idx, idx];
+  performScoredSpin();
+});
+forceMinorBtn.addEventListener("click", () => {
+  if (appState !== STATE.LOGGED_IN || anySpinning) return;
+  const idx = ICON_NAMES.indexOf("resistance");
+  forcedChosen = [idx, idx, idx];
+  performScoredSpin();
+});
+
 // ---- Animation loop ----
 let lastT = performance.now();
 function tick(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   reels.forEach(r => r.update(dt));
-  if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * 0.6);
+  if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * winFlashDecay);
   const targetLucky = luckyMode ? 1 : 0;
   const luckyRate = targetLucky > luckyBlend ? 8.0 : 1.8;
   luckyBlend += (targetLucky - luckyBlend) * Math.min(1, dt * luckyRate);
   drawFrame();
+  updateAndDrawFX(dt);
   requestAnimationFrame(tick);
 }
 
