@@ -501,12 +501,32 @@ const FS_SRC = `
       baseColor = texture2D(uTex, vUv).rgb;
     }
 
-    // Base front-lit shading (drums are solid opaque metal)
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, H), 0.0), specPow) * specAmt;
     float edgeAO = smoothstep(-1.35, -0.35, vWorldPos.y) * smoothstep(1.35, 0.35, vWorldPos.y);
+
+    // Emboss bump-mapping from icon luminance gradients + gold-leaf metallic sheen
+    vec3 specTint = vec3(0.85, 0.93, 1.0);
+    if (!isRim && uSpinBlur <= 0.02) {
+      float dx = 1.0 / 256.0;
+      float dy = 1.0 / 2048.0;
+      float hL = dot(texture2D(uTex, vUv - vec2(dx, 0.0)).rgb, vec3(0.3, 0.59, 0.11));
+      float hR = dot(texture2D(uTex, vUv + vec2(dx, 0.0)).rgb, vec3(0.3, 0.59, 0.11));
+      float hD = dot(texture2D(uTex, vUv - vec2(0.0, dy)).rgb, vec3(0.3, 0.59, 0.11));
+      float hU = dot(texture2D(uTex, vUv + vec2(0.0, dy)).rgb, vec3(0.3, 0.59, 0.11));
+      vec3 embossN = normalize(N + vec3((hL - hR) * 2.4, (hU - hD) * 2.4, 0.0));
+      diff = max(dot(embossN, L), 0.0);
+      vec3 embossH = normalize(L + V);
+      float isGold = step(0.45, baseColor.r) * step(0.32, baseColor.g) * step(baseColor.b, 0.28) * step(0.18, baseColor.r - baseColor.b);
+      float mPow = mix(32.0, 14.0, isGold);
+      float mAmt = mix(0.45, 1.15, isGold);
+      specTint = mix(specTint, vec3(1.0, 0.88, 0.45), isGold);
+      spec = pow(max(dot(embossN, embossH), 0.0), mPow) * mAmt;
+    }
+
+    // Base front-lit shading (drums are solid opaque metal)
     float light = (0.42 + 0.72 * diff) * (0.38 + 0.62 * edgeAO);
-    vec3 col = baseColor * light + vec3(0.85, 0.93, 1.0) * spec * (0.35 + 0.65 * edgeAO);
+    vec3 col = baseColor * light + specTint * spec * (0.35 + 0.65 * edgeAO);
 
     // Internal cabinet light: leaks ONLY through the cracks (the 3D side rims,
     // the left/right edges next to the reel gaps, the top/bottom housing
@@ -701,11 +721,39 @@ function paintReelAtlas(reel, texCanvas) {
     c.fillStyle = "rgba(0,0,0,0.65)";
     c.fillRect(0, y0 + TEX_SLOT_H - 2, TEX_W, 2);
 
-    // Centered icon artwork on the face
-    const img = images[ICON_NAMES[reel.strip[i]]];
+    // Centered icon artwork on the face (with embossed drop shadow + gold-leaf foil on jackpot)
+    const iconName = ICON_NAMES[reel.strip[i]];
+    const img = images[iconName];
     if (img && img.complete && img.naturalWidth) {
       const iconW = 204, iconH = 120;
-      c.drawImage(img, (TEX_W - iconW) / 2, y0 + (TEX_SLOT_H - iconH) / 2, iconW, iconH);
+      const ix = (TEX_W - iconW) / 2, iy = y0 + (TEX_SLOT_H - iconH) / 2;
+      if (iconName === "neotropolis") {
+        // Pre-composite a hammered 24k gold-leaf foil texture onto the jackpot icon
+        const tmp = document.createElement("canvas");
+        tmp.width = iconW; tmp.height = iconH;
+        const tc = tmp.getContext("2d");
+        tc.drawImage(img, 0, 0, iconW, iconH);
+        tc.globalCompositeOperation = "source-atop";
+        const foil = tc.createLinearGradient(0, 0, iconW, iconH);
+        foil.addColorStop(0.0, "#b87a14");
+        foil.addColorStop(0.28, "#ffd95e");
+        foil.addColorStop(0.50, "#fff2a6");
+        foil.addColorStop(0.72, "#e0a224");
+        foil.addColorStop(1.0, "#9c630c");
+        tc.globalAlpha = 0.72;
+        tc.fillStyle = foil;
+        tc.fillRect(0, 0, iconW, iconH);
+        // Subtle crinkled gold-leaf facets
+        tc.globalAlpha = 0.16;
+        for (let k = 0; k < 24; k++) {
+          tc.fillStyle = k % 2 === 0 ? "#fff8cc" : "#6e4200";
+          const rx = (k * 37) % iconW, ry = (k * 23) % iconH;
+          tc.fillRect(rx, ry, 18, 9);
+        }
+        c.drawImage(tmp, ix, iy);
+      } else {
+        c.drawImage(img, ix, iy, iconW, iconH);
+      }
     }
   }
 }
