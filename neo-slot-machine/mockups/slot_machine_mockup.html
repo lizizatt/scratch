@@ -342,17 +342,9 @@ function bandDisplayName(band) {
 }
 
 const canvas = document.getElementById("reels");
-const ctx = canvas.getContext("2d");
 const W = canvas.width, H = canvas.height;
-
-// ---- Layout ----
 const REEL_COUNT = 3;
-const REEL_MARGIN = 8;
-const REEL_GAP = 6;
-const REEL_W = (W - REEL_MARGIN * 2 - REEL_GAP * (REEL_COUNT - 1)) / REEL_COUNT;
-const REEL_TOP = 6;
-const REEL_H = H - REEL_TOP - 6;
-const VISIBLE_HALF_ROWS = 2; // draw +/- this many extra rows beyond center for wraparound
+const STRIP_LEN = 16;
 
 // ---- Load icons ----
 const images = {};
@@ -383,6 +375,7 @@ class Reel {
     this.velocity = 0;
     this.spinning = false;
     this.targetPosition = null; // where we ease-out to, set when stopping
+    this.dirty = true;
   }
   iconAt(offsetFromCenter) {
     const idx = Math.floor(this.position + offsetFromCenter);
@@ -410,208 +403,286 @@ class Reel {
 const reels = [];
 for (let i = 0; i < REEL_COUNT; i++) reels.push(new Reel(16));
 
-// ---- Cylindrical drum projection ----
-// Map a *point* on the drum (signed distance from center, in cell units)
-// to a vertical screen offset, a Y-scale, and a brightness, as if that
-// point sits on the inside of a rotating cylinder viewed face-on with
-// slight perspective. Icons are sliced into strips below so this gets
-// applied per-strip -- the icon artwork itself visibly curves, instead of
-// the whole icon just being scaled as one flat rectangle.
-const DRUM_MAX_ANGLE = 68; // degrees from center to the edge of the visible window
-function projectRow(offsetCells) {
-  const t = Math.max(-1.15, Math.min(1.15, offsetCells / VISIBLE_HALF_ROWS));
-  const angle = t * DRUM_MAX_ANGLE * Math.PI / 180;
-  const screenY = Math.sin(angle) * (REEL_H / 2);
-  const scaleY = Math.cos(angle);            // foreshortening near top/bottom
-  const scaleX = 0.72 + 0.28 * Math.max(0, scaleY); // narrows slightly off-center, like curving away
-  const brightness = 0.3 + 0.95 * Math.max(0, scaleY); // a bright highlight band right at center, darker at the curve's edge
-  return { screenY, scaleY, scaleX, brightness };
+// ---- 3D WebGL Textured Cylinder Renderer ----
+// Three physical 3D drums rotating around X behind a single perspective
+// camera. Because the camera sits at center X=0, the left and right reels
+// are viewed slightly off-axis and expose their 3D metallic side rims.
+const CYL_RADIUS = 1.45;
+const CYL_WIDTH = 0.96;
+const CYL_RIM_INNER = CYL_RADIUS * 0.82;
+const CYL_SEGMENTS = 48; // smooth drum curvature (3 segments per face)
+const REEL_X_OFFSETS = [-1.04, 0.0, 1.04];
+const TEX_W = 256;
+const TEX_SLOT_H = 128;
+const TEX_H = STRIP_LEN * TEX_SLOT_H; // 2048
+
+let gl = null;
+let glProg = null;
+let glBuffers = null;
+let reelTextures = [];
+let reelCanvases = [];
+
+const VS_SRC = `
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  attribute vec2 aUv;
+  uniform mat4 uProj;
+  uniform vec3 uOffset;
+  uniform float uRotX;
+  varying vec3 vNorm;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  void main() {
+    float c = cos(uRotX), s = sin(uRotX);
+    vec3 p = vec3(aPos.x, aPos.y * c - aPos.z * s, aPos.y * s + aPos.z * c) + uOffset;
+    vec3 n = vec3(aNorm.x, aNorm.y * c - aNorm.z * s, aNorm.y * s + aNorm.z * c);
+    vNorm = normalize(n);
+    vWorldPos = p;
+    vUv = aUv;
+    gl_Position = uProj * vec4(p, 1.0);
+  }
+`;
+
+const FS_SRC = `
+  precision mediump float;
+  uniform sampler2D uTex;
+  uniform vec3 uCamPos;
+  uniform float uSpinBlur;
+  uniform float uWinFlash;
+  uniform vec3 uWinColor;
+  varying vec3 vNorm;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  void main() {
+    vec3 N = normalize(vNorm);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(vec3(-0.25, 0.65, 1.0));
+    vec3 H = normalize(L + V);
+
+    vec3 baseColor;
+    float specPow = 28.0;
+    float specAmt = 0.35;
+    if (vUv.x < 0.0) {
+      // Metallic side rim of the cylinder
+      float grain = 0.85 + 0.15 * sin(vUv.y * 160.0);
+      baseColor = vec3(0.28, 0.34, 0.42) * grain;
+      specPow = 48.0;
+      specAmt = 0.65;
+    } else if (uSpinBlur > 0.02) {
+      float stepV = uSpinBlur * 0.014;
+      vec4 s0 = texture2D(uTex, vec2(vUv.x, fract(vUv.y - 2.0 * stepV)));
+      vec4 s1 = texture2D(uTex, vec2(vUv.x, fract(vUv.y - stepV)));
+      vec4 s2 = texture2D(uTex, vec2(vUv.x, fract(vUv.y)));
+      vec4 s3 = texture2D(uTex, vec2(vUv.x, fract(vUv.y + stepV)));
+      vec4 s4 = texture2D(uTex, vec2(vUv.x, fract(vUv.y + 2.0 * stepV)));
+      baseColor = (s0.rgb * 0.12 + s1.rgb * 0.22 + s2.rgb * 0.32 + s3.rgb * 0.22 + s4.rgb * 0.12);
+    } else {
+      baseColor = texture2D(uTex, vUv).rgb;
+    }
+
+    float diff = max(dot(N, L), 0.0);
+    float spec = pow(max(dot(N, H), 0.0), specPow) * specAmt;
+    // Recessed slot-window ambient occlusion: darken top/bottom edges curving away
+    float edgeAO = smoothstep(-1.35, -0.35, vWorldPos.y) * smoothstep(1.35, 0.35, vWorldPos.y);
+    float light = (0.55 + 0.85 * diff) * (0.40 + 0.60 * edgeAO);
+    vec3 col = baseColor * light + vec3(0.85, 0.93, 1.0) * spec * (0.35 + 0.65 * edgeAO);
+    if (uWinFlash > 0.0) {
+      col = mix(col, uWinColor, min(0.35, uWinFlash));
+    }
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    console.error("Shader error:", gl.getShaderInfoLog(sh));
+  }
+  return sh;
 }
 
-// How many horizontal strips each icon is sliced into for the cylindrical
-// texture-wrap effect, and how much of one reel "cell" (in the same units
-// as Reel.position) the icon's full height maps onto.
-const ICON_SLICES = 14;
-const ICON_ANGULAR_SPAN = 1.04;
+function makePerspective(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, (2 * far * near) * nf, 0,
+  ]);
+}
 
-function drawReel(reel, x, spinBlur) {
-  ctx.save();
-  // Clip to this reel's window so icons don't bleed outside it.
-  ctx.beginPath();
-  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
-  ctx.clip();
+function buildCylinderMesh() {
+  const pos = [], norm = [], uv = [], idx = [];
+  const halfW = CYL_WIDTH / 2;
+  // 1) Outer textured drum
+  for (let k = 0; k <= CYL_SEGMENTS; k++) {
+    const t = k / CYL_SEGMENTS;
+    const th = t * Math.PI * 2;
+    const y = -CYL_RADIUS * Math.sin(th);
+    const z = CYL_RADIUS * Math.cos(th);
+    const ny = -Math.sin(th);
+    const nz = Math.cos(th);
+    pos.push(-halfW, y, z, halfW, y, z);
+    norm.push(0, ny, nz, 0, ny, nz);
+    uv.push(0, t, 1, t);
+  }
+  for (let k = 0; k < CYL_SEGMENTS; k++) {
+    const a = k * 2, b = a + 1, c = a + 2, d = a + 3;
+    idx.push(a, b, c, b, d, c);
+  }
+  // 2) Left & right metallic side rims (u < 0 sentinel for metal shader)
+  [-1, 1].forEach(side => {
+    const base = pos.length / 3;
+    const x = side * halfW;
+    for (let k = 0; k <= CYL_SEGMENTS; k++) {
+      const t = k / CYL_SEGMENTS;
+      const th = t * Math.PI * 2;
+      const sy = -Math.sin(th), cz = Math.cos(th);
+      pos.push(x, CYL_RIM_INNER * sy, CYL_RIM_INNER * cz);
+      pos.push(x, CYL_RADIUS * sy, CYL_RADIUS * cz);
+      norm.push(side, 0, 0, side, 0, 0);
+      uv.push(-1, t, -1, t);
+    }
+    for (let k = 0; k < CYL_SEGMENTS; k++) {
+      const a = base + k * 2, b = a + 1, c = a + 2, d = a + 3;
+      if (side > 0) idx.push(a, c, b, b, c, d);
+      else idx.push(a, b, c, b, d, c);
+    }
+  });
 
-  const centerX = x + REEL_W / 2;
-  const centerY = REEL_TOP + REEL_H / 2;
-  const frac = reel.position - Math.floor(reel.position);
+  const makeBuf = (target, data) => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(target, buf);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return buf;
+  };
+  return {
+    pos: makeBuf(gl.ARRAY_BUFFER, new Float32Array(pos)),
+    norm: makeBuf(gl.ARRAY_BUFFER, new Float32Array(norm)),
+    uv: makeBuf(gl.ARRAY_BUFFER, new Float32Array(uv)),
+    idx: makeBuf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx)),
+    count: idx.length,
+  };
+}
 
-  for (let r = -VISIBLE_HALF_ROWS - 1; r <= VISIBLE_HALF_ROWS + 1; r++) {
-    const offsetCells = r - frac;
-    if (Math.abs(offsetCells) > VISIBLE_HALF_ROWS + 1) continue;
-    const iconIdx = reel.iconAt(r);
-    const img = images[ICON_NAMES[iconIdx]];
-    if (!img || !img.complete || !img.naturalWidth) continue;
-    const size = REEL_W * 1.06;
+function paintReelAtlas(reel, texCanvas) {
+  const c = texCanvas.getContext("2d");
+  for (let i = 0; i < STRIP_LEN; i++) {
+    const y0 = i * TEX_SLOT_H;
+    // Brushed dark gunmetal tile background
+    const g = c.createLinearGradient(0, y0, 0, y0 + TEX_SLOT_H);
+    g.addColorStop(0, "#0b1016");
+    g.addColorStop(0.12, "#161f29");
+    g.addColorStop(0.5, "#1d2834");
+    g.addColorStop(0.88, "#161f29");
+    g.addColorStop(1, "#090d12");
+    c.fillStyle = g;
+    c.fillRect(0, y0, TEX_W, TEX_SLOT_H);
 
-    // Slice the icon into horizontal strips and project each strip's
-    // *own* position on the drum independently, so the sprite itself
-    // bends across the curve instead of just being squashed as a whole.
-    for (let s = 0; s < ICON_SLICES; s++) {
-      const fracTop = s / ICON_SLICES;
-      const fracBottom = (s + 1) / ICON_SLICES;
-      const offTop = offsetCells + (fracTop - 0.5) * ICON_ANGULAR_SPAN;
-      const offBottom = offsetCells + (fracBottom - 0.5) * ICON_ANGULAR_SPAN;
-      const offMid = (offTop + offBottom) / 2;
-      if (Math.min(offTop, offBottom) > VISIBLE_HALF_ROWS + 1.2 ||
-          Math.max(offTop, offBottom) < -VISIBLE_HALF_ROWS - 1.2) continue;
+    // Subtle horizontal brushed-metal grooves across the face
+    c.fillStyle = "rgba(255,255,255,0.03)";
+    for (let gy = y0 + 6; gy < y0 + TEX_SLOT_H - 4; gy += 6) {
+      c.fillRect(0, gy, TEX_W, 1);
+    }
+    // Crisp seam highlight/shadow between adjacent cylinder faces
+    c.fillStyle = "rgba(255,255,255,0.14)";
+    c.fillRect(0, y0 + 1, TEX_W, 2);
+    c.fillStyle = "rgba(0,0,0,0.65)";
+    c.fillRect(0, y0 + TEX_SLOT_H - 2, TEX_W, 2);
 
-      const pTop = projectRow(offTop);
-      const pBottom = projectRow(offBottom);
-      const pMid = projectRow(offMid);
-
-      const dstYTop = centerY + pTop.screenY;
-      const dstYBottom = centerY + pBottom.screenY;
-      const dstH = Math.abs(dstYBottom - dstYTop) + 0.75; // +epsilon avoids seam gaps
-      const dstTop = Math.min(dstYTop, dstYBottom);
-      const dstW = size * Math.max(0.05, pMid.scaleX);
-
-      const srcY = fracTop * img.naturalHeight;
-      const srcH = (fracBottom - fracTop) * img.naturalHeight;
-
-      let alpha = Math.max(0.12, Math.abs(pMid.scaleY));
-      let blurH = dstH;
-      let blurTop = dstTop;
-      if (spinBlur > 0) {
-        // Stretch + fade while spinning fast, to read as motion blur.
-        const stretch = 1 + spinBlur * 1.6;
-        blurH = dstH * stretch;
-        blurTop = dstTop - (blurH - dstH) / 2;
-        alpha *= 1 / stretch;
-      }
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.filter = `brightness(${pMid.brightness.toFixed(2)})`;
-      ctx.drawImage(
-        img,
-        0, srcY, img.naturalWidth, srcH,
-        centerX - dstW / 2, blurTop, dstW, blurH
-      );
-      ctx.restore();
+    // Centered icon artwork on the face
+    const img = images[ICON_NAMES[reel.strip[i]]];
+    if (img && img.complete && img.naturalWidth) {
+      const iconW = 204, iconH = 120;
+      c.drawImage(img, (TEX_W - iconW) / 2, y0 + (TEX_SLOT_H - iconH) / 2, iconW, iconH);
     }
   }
-  ctx.restore();
 }
 
-// Fluted/grooved metal ridges running across the full width of the drum,
-// independent of which icons are on it -- these represent the physical
-// surface of the cylinder itself (like ribs on a real slot-machine reel
-// drum), not the artwork. Spaced much finer than one icon cell and tied to
-// the same reel.position, so they continuously scroll with the spin and
-// bow along the same curvature as the icons, selling the "this is a solid
-// rotating cylinder" illusion even where there's no icon detail to curve.
-const RIDGE_SPACING = 0.16; // in reel cell units
-function drawDrumRidges(reel, x) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
-  ctx.clip();
-  ctx.globalCompositeOperation = "overlay";
+function syncReelTexture(i) {
+  const reel = reels[i];
+  if (!reel.dirty || !gl) return;
+  paintReelAtlas(reel, reelCanvases[i]);
+  gl.bindTexture(gl.TEXTURE_2D, reelTextures[i]);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, reelCanvases[i]);
+  reel.dirty = false;
+}
 
-  const centerX = x + REEL_W / 2;
-  const centerY = REEL_TOP + REEL_H / 2;
-  const maxOffset = VISIBLE_HALF_ROWS + 1.2;
-  const basePos = reel.position / RIDGE_SPACING;
-  const baseFloor = Math.floor(basePos);
-  const span = Math.ceil(maxOffset / RIDGE_SPACING) + 1;
+function initWebGL() {
+  gl = canvas.getContext("webgl", { antialias: true, alpha: false });
+  if (!gl) return;
+  const vs = compileShader(gl.VERTEX_SHADER, VS_SRC);
+  const fs = compileShader(gl.FRAGMENT_SHADER, FS_SRC);
+  glProg = gl.createProgram();
+  gl.attachShader(glProg, vs);
+  gl.attachShader(glProg, fs);
+  gl.linkProgram(glProg);
+  gl.useProgram(glProg);
 
-  for (let k = -span; k <= span; k++) {
-    const offsetCells = (baseFloor + k - basePos) * RIDGE_SPACING;
-    if (Math.abs(offsetCells) > maxOffset) continue;
-    const p = projectRow(offsetCells);
-    const y = centerY + p.screenY;
-    const halfW = (REEL_W / 2) * Math.max(0.05, p.scaleX);
-    // Each ridge is a bright highlight band immediately followed by a
-    // thin dark groove shadow, like light catching the edge of a flute.
-    const shade = Math.max(0, p.scaleY);
-    const thickness = Math.max(0.5, 1.6 * shade);
-    ctx.fillStyle = `rgba(255,255,255,${(0.22 * shade).toFixed(3)})`;
-    ctx.fillRect(centerX - halfW, y - thickness, halfW * 2, thickness);
-    ctx.fillStyle = `rgba(0,0,0,${(0.28 * shade).toFixed(3)})`;
-    ctx.fillRect(centerX - halfW, y, halfW * 2, Math.max(0.5, thickness * 0.65));
+  glBuffers = buildCylinderMesh();
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+
+  for (let i = 0; i < REEL_COUNT; i++) {
+    const tc = document.createElement("canvas");
+    tc.width = TEX_W;
+    tc.height = TEX_H;
+    reelCanvases.push(tc);
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    reelTextures.push(tex);
+    reels[i].dirty = true;
+    syncReelTexture(i);
   }
-  ctx.restore();
-}
-
-function drawReelOverlays(x) {
-  // Vignette: the drum curving away from the viewer at the top/bottom of
-  // the window, independent of any single icon's own shading.
-  const vgrad = ctx.createLinearGradient(0, REEL_TOP, 0, REEL_TOP + REEL_H);
-  vgrad.addColorStop(0, "rgba(0,0,0,0.75)");
-  vgrad.addColorStop(0.28, "rgba(0,0,0,0.12)");
-  vgrad.addColorStop(0.5, "rgba(0,0,0,0)");
-  vgrad.addColorStop(0.72, "rgba(0,0,0,0.12)");
-  vgrad.addColorStop(1, "rgba(0,0,0,0.75)");
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, REEL_TOP, REEL_W, REEL_H);
-  ctx.clip();
-  ctx.fillStyle = vgrad;
-  ctx.fillRect(x, REEL_TOP, REEL_W, REEL_H);
-  ctx.restore();
 }
 
 function drawFrame() {
-  ctx.clearRect(0, 0, W, H);
+  if (!gl || !glProg) return;
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0.02, 0.03, 0.045, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(glProg);
 
-  // Reel background slots.
-  for (let i = 0; i < REEL_COUNT; i++) {
-    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
-    const grad = ctx.createLinearGradient(0, REEL_TOP, 0, REEL_TOP + REEL_H);
-    grad.addColorStop(0, "#02040a");
-    grad.addColorStop(0.5, "#141c24");
-    grad.addColorStop(1, "#02040a");
-    ctx.fillStyle = grad;
-    roundRect(ctx, x, REEL_TOP, REEL_W, REEL_H, 10);
-    ctx.fill();
-  }
+  const camZ = 3.85;
+  const proj = makePerspective(28 * Math.PI / 180, W / H, 0.1, 20.0);
+  gl.uniformMatrix4fv(gl.getUniformLocation(glProg, "uProj"), false, proj);
+  gl.uniform3f(gl.getUniformLocation(glProg, "uCamPos"), 0, 0, camZ);
+
+  const rgb = winColor.split(",").map(n => parseInt(n.trim(), 10) / 255);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uWinFlash"), winFlash);
+  gl.uniform3f(gl.getUniformLocation(glProg, "uWinColor"), rgb[0], rgb[1], rgb[2]);
+
+  const bindAttr = (name, buf, size) => {
+    const loc = gl.getAttribLocation(glProg, name);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  };
+  bindAttr("aPos", glBuffers.pos, 3);
+  bindAttr("aNorm", glBuffers.norm, 3);
+  bindAttr("aUv", glBuffers.uv, 2);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glBuffers.idx);
 
   for (let i = 0; i < REEL_COUNT; i++) {
-    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
+    syncReelTexture(i);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, reelTextures[i]);
+    gl.uniform1i(gl.getUniformLocation(glProg, "uTex"), 0);
+    gl.uniform3f(gl.getUniformLocation(glProg, "uOffset"), REEL_X_OFFSETS[i], 0, -camZ);
+    const rotX = -(reels[i].position + 0.5) * (Math.PI * 2 / STRIP_LEN);
+    gl.uniform1f(gl.getUniformLocation(glProg, "uRotX"), rotX);
     const spinBlur = reels[i].spinning ? Math.min(1, reels[i].velocity / 18) : 0;
-    drawReel(reels[i], x, spinBlur);
-    drawDrumRidges(reels[i], x);
-    drawReelOverlays(x);
+    gl.uniform1f(gl.getUniformLocation(glProg, "uSpinBlur"), spinBlur);
+    gl.drawElements(gl.TRIANGLES, glBuffers.count, gl.UNSIGNED_SHORT, 0);
   }
-
-  // Reel bezels on top (drawn after icons so edges stay crisp).
-  for (let i = 0; i < REEL_COUNT; i++) {
-    const x = REEL_MARGIN + i * (REEL_W + REEL_GAP);
-    ctx.save();
-    ctx.strokeStyle = "#263240";
-    ctx.lineWidth = 3;
-    roundRect(ctx, x, REEL_TOP, REEL_W, REEL_H, 10);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  if (winFlash > 0) {
-    ctx.save();
-    ctx.globalAlpha = Math.min(0.35, winFlash);
-    ctx.fillStyle = `rgb(${winColor})`;
-    ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-  }
-}
-
-function roundRect(c, x, y, w, h, r) {
-  c.beginPath();
-  c.moveTo(x + r, y);
-  c.arcTo(x + w, y, x + w, y + h, r);
-  c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r);
-  c.arcTo(x, y, x + w, y, r);
-  c.closePath();
 }
 
 // ---- App state machine ----
@@ -870,6 +941,7 @@ function runSpin(chosen, onComplete) {
       // then ease to an exact integer position (lands dead-center).
       const landIndex = currentFloor + 2;
       reel.strip[((landIndex % n) + n) % n] = chosen[i];
+      reel.dirty = true;
       reel.targetPosition = landIndex;
     }, stopDelay);
   });
@@ -1000,7 +1072,7 @@ function handleBandTap(band) {
     const name = bandDisplayName(band);
     setAppState(STATE.LOGGED_IN);
     updateScoreTab();
-    showNotify(returning ? `The Dame welcomes you back, ${name}.` : `The Dame welcomes ${name}.`, { kind: "flavor" });
+    showNotify(returning ? `Welcome back, ${name}` : `Hello there, ${name}`, { kind: "flavor" });
     if (claimedPot) {
       const luckyPart = claimedPot.luckySpins > 0 ? `+${claimedPot.luckySpins} LUCKY SPIN${claimedPot.luckySpins > 1 ? "S" : ""}` : "";
       showLoot(`+${claimedPot.points} UNCLAIMED`, luckyPart);
@@ -1030,7 +1102,7 @@ function handleBandTap(band) {
       showLogoutError(`Failed write, please try again ${name}`);
       return; // stays put for a retry tap
     }
-    commitSession(`Farewell ${name}!`);
+    commitSession(`The Dame bids you farewell, ${name}`);
     return;
   }
   // LOGGING_IN / LOGGED_IN: already have an active session, ignore extra taps.
@@ -1115,6 +1187,7 @@ function tick(now) {
 }
 
 loadImages(() => {
+  initWebGL();
   requestAnimationFrame(tick);
 });
 </script>
