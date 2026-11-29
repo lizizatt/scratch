@@ -158,6 +158,39 @@ def add_internals(mat_steel, mat_brass, mat_gear):
         add_spur_gear(f"EncoderGear_{idx}", gx - 0.04, radius=0.82, teeth=20, thickness=0.04, mat=mat_gear)
         add_spur_gear(f"DriveGear_{idx}", gx + 0.04, radius=0.58, teeth=14, thickness=0.04, mat=mat_steel)
 
+        # Optical sensor brackets bridging from the backplane toward the encoder gear
+        for sz in [-0.68, 0.68]:
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(gx, 0.72, sz))
+            brk = bpy.context.active_object
+            brk.name = f"SensorBracket_{idx}_{sz:.2f}"
+            brk.scale = (0.12, 0.95, 0.08)
+            brk.data.materials.append(mat_gear)
+
+    # Upper & lower cross-tie rods + brass collars bridging across all 3 reels
+    for rz in [-1.15, 1.15]:
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=16,
+            radius=0.055,
+            depth=3.6,
+            location=(0.0, 0.65, rz),
+            rotation=(0.0, math.pi / 2.0, 0.0),
+        )
+        rod = bpy.context.active_object
+        rod.name = f"CrossRod_{rz:.2f}"
+        rod.data.materials.append(mat_steel)
+        bpy.ops.object.shade_smooth()
+        for idx, gx in enumerate([-0.59, 0.59]):
+            bpy.ops.mesh.primitive_cylinder_add(
+                vertices=16,
+                radius=0.085,
+                depth=0.11,
+                location=(gx, 0.65, rz),
+                rotation=(0.0, math.pi / 2.0, 0.0),
+            )
+            col = bpy.context.active_object
+            col.name = f"RodCollar_{idx}_{rz:.2f}"
+            col.data.materials.append(mat_brass)
+
 
 def add_pcb_backplane(mat_pcb, mat_copper, mat_ic, mat_led):
     y_pcb = 1.68
@@ -191,6 +224,20 @@ def add_pcb_backplane(mat_pcb, mat_copper, mat_ic, mat_led):
         led.name = f"InternalLED_{g_idx}"
         led.scale = (0.05, 0.04, 2.5)
         led.data.materials.append(mat_led)
+
+    # Horizontal copper ribbon bus & connectors bridging across the gaps
+    for bz in [-0.38, 0.38]:
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, y_pcb - 0.05, bz))
+        bus = bpy.context.active_object
+        bus.name = f"PCB_Bus_{bz:.2f}"
+        bus.scale = (2.8, 0.02, 0.08)
+        bus.data.materials.append(mat_copper)
+        for gx in [-0.59, 0.59]:
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(gx, y_pcb - 0.08, bz))
+            hdr = bpy.context.active_object
+            hdr.name = f"PCB_Header_{gx:.2f}_{bz:.2f}"
+            hdr.scale = (0.14, 0.06, 0.14)
+            hdr.data.materials.append(mat_ic)
 
 
 def add_housing_and_camera():
