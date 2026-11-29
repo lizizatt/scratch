@@ -1,5 +1,5 @@
 """Tests for neoband_schema.py: corp normalization, documented-vs-legacy
-schema precedence/conflict handling, and safe-write classification.
+field precedence/conflict handling, and safe-write classification.
 
 Usage: python tools/test_neoband_schema.py
 """
@@ -11,7 +11,6 @@ from neoband_schema import (
     normalize_corp,
     read_corp,
     safe_write_candidates,
-    slot_machine_region_status,
 )
 
 
@@ -31,6 +30,13 @@ def first_block(sector: int) -> int:
     """First absolute data block of a sector (for building test fixtures)."""
     first, _ = sector_range(sector)
     return first
+
+
+# Sector 39 (user data) absolute blocks, for readability in fixtures below:
+NAME = first_block(39)          # 240, "Username"
+FIELD2 = first_block(39) + 1    # 241, "User Field 2" (generic)
+REGISTRATION = first_block(39) + 2  # 242, "Registration" -- our legacy corp fallback
+ALLEGIANCE_AFFIL = first_block(39) + 3  # 243, "Allegiance Affiliation" -- documented corp field
 
 
 class TestNormalizeCorp(unittest.TestCase):
@@ -55,37 +61,47 @@ class TestNormalizeCorp(unittest.TestCase):
         self.assertIsNone(normalize_corp(None))
 
 
-class TestReadCorpDocumentedSchema(unittest.TestCase):
-    def test_endline_sector_36_detected(self):
-        result = read_corp(blocks_with({first_block(36): hex_text("some stat")}))
+class TestReadCorpDocumentedField(unittest.TestCase):
+    """Documented corp location: sector 39, block 3 ("Allegiance Affiliation"),
+    NOT the dedicated allegiance sectors 36-38 (those hold per-allegiance
+    shared stat fields, not an individual band's own membership)."""
+
+    def test_endline_detected(self):
+        result = read_corp(blocks_with({ALLEGIANCE_AFFIL: hex_text("Endline")}))
         self.assertEqual(result.corp, "Endline")
         self.assertEqual(result.source, "documented")
         self.assertFalse(result.conflict)
 
-    def test_resistance_sector_38_aliases_to_reboot(self):
-        result = read_corp(blocks_with({first_block(38) + 1: hex_text("W/L record")}))
+    def test_resistance_aliases_to_reboot(self):
+        result = read_corp(blocks_with({ALLEGIANCE_AFFIL: hex_text("The Resistance")}))
         self.assertEqual(result.corp, "Reboot")
         self.assertEqual(result.documented_raw, "The Resistance")
 
-    def test_helix_sector_37_detected(self):
-        result = read_corp(blocks_with({first_block(37) + 2: hex_text("x")}))
+    def test_helix_detected(self):
+        result = read_corp(blocks_with({ALLEGIANCE_AFFIL: hex_text("Helix")}))
         self.assertEqual(result.corp, "Helix")
 
+    def test_allegiance_sectors_36_38_are_not_consulted(self):
+        # Writing to a dedicated allegiance sector (e.g. an Endline stat
+        # field) must NOT be mistaken for "this band belongs to Endline".
+        result = read_corp(blocks_with({first_block(36): hex_text("some stat")}))
+        self.assertIsNone(result.corp)
+        self.assertEqual(result.source, "none")
 
-class TestReadCorpLegacySchema(unittest.TestCase):
-    def test_legacy_corp_field_used_when_no_allegiance_sector_populated(self):
-        # sector 39 -> absolute blocks 240-255; block 242 is the legacy corp field
-        result = read_corp(blocks_with({240: hex_text("Aurora"), 242: hex_text("Reboot")}))
+
+class TestReadCorpLegacyField(unittest.TestCase):
+    def test_legacy_registration_field_used_when_no_documented_field_populated(self):
+        result = read_corp(blocks_with({NAME: hex_text("Aurora"), REGISTRATION: hex_text("Reboot")}))
         self.assertEqual(result.corp, "Reboot")
         self.assertEqual(result.source, "legacy")
         self.assertEqual(result.legacy_raw, "Reboot")
 
     def test_legacy_resistance_alias(self):
-        result = read_corp(blocks_with({242: hex_text("The Resistance")}))
+        result = read_corp(blocks_with({REGISTRATION: hex_text("The Resistance")}))
         self.assertEqual(result.corp, "Reboot")
 
     def test_legacy_unrecognized_value_logs_but_returns_none(self):
-        result = read_corp(blocks_with({242: hex_text("Faction9")}))
+        result = read_corp(blocks_with({REGISTRATION: hex_text("Faction9")}))
         self.assertIsNone(result.corp)
         self.assertEqual(result.source, "legacy")
         self.assertTrue(any("unrecognized" in n for n in result.notes))
@@ -93,14 +109,13 @@ class TestReadCorpLegacySchema(unittest.TestCase):
 
 class TestReadCorpPrecedenceAndConflicts(unittest.TestCase):
     def test_documented_wins_when_both_present_and_agree(self):
-        result = read_corp(blocks_with({first_block(38): hex_text("stat"), 242: hex_text("Reboot")}))
+        result = read_corp(blocks_with({ALLEGIANCE_AFFIL: hex_text("Reboot"), REGISTRATION: hex_text("Reboot")}))
         self.assertEqual(result.corp, "Reboot")
         self.assertEqual(result.source, "documented")
         self.assertFalse(result.conflict)
 
     def test_documented_wins_and_conflict_logged_when_disagreeing(self):
-        # Helix allegiance sector populated, but legacy field says Endline
-        result = read_corp(blocks_with({first_block(37): hex_text("stat"), 242: hex_text("Endline")}))
+        result = read_corp(blocks_with({ALLEGIANCE_AFFIL: hex_text("Helix"), REGISTRATION: hex_text("Endline")}))
         self.assertEqual(result.corp, "Helix")
         self.assertEqual(result.source, "documented")
         self.assertTrue(result.conflict)
@@ -120,43 +135,31 @@ class TestSafeWriteClassification(unittest.TestCase):
         self.assertIn("faction", classify_block(5, 0))
         self.assertIn("allegiance", classify_block(37, 1))
         self.assertIn("username", classify_block(39, 0))
-        self.assertIn("legacy unknown", classify_block(39, 1))
-        self.assertIn("legacy corp", classify_block(39, 2))
-        self.assertIn("proposed slot-machine reserved block", classify_block(39, 3))
-        self.assertIn("proposed slot-machine reserved block", classify_block(39, 14))
+        self.assertIn("Registration", classify_block(39, 2))
+        self.assertIn("Allegiance Affiliation", classify_block(39, 3))
+        # Every other sector-39 block is still a claimed (if generic) user field.
+        self.assertIn("user field", classify_block(39, 1))
+        self.assertIn("user field", classify_block(39, 14))
 
-    def test_fully_provisioned_band_only_offers_sector_39_spare_blocks(self):
-        # Every faction/allegiance sector "claimed" conceptually regardless of
-        # content, and sector 39's name/unknown/corp blocks are legacy-occupied
-        # -- but its 12 spare blocks (243-254) are still genuinely unclaimed.
+    def test_fully_provisioned_band_offers_nothing_in_claimed_sectors(self):
+        # Sector 39 is entirely claimed by FIELD_MAP.user.fields (0-14), even
+        # the still-generic "User Field N" placeholders -- there is no spare
+        # region there, unlike our first (incorrect) pass at this spec.
         result = safe_write_candidates(
-            blocks_with({240: hex_text("Aurora"), 241: hex_text("0"), 242: hex_text("Reboot")})
+            blocks_with({NAME: hex_text("Aurora"), FIELD2: hex_text("0"), REGISTRATION: hex_text("Reboot")})
         )
-        self.assertEqual([b for _, b, _ in result], list(range(243, 255)))
-        self.assertTrue(all(sector == 39 for sector, _, _ in result))
+        self.assertEqual(result, [])
 
-    def test_empty_band_still_excludes_reserved_and_schema_regions(self):
+    def test_empty_band_still_excludes_every_claimed_region(self):
         candidates = safe_write_candidates(blocks_with())
         sectors_offered = {sector for sector, _, _ in candidates}
         self.assertFalse(sectors_offered & {0, 16, 32, 33, 34, 35})
         self.assertFalse(sectors_offered & (set(range(1, 16)) | set(range(17, 32))))
         self.assertFalse(sectors_offered & {36, 37, 38})
-        # sector 39 IS offered, but only its 12 spare blocks (not name/unknown/corp)
-        sector_39_blocks = sorted(b for sector, b, _ in candidates if sector == 39)
-        self.assertEqual(sector_39_blocks, list(range(243, 255)))
-
-
-class TestSlotMachineRegionStatus(unittest.TestCase):
-    def test_free_when_untouched(self):
-        status = slot_machine_region_status(blocks_with({240: hex_text("Aurora")}))
-        self.assertTrue(status["free"])
-        self.assertEqual(status["occupied_blocks"], [])
-
-    def test_not_free_when_something_else_has_written_there(self):
-        status = slot_machine_region_status(blocks_with({245: hex_text("surprise")}))
-        self.assertFalse(status["free"])
-        self.assertEqual(status["occupied_blocks"], [245])
-        self.assertTrue(any("do not write" in n for n in status["notes"]))
+        # Sector 39 is never offered either -- every block 0-14 is a named
+        # FIELD_MAP field, so there's nothing left for us to claim as ours.
+        self.assertNotIn(39, sectors_offered)
+        self.assertEqual(candidates, [])
 
 
 if __name__ == "__main__":

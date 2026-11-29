@@ -1,7 +1,7 @@
 """Shared NeoBand tag schema logic: corp/faction normalization, dual-schema
 corp detection (documented alleycatassetacquisitions/neoband-app layout, with
-our own empirically-observed "legacy" layout as a fallback), and conservative
-safe-write classification.
+our own empirically-observed "legacy" field placement as a fallback), and
+conservative safe-write classification.
 
 This is a reference spec/implementation -- not yet wired into firmware. It's
 meant to be the basis for any future reader code (Python or C++) once we
@@ -9,7 +9,12 @@ actually build the on-device corp-detection feature, and is used today by
 analyze_tags.py and test_neoband_schema.py.
 
 See neo-slot-machine/README.md, "Reference: the real NeoBand registration
-app", for the full writeup this implements and the reasoning behind it.
+app", for the full writeup this implements, including two internal
+inconsistencies found in the reference repo itself (keys.js vs. map.js
+sector numbering, and a vestigial per-faction key scheme the live app
+doesn't actually use), and why our first read of this spec was wrong -- the
+app's `FIELD_MAP.user` fields claim every block of sector 39, including
+what we originally thought was free space.
 """
 from __future__ import annotations
 
@@ -19,18 +24,36 @@ from typing import Optional
 from analyze_tags import sector_range
 
 # ---------------------------------------------------------------------------
-# Sector layout (documented, from alleycatassetacquisitions/neoband-app)
+# Sector layout, from app/map.js's FIELD_MAP -- the table the live app
+# actually addresses by, not just its README prose (which disagrees with its
+# own keys.js about sector 16; map.js is correct/authoritative since it's
+# what the UI and operations.js actually read/write against).
 # ---------------------------------------------------------------------------
 RESERVED_SECTORS = {0, 16, 32, 33, 34, 35}  # manufacturer / MAD / system -- never touch
-FACTION_SECTORS = set(range(1, 16)) | set(range(17, 32))  # 30 factions, 3 fields each
+FACTION_SECTORS = set(range(1, 16)) | set(range(17, 32))  # 30 factions, 3 fields (blocks 0-2) each
+# 15 generic per-allegiance stat fields (blocks 0-14) each -- NOT where an
+# individual band's own allegiance is recorded; see sector 39 fields below.
 ALLEGIANCE_SECTORS = {36: "Endline", 37: "Helix", 38: "The Resistance"}
 USERNAME_SECTOR = 39
-NAME_BLOCK = 0  # relative block within sector 39 -- same slot in both schemas
 
-# Our own empirically-observed "legacy" layout (one real tag, UID 8B435C07):
-# name/unknown/corp all packed into sector 39 alongside the documented
-# username field, rather than corp living in a dedicated allegiance sector.
-LEGACY_UNKNOWN_BLOCK = 1  # observed value "0" -- possibly a counter/level/team-index
+# Sector 39 ("User Data") per FIELD_MAP.user.fields -- *every* block 0-14 is
+# part of the documented spec, even the still-generic "User Field N"
+# placeholders with no assigned meaning yet. Field titles, for reference:
+#   block 0  "Username"               block 8  "User Field 9"
+#   block 1  "User Field 2"           block 9  "User Field 10"
+#   block 2  "Registration"          block 10  "User Field 11"
+#   block 3  "Allegiance Affiliation" block 11  "User Field 12"
+#   block 4  "User Field 5"          block 12  "User Field 13"
+#   block 5  "User Field 6"          block 13  "User Field 14"
+#   block 6  "User Field 7"          block 14  "User Field 15"
+#   block 7  "User Field 8"
+NAME_BLOCK = 0  # field1 "Username"
+DOCUMENTED_CORP_BLOCK = 3  # field4 "Allegiance Affiliation" -- the documented
+# location for a band's own corp/allegiance. NOTE: our one empirically-
+# scanned real band (UID 8B435C07) instead had its corp value ("Reboot") in
+# block 2 ("Registration"), with block 3 empty -- either an older app
+# version/workflow wrote it there, or "Registration" is doing double duty.
+# We treat this as a fallback, not a second valid schema of its own.
 LEGACY_CORP_BLOCK = 2
 
 # ---------------------------------------------------------------------------
@@ -66,9 +89,9 @@ def normalize_corp(raw: Optional[str]) -> Optional[str]:
 class CorpReadResult:
     corp: Optional[str]  # normalized corp ("Reboot"/"Helix"/"Endline"), or None if not detected
     source: str  # "documented", "legacy", or "none"
-    documented_raw: Optional[str] = None  # raw allegiance name implied by the populated sector
-    legacy_raw: Optional[str] = None  # raw text found in the legacy sector-39 corp field
-    conflict: bool = False  # True if both schemas were present and disagreed
+    documented_raw: Optional[str] = None  # raw text found in the documented Allegiance Affiliation field
+    legacy_raw: Optional[str] = None  # raw text found in the legacy Registration-field fallback
+    conflict: bool = False  # True if both fields were present and disagreed
     notes: list = field(default_factory=list)  # human-readable diagnostics, always safe to log
 
 
@@ -93,156 +116,118 @@ def _sector_data_blocks(blocks: dict, sector: int) -> list:
     return out
 
 
-def read_documented_corp(blocks: dict) -> tuple:
-    """Per the neoband-app spec, allegiance is identified by *which* of
-    sectors 36/37/38 has been written to, not by a name string stored there
-    -- the sector number itself is the allegiance. Returns
-    (raw_allegiance_name_or_None, notes).
+def read_documented_corp(blocks: dict) -> Optional[str]:
+    """The documented location for a band's own corp/allegiance: sector 39,
+    block 3 ("Allegiance Affiliation" in FIELD_MAP.user.fields.field4) --
+    NOT the dedicated allegiance sectors (36-38), which hold per-allegiance
+    shared stat fields, not individual membership records.
     """
-    assigned = [name for sector, name in ALLEGIANCE_SECTORS.items() if any(_sector_data_blocks(blocks, sector))]
-    if not assigned:
-        return None, []
-    if len(assigned) > 1:
-        return assigned[0], [f"multiple allegiance sectors populated: {assigned} -- using the first"]
-    return assigned[0], []
+    data = _sector_data_blocks(blocks, USERNAME_SECTOR)
+    return data[DOCUMENTED_CORP_BLOCK] if len(data) > DOCUMENTED_CORP_BLOCK else None
 
 
 def read_legacy_corp(blocks: dict) -> Optional[str]:
-    """Our empirically-observed layout: corp/faction stored as free text in
-    sector 39's 3rd data block, alongside the (documented-spec-compliant)
-    username in block 0.
+    """Fallback: our empirically-observed real band had its corp value one
+    block earlier, in sector 39's "Registration" field (block 2).
     """
     data = _sector_data_blocks(blocks, USERNAME_SECTOR)
     return data[LEGACY_CORP_BLOCK] if len(data) > LEGACY_CORP_BLOCK else None
 
 
 def read_corp(blocks: dict) -> CorpReadResult:
-    """Read a band's corp/faction, preferring the documented neoband-app
-    schema and falling back to our legacy sector-39 field. If both are
-    present and disagree, the documented value wins (it's the one the real
-    registration app would actually honor) and the conflict is logged.
-    Detecting nothing at all is a normal, fail-safe outcome -- never raises.
+    """Read a band's corp/faction, preferring the documented Allegiance
+    Affiliation field and falling back to the legacy Registration-field
+    location. If both are present and disagree, the documented value wins
+    (it's the field the current app actually intends for this) and the
+    conflict is logged. Detecting nothing at all is a normal, fail-safe
+    outcome -- never raises.
     """
-    documented_raw, notes = read_documented_corp(blocks)
+    documented_raw = read_documented_corp(blocks)
     legacy_raw = read_legacy_corp(blocks)
     documented_norm = normalize_corp(documented_raw)
     legacy_norm = normalize_corp(legacy_raw)
+    notes = []
 
     if documented_raw is not None:
         conflict = legacy_raw is not None and legacy_norm != documented_norm
         if conflict:
-            notes.append(f"conflict: documented allegiance {documented_raw!r} vs. legacy field {legacy_raw!r} -- using documented")
+            notes.append(f"conflict: documented Allegiance Affiliation {documented_raw!r} vs. legacy Registration field {legacy_raw!r} -- using documented")
         if documented_norm is None:
-            notes.append(f"documented allegiance sector populated but name unrecognized: {documented_raw!r}")
+            notes.append(f"Allegiance Affiliation field populated but unrecognized: {documented_raw!r}")
         return CorpReadResult(documented_norm, "documented", documented_raw, legacy_raw, conflict, notes)
 
     if legacy_raw is not None:
         if legacy_norm is None:
-            notes.append(f"legacy corp field present but unrecognized: {legacy_raw!r}")
+            notes.append(f"legacy Registration-field corp value unrecognized: {legacy_raw!r}")
         return CorpReadResult(legacy_norm, "legacy", None, legacy_raw, False, notes)
 
-    notes.append("no corp/faction detected (documented allegiance sectors empty, no legacy field) -- not an error, treat as no-faction")
+    notes.append("no corp/faction detected (Allegiance Affiliation and Registration fields both empty) -- not an error, treat as no-faction")
     return CorpReadResult(None, "none", None, None, False, notes)
 
 
 # ---------------------------------------------------------------------------
 # Safe-write classification.
 #
-# IMPORTANT FINDING: once both schemas above are accounted for, EVERY sector
-# of a fully-provisioned real NeoBand is spoken for -- 0/16/32-35 reserved by
-# the vendor, 1-31 (skip 16) factions, 36-38 allegiances, 39 username+legacy
-# fields. There is no dedicated, guaranteed-free region for our own data.
+# CORRECTED FINDING (our first pass at this was wrong -- see README): every
+# block of a fully-provisioned real NeoBand is claimed by app/map.js's
+# FIELD_MAP, including the sector-39 blocks we initially thought were spare.
+# Sector 39 has 15 data blocks (0-14), and all 15 are named fields in
+# FIELD_MAP.user.fields -- most of them still-generic "User Field N"
+# placeholders with no assigned meaning *yet*, but still live, addressable,
+# writable-by-the-real-app fields, not free space. RESERVED_SECTORS (0, 16,
+# 32-35) aren't in FIELD_MAP either, but the real app explicitly refuses to
+# touch them too (manufacturer/MAD/system use), so there is genuinely no
+# region anywhere on the card we can claim as "ours" without risking a
+# future collision.
 #
 # Recommendation (see README): do NOT write slot-machine state (score,
 # lucky-spin count, etc.) to real/production bands for this feature. Keep it
 # in our own backend/session store keyed by UID, as the mockup does today.
-# The classifier below exists only to support *opportunistic, best-effort*
-# writes on test/unprovisioned bands, and must never be treated as a
-# reserved region we're guaranteed to get.
-#
-# ONE EXCEPTION, found while writing the tests for this module: sector 39
-# isn't actually fully packed. It has 16 blocks (15 data + 1 trailer, like
-# every sector 32-39), and both schemas together only claim 3 of those 15
-# data blocks (name/unknown/corp, relative blocks 0-2). The remaining 12
-# blocks (absolute 243-254) aren't mentioned by the documented app or our
-# own legacy scan at all. That's our actual proposed reserved region for
-# future slot-machine data (score, lucky-spin count, etc.) -- see
-# SLOT_MACHINE_REL_BLOCKS and slot_machine_region_status() below. It's still
-# not *guaranteed* free forever (a future neoband-app version could start
-# using it), so any writer must call slot_machine_region_status() fresh on
-# every tap and back off the instant it reports anything already written
-# there, rather than assuming yesterday's "empty" still holds.
 # ---------------------------------------------------------------------------
-
-# Relative blocks within sector 39 not claimed by the documented username
-# field (0) or our legacy name/unknown/corp fields (0-2): 12 spare blocks.
-SLOT_MACHINE_REL_BLOCKS = tuple(range(3, 15))
 
 
 def classify_block(sector: int, rel_block: int) -> str:
-    """Classify one non-trailer block by what it's *for*, per either schema,
-    regardless of whether it currently holds data.
+    """Classify one non-trailer block by what it's *for*, per the documented
+    FIELD_MAP, regardless of whether it currently holds data.
     """
     if sector in RESERVED_SECTORS:
         return "reserved (manufacturer/MAD/system -- never write)"
     if sector in FACTION_SECTORS:
-        return "faction (may be claimed by real registration at any time)"
+        return "faction field (part of FIELD_MAP -- never write)"
     if sector in ALLEGIANCE_SECTORS:
-        return "allegiance (may be claimed by real registration at any time)"
+        return "allegiance stat field (part of FIELD_MAP -- never write)"
     if sector == USERNAME_SECTOR:
         if rel_block == NAME_BLOCK:
-            return "username (documented spec -- never write)"
-        if rel_block == LEGACY_UNKNOWN_BLOCK:
-            return "legacy unknown field (observed counter-like value -- treat as owned until confirmed)"
+            return "username (FIELD_MAP field1 -- never write)"
         if rel_block == LEGACY_CORP_BLOCK:
-            return "legacy corp field (never write -- this is what we read)"
-        if rel_block in SLOT_MACHINE_REL_BLOCKS:
-            return "proposed slot-machine reserved block (unclaimed by either schema -- verify empty on every use)"
+            return "Registration field / legacy corp fallback (never write -- this is what we read)"
+        if rel_block == DOCUMENTED_CORP_BLOCK:
+            return "Allegiance Affiliation field (never write -- this is what we read)"
+        return "user field (part of FIELD_MAP, currently a generic placeholder -- never write)"
     return "unclassified"
 
 
 def safe_write_candidates(blocks: dict) -> list:
     """Opportunistic, best-effort list of (sector, absolute_block,
-    classification) for non-trailer blocks that are currently empty and not
-    claimed by either schema -- even when empty, sectors in
-    RESERVED_SECTORS/FACTION_SECTORS/ALLEGIANCE_SECTORS and the sector-39
-    schema blocks are excluded, since they're reserved *concepts*, not just
-    reserved because of current content.
-
-    On a real band this will typically only ever return sector 39's spare
-    blocks (see SLOT_MACHINE_REL_BLOCKS) -- that's the expected, fail-safe
-    result, not a bug.
+    classification) for non-trailer blocks outside every region the real
+    app claims, including RESERVED_SECTORS. In practice this always returns
+    an empty list on a real NeoBand -- that's the expected, fail-safe
+    result for this feature, not a bug, since there is no region anywhere
+    on the card that's genuinely ours to write. See README for the
+    recommendation to keep slot-machine state off-card entirely.
     """
     candidates = []
     for sector in range(40):
-        if sector in RESERVED_SECTORS or sector in FACTION_SECTORS or sector in ALLEGIANCE_SECTORS:
+        if (
+            sector in RESERVED_SECTORS
+            or sector in FACTION_SECTORS
+            or sector in ALLEGIANCE_SECTORS
+            or sector == USERNAME_SECTOR
+        ):
             continue
         first, _ = sector_range(sector)
         data = _sector_data_blocks(blocks, sector)
         for i, text in enumerate(data):
-            if text is not None:
-                continue
-            if sector == USERNAME_SECTOR and i in (NAME_BLOCK, LEGACY_UNKNOWN_BLOCK, LEGACY_CORP_BLOCK):
-                continue
-            candidates.append((sector, first + i, classify_block(sector, i)))
+            if text is None:
+                candidates.append((sector, first + i, classify_block(sector, i)))
     return candidates
-
-
-def slot_machine_region_status(blocks: dict) -> dict:
-    """The actual safety check a future writer must run before touching our
-    proposed reserved region (sector 39, blocks 243-254). Returns a dict with
-    `free` (bool -- True only if every block in the region is empty right
-    now), `occupied_blocks` (any absolute block numbers that already have
-    data -- a writer must treat this as "someone/something else claimed this,
-    never touch it again on this band"), and `notes` for logging.
-    """
-    first, _ = sector_range(USERNAME_SECTOR)
-    data = _sector_data_blocks(blocks, USERNAME_SECTOR)
-    occupied = [first + i for i in SLOT_MACHINE_REL_BLOCKS if i < len(data) and data[i] is not None]
-    notes = []
-    if occupied:
-        notes.append(
-            f"slot-machine reserved region has unexpected data in blocks {occupied} -- "
-            "do not write here; some other feature/app version has claimed it"
-        )
-    return {"free": not occupied, "occupied_blocks": occupied, "notes": notes}
