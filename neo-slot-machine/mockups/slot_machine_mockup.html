@@ -345,6 +345,14 @@ function getBandState(id) {
   if (!bandStore.has(id)) bandStore.set(id, { points: 0, luckySpins: 0 });
   return bandStore.get(id);
 }
+const CORP_COLORS = {
+  helix:   "#ffba01", // Helix gold/amber
+  reboot:  "#02c294", // Reboot teal
+  endline: "#ef3333", // Endline crimson (legible on dark bg)
+};
+function bandCorpColor(band) {
+  return (band && band.corp && CORP_COLORS[band.corp]) || "#ffffff";
+}
 function bandDisplayName(band) {
   return band.name || "???!";
 }
@@ -527,12 +535,17 @@ const FS_SRC = `
       float cMin = min(baseColor.r, min(baseColor.g, baseColor.b));
       float cMax = max(baseColor.r, max(baseColor.g, baseColor.b));
       float isSilver = step(0.40, cMin) * step(cMax - cMin, 0.15) * (1.0 - isGold);
+      float isBlackWell = 1.0 - smoothstep(0.05, 0.16, cMax);
       float isMetal = max(isGold, isSilver);
-      float mPow = mix(32.0, mix(24.0, 14.0, isGold), isMetal);
-      float mAmt = mix(0.45, mix(1.05, 1.15, isGold), isMetal);
+      float mPow = mix(mix(32.0, 72.0, isBlackWell), mix(24.0, 14.0, isGold), isMetal);
+      float mAmt = mix(mix(0.45, 0.72, isBlackWell), mix(1.05, 1.15, isGold), isMetal);
       vec3 metalTint = mix(vec3(0.95, 0.98, 1.0), vec3(1.0, 0.88, 0.45), isGold);
-      specTint = mix(specTint, metalTint, isMetal);
+      specTint = mix(mix(specTint, vec3(0.90, 0.96, 1.0), isBlackWell), metalTint, isMetal);
       spec = pow(max(dot(embossN, embossH), 0.0), mPow) * mAmt;
+
+      // Subtle curved Fresnel reflection of internal cabinet light on shiny black & metal
+      float fres = pow(1.0 - max(dot(embossN, V), 0.0), 2.4);
+      baseColor += mix(0.04, 0.22, max(isMetal, isBlackWell)) * uInnerColor * uInnerInt * fres;
     }
 
     // Base front-lit shading (drums are solid opaque metal; internal light
@@ -668,32 +681,106 @@ function paintReelAtlas(reel, texCanvas) {
   const c = texCanvas.getContext("2d");
   for (let i = 0; i < STRIP_LEN; i++) {
     const y0 = i * TEX_SLOT_H;
-    // Brushed dark gunmetal tile background
-    const g = c.createLinearGradient(0, y0, 0, y0 + TEX_SLOT_H);
-    g.addColorStop(0, "#0b1016");
-    g.addColorStop(0.12, "#161f29");
-    g.addColorStop(0.5, "#1d2834");
-    g.addColorStop(0.88, "#161f29");
-    g.addColorStop(1, "#090d12");
-    c.fillStyle = g;
+
+    // 1) Outer machined chrome bezel/frame
+    const chrome = c.createLinearGradient(0, y0, TEX_W, y0 + TEX_SLOT_H);
+    chrome.addColorStop(0.00, "#3a4452");
+    chrome.addColorStop(0.22, "#9aa8ba");
+    chrome.addColorStop(0.45, "#e6eef7");
+    chrome.addColorStop(0.65, "#7d8b9e");
+    chrome.addColorStop(0.85, "#c9d4e2");
+    chrome.addColorStop(1.00, "#343d4a");
+    c.fillStyle = chrome;
     c.fillRect(0, y0, TEX_W, TEX_SLOT_H);
 
-    // Subtle horizontal brushed-metal grooves across the face
-    c.fillStyle = "rgba(255,255,255,0.03)";
-    for (let gy = y0 + 6; gy < y0 + TEX_SLOT_H - 4; gy += 6) {
+    // Subtle horizontal brushed-chrome grain
+    c.fillStyle = "rgba(255,255,255,0.06)";
+    for (let gy = y0 + 2; gy < y0 + TEX_SLOT_H - 2; gy += 4) {
       c.fillRect(0, gy, TEX_W, 1);
     }
-    // Crisp seam highlight/shadow between adjacent cylinder faces
-    c.fillStyle = "rgba(255,255,255,0.14)";
-    c.fillRect(0, y0 + 1, TEX_W, 2);
-    c.fillStyle = "rgba(0,0,0,0.65)";
+
+    // Crisp seam between adjacent cylinder faces
+    c.fillStyle = "rgba(255,255,255,0.35)";
+    c.fillRect(0, y0, TEX_W, 1);
+    c.fillStyle = "rgba(0,0,0,0.85)";
     c.fillRect(0, y0 + TEX_SLOT_H - 2, TEX_W, 2);
 
-    // Centered icon artwork on the face (with embossed drop shadow + gold-leaf foil on jackpot)
+    // 2) Dark recessed groove + gold trim inlay framing the card slot
+    const padX = 16, padY = 7;
+    c.fillStyle = "#040608";
+    c.fillRect(padX - 1, y0 + padY - 1, TEX_W - 2 * (padX - 1), TEX_SLOT_H - 2 * (padY - 1));
+
+    const trim = c.createLinearGradient(padX, y0 + padY, TEX_W - padX, y0 + TEX_SLOT_H - padY);
+    trim.addColorStop(0.00, "#8f6012");
+    trim.addColorStop(0.28, "#f5cc5c");
+    trim.addColorStop(0.50, "#fff0a8");
+    trim.addColorStop(0.74, "#c99022");
+    trim.addColorStop(1.00, "#754c0a");
+    c.fillStyle = trim;
+    c.fillRect(padX, y0 + padY, TEX_W - 2 * padX, TEX_SLOT_H - 2 * padY);
+
+    // 3) Inner recessed shiny piano-black card well
+    const wellX = padX + 3, wellY = y0 + padY + 3;
+    const wellW = TEX_W - 2 * wellX, wellH = TEX_SLOT_H - 2 * (padY + 3);
+    const wellBg = c.createLinearGradient(wellX, wellY, wellX, wellY + wellH);
+    wellBg.addColorStop(0.00, "#020305");
+    wellBg.addColorStop(0.18, "#070b11");
+    wellBg.addColorStop(0.50, "#0d131d");
+    wellBg.addColorStop(0.84, "#06090e");
+    wellBg.addColorStop(1.00, "#020305");
+    c.fillStyle = wellBg;
+    c.fillRect(wellX, wellY, wellW, wellH);
+
+    // Subtle glossy diagonal sheen across the black card plate
+    c.save();
+    c.beginPath();
+    c.rect(wellX, wellY, wellW, wellH);
+    c.clip();
+    const sheen = c.createLinearGradient(wellX, wellY, wellX + wellW, wellY + wellH);
+    sheen.addColorStop(0.00, "rgba(255,255,255,0.0)");
+    sheen.addColorStop(0.42, "rgba(210,232,255,0.035)");
+    sheen.addColorStop(0.50, "rgba(255,255,255,0.07)");
+    sheen.addColorStop(0.58, "rgba(210,232,255,0.025)");
+    sheen.addColorStop(1.00, "rgba(255,255,255,0.0)");
+    c.fillStyle = sheen;
+    c.fillRect(wellX, wellY, wellW, wellH);
+    c.restore();
+
+    // Inner recessed lip shadow (top/left dark, bottom subtle catchlight)
+    c.fillStyle = "rgba(0,0,0,0.92)";
+    c.fillRect(wellX, wellY, wellW, 2);
+    c.fillRect(wellX, wellY, 2, wellH);
+    c.fillStyle = "rgba(255,255,255,0.08)";
+    c.fillRect(wellX, wellY + wellH - 1, wellW, 1);
+
+    // 4) Chrome & gold-tipped card retaining clips on left/right rails
+    const clipY = y0 + TEX_SLOT_H / 2 - 14;
+    const clipH = 28;
+    [0, 1].forEach(side => {
+      const cx = side === 0 ? 4 : TEX_W - 22;
+      c.fillStyle = "#080b0f";
+      c.fillRect(cx - 1, clipY - 1, 19, clipH + 2);
+      c.fillStyle = "#b8c6d8";
+      c.fillRect(cx, clipY, 17, clipH);
+      c.fillStyle = "#e6b84c";
+      c.fillRect(side === 0 ? cx + 14 : cx, clipY + 4, 3, clipH - 8);
+    });
+
+    // Corner rivets on the chrome frame
+    [[8, y0 + 6], [TEX_W - 8, y0 + 6], [8, y0 + TEX_SLOT_H - 6], [TEX_W - 8, y0 + TEX_SLOT_H - 6]].forEach(([rx, ry]) => {
+      c.fillStyle = "#182028";
+      c.beginPath(); c.arc(rx, ry, 3.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#d8e3ef";
+      c.beginPath(); c.arc(rx, ry, 2.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#303a46";
+      c.fillRect(rx - 1.5, ry - 0.5, 3, 1);
+    });
+
+    // 5) Centered icon artwork inside the card well
     const iconName = ICON_NAMES[reel.strip[i]];
     const img = images[iconName];
     if (img && img.complete && img.naturalWidth) {
-      const iconW = 204, iconH = 120;
+      const iconW = 176, iconH = 104;
       const ix = (TEX_W - iconW) / 2, iy = y0 + (TEX_SLOT_H - iconH) / 2;
       if (iconName === "neotropolis") {
         // Pre-composite a hammered 24k gold-leaf foil texture onto the jackpot icon
@@ -1100,6 +1187,7 @@ function updateScoreTab() {
   const bs = getBandState(currentBand.id);
   const lucky = bs.luckySpins + sessionPot.luckySpins; // banked + earned-this-session, both usable right now
   scoreTabNameEl.textContent = bandDisplayName(currentBand);
+  scoreTabNameEl.style.color = bandCorpColor(currentBand);
   scoreTabPointsEl.textContent = `BANK: ${bs.points}`; // persisted balance only -- this session's pot is shown separately until it's committed
   scoreTabLuckyEl.textContent = `LUCKY ROLLS: ${lucky}`;
   potValueEl.textContent = sessionPot.points;
@@ -1111,8 +1199,24 @@ function updateScoreTab() {
 // persistent:true since they must stay up until resolved, unlike every
 // other message here.
 let notifyTimer = null;
-function showNotify(text, { persistent = false, duration = NOTIFY_DEFAULT_MS, kind = "" } = {}) {
-  notifyEl.textContent = text;
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function showNotify(text, { persistent = false, duration = NOTIFY_DEFAULT_MS, kind = "", band = null } = {}) {
+  if (band) {
+    const name = bandDisplayName(band);
+    const color = bandCorpColor(band);
+    const idx = text.lastIndexOf(name);
+    if (idx >= 0) {
+      const before = escapeHtml(text.slice(0, idx));
+      const after = escapeHtml(text.slice(idx + name.length));
+      notifyEl.innerHTML = `${before}<span style="color:${color}">${escapeHtml(name)}</span>${after}`;
+    } else {
+      notifyEl.textContent = text;
+    }
+  } else {
+    notifyEl.textContent = text;
+  }
   notifyEl.className = `show ${kind}`;
   clearTimeout(notifyTimer);
   if (!persistent) notifyTimer = setTimeout(hideNotify, duration);
@@ -1124,14 +1228,14 @@ function hideNotify() {
 // A transient error shown while LOGOUT_PENDING/RECOVERY_CHALLENGE must
 // not just permanently clobber the persistent prompt/challenge display
 // underneath it -- restore whichever one is still active once it fades.
-function showLogoutError(text) {
-  showNotify(text, { kind: "error" });
+function showLogoutError(text, band = currentBand) {
+  showNotify(text, { kind: "error", band });
   if (appState === STATE.RECOVERY_CHALLENGE) {
     setTimeout(() => { if (appState === STATE.RECOVERY_CHALLENGE) renderChallenge(); }, NOTIFY_DEFAULT_MS);
   } else if (appState === STATE.LOGOUT_PENDING) {
     const name = bandDisplayName(currentBand);
     setTimeout(() => {
-      if (appState === STATE.LOGOUT_PENDING) showNotify(`Tap your NeoBand to save your winnings, ${name}`, { persistent: true, kind: "prompt" });
+      if (appState === STATE.LOGOUT_PENDING) showNotify(`Tap your NeoBand to save your winnings, ${name}`, { persistent: true, kind: "prompt", band: currentBand });
     }, NOTIFY_DEFAULT_MS);
   }
 }
@@ -1365,7 +1469,7 @@ function handleBandTap(band) {
     const name = bandDisplayName(band);
     setAppState(STATE.LOGGED_IN);
     updateScoreTab();
-    showNotify(returning ? `Welcome back, ${name}` : `Hello there, ${name}`, { kind: "flavor" });
+    showNotify(returning ? `Welcome back, ${name}` : `Hello there, ${name}`, { kind: "flavor", band });
     if (claimedPot) {
       const luckyPart = claimedPot.luckySpins > 0 ? `+${claimedPot.luckySpins} LUCKY SPIN${claimedPot.luckySpins > 1 ? "S" : ""}` : "";
       showLoot(`+${claimedPot.points} UNCLAIMED`, luckyPart);
@@ -1392,10 +1496,10 @@ function handleBandTap(band) {
       return; // stays put, no write attempted
     }
     if (simulateWriteFail) {
-      showLogoutError(`Failed write, please try again ${name}`);
+      showLogoutError(`Failed write, please try again ${name}`, currentBand);
       return; // stays put for a retry tap
     }
-    commitSession(`The Dame bids you farewell, ${name}`);
+    commitSession(`The Dame bids you farewell, ${name}`, currentBand);
     return;
   }
   // LOGGING_IN / LOGGED_IN: already have an active session, ignore extra taps.
@@ -1403,11 +1507,11 @@ function handleBandTap(band) {
 
 // Successful tap-out: this is the one moment the session's pot actually
 // gets written to the band's persisted balance.
-function commitSession(message) {
+function commitSession(message, band = currentBand) {
   const bs = getBandState(currentBand.id);
   bs.points += sessionPot.points;
   bs.luckySpins += sessionPot.luckySpins;
-  showNotify(message, { kind: "flavor" });
+  showNotify(message, { kind: "flavor", band });
   currentBand = null;
   sessionPot = { points: 0, luckySpins: 0 };
   challengeSequence = null;
@@ -1427,7 +1531,7 @@ function handleJoystickUp() {
   if (appState === STATE.RECOVERY_CHALLENGE) { handleChallengeInput("UP"); return; }
   if (appState !== STATE.LOGGED_IN) return;
   setAppState(STATE.LOGOUT_PENDING);
-  showNotify(`Tap your NeoBand to save your winnings, ${bandDisplayName(currentBand)}`, { persistent: true, kind: "prompt" });
+  showNotify(`Tap your NeoBand to save your winnings, ${bandDisplayName(currentBand)}`, { persistent: true, kind: "prompt", band: currentBand });
 }
 
 bandBtns.forEach(btn => {
