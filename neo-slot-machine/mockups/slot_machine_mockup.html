@@ -261,6 +261,7 @@ const SPIN_ODDS = {
 // whether to roll against SPIN_ODDS.lucky based on the logged-in band's
 // actual banked lucky-spin count, consuming one each time it does.
 let luckyMode = false;
+let luckyBlend = 0; // 0 = Cherenkov blue, 1 = soft gold (fades smoothly after spin)
 
 // Decide a spin's outcome tier by rolling against SPIN_ODDS. Returns
 // "major", "secondary", "corp" (normal corp-match win), or "none".
@@ -758,12 +759,12 @@ function drawFrame() {
   gl.viewport(0, 0, W, H);
   gl.useProgram(glProg);
 
-  // Internal cabinet light: soft Cherenkov blue by default, soft gold when
-  // lucky, flaring brightly on wins (blue minor, silver minor jackpot, gold major).
-  let innerR = 0.14, innerG = 0.62, innerB = 1.0, innerInt = 0.62;
-  if (luckyMode) {
-    innerR = 1.0; innerG = 0.78; innerB = 0.22; innerInt = 0.80;
-  }
+  // Internal cabinet light: smoothly blends between soft Cherenkov blue
+  // (luckyBlend=0) and soft gold (luckyBlend=1), flaring brightly on wins.
+  let innerR = 0.14 + (1.0 - 0.14) * luckyBlend;
+  let innerG = 0.62 + (0.78 - 0.62) * luckyBlend;
+  let innerB = 1.0 + (0.22 - 1.0) * luckyBlend;
+  let innerInt = 0.62 + (0.80 - 0.62) * luckyBlend;
   if (winFlash > 0) {
     const rgb = winColor.split(",").map(n => parseInt(n.trim(), 10) / 255);
     const k = Math.min(1, winFlash * 1.4);
@@ -1137,20 +1138,18 @@ function performScoredSpin() {
   setPlayControlsEnabled(false);
   const bs = getBandState(currentBand.id);
   const lucky = (bs.luckySpins + sessionPot.luckySpins) > 0;
-  if (lucky) {
-    sessionPot.luckySpins -= 1; // consumed on every spin while banked, win or not
-    updateScoreTab();
-    updateLuckyVisual();
-  }
   const outcome = rollOutcome(lucky);
   const chosen = forcedChosen || iconsForOutcome(outcome);
   forcedChosen = null;
-  runSpin(chosen, resolveScoredSpin);
+  runSpin(chosen, (res) => resolveScoredSpin(res, lucky));
 }
 
-function resolveScoredSpin(chosen) {
+function resolveScoredSpin(chosen, wasLucky) {
   anySpinning = false;
   setPlayControlsEnabled(true);
+  if (wasLucky) {
+    sessionPot.luckySpins -= 1; // consumed only once the spin completes
+  }
   const allSame = chosen.every(v => v === chosen[0]);
   const matchedName = ICON_NAMES[chosen[0]];
   const tier = allSame ? JACKPOT_TIERS[matchedName] : null;
@@ -1324,6 +1323,9 @@ function tick(now) {
   lastT = now;
   reels.forEach(r => r.update(dt));
   if (winFlash > 0) winFlash = Math.max(0, winFlash - dt * 0.6);
+  const targetLucky = luckyMode ? 1 : 0;
+  const luckyRate = targetLucky > luckyBlend ? 8.0 : 1.8;
+  luckyBlend += (targetLucky - luckyBlend) * Math.min(1, dt * luckyRate);
   drawFrame();
   requestAnimationFrame(tick);
 }
