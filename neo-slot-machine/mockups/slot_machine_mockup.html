@@ -682,27 +682,27 @@ function paintReelAtlas(reel, texCanvas) {
   for (let i = 0; i < STRIP_LEN; i++) {
     const y0 = i * TEX_SLOT_H;
 
-    // 1) Outer machined chrome bezel/frame
+    // 1) Outer machined dark-chrome bezel/frame
     const chrome = c.createLinearGradient(0, y0, TEX_W, y0 + TEX_SLOT_H);
-    chrome.addColorStop(0.00, "#3a4452");
-    chrome.addColorStop(0.22, "#9aa8ba");
-    chrome.addColorStop(0.45, "#e6eef7");
-    chrome.addColorStop(0.65, "#7d8b9e");
-    chrome.addColorStop(0.85, "#c9d4e2");
-    chrome.addColorStop(1.00, "#343d4a");
+    chrome.addColorStop(0.00, "#191f28");
+    chrome.addColorStop(0.22, "#465160");
+    chrome.addColorStop(0.45, "#748294");
+    chrome.addColorStop(0.65, "#3b4553");
+    chrome.addColorStop(0.85, "#5d6a7b");
+    chrome.addColorStop(1.00, "#161b23");
     c.fillStyle = chrome;
     c.fillRect(0, y0, TEX_W, TEX_SLOT_H);
 
     // Subtle horizontal brushed-chrome grain
-    c.fillStyle = "rgba(255,255,255,0.06)";
+    c.fillStyle = "rgba(255,255,255,0.04)";
     for (let gy = y0 + 2; gy < y0 + TEX_SLOT_H - 2; gy += 4) {
       c.fillRect(0, gy, TEX_W, 1);
     }
 
     // Crisp seam between adjacent cylinder faces
-    c.fillStyle = "rgba(255,255,255,0.35)";
+    c.fillStyle = "rgba(255,255,255,0.20)";
     c.fillRect(0, y0, TEX_W, 1);
-    c.fillStyle = "rgba(0,0,0,0.85)";
+    c.fillStyle = "rgba(0,0,0,0.88)";
     c.fillRect(0, y0 + TEX_SLOT_H - 2, TEX_W, 2);
 
     // 2) Dark recessed groove + gold trim inlay framing the card slot
@@ -760,19 +760,19 @@ function paintReelAtlas(reel, texCanvas) {
       const cx = side === 0 ? 4 : TEX_W - 22;
       c.fillStyle = "#080b0f";
       c.fillRect(cx - 1, clipY - 1, 19, clipH + 2);
-      c.fillStyle = "#b8c6d8";
+      c.fillStyle = "#6c7888";
       c.fillRect(cx, clipY, 17, clipH);
-      c.fillStyle = "#e6b84c";
+      c.fillStyle = "#c9962c";
       c.fillRect(side === 0 ? cx + 14 : cx, clipY + 4, 3, clipH - 8);
     });
 
     // Corner rivets on the chrome frame
     [[8, y0 + 6], [TEX_W - 8, y0 + 6], [8, y0 + TEX_SLOT_H - 6], [TEX_W - 8, y0 + TEX_SLOT_H - 6]].forEach(([rx, ry]) => {
-      c.fillStyle = "#182028";
+      c.fillStyle = "#10151c";
       c.beginPath(); c.arc(rx, ry, 3.2, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#d8e3ef";
+      c.fillStyle = "#8a96a6";
       c.beginPath(); c.arc(rx, ry, 2.2, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#303a46";
+      c.fillStyle = "#222933";
       c.fillRect(rx - 1.5, ry - 0.5, 3, 1);
     });
 
