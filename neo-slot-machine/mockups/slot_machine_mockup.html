@@ -269,6 +269,7 @@ const SPIN_ODDS = {
 // actual banked lucky-spin count, consuming one each time it does.
 let luckyMode = false;
 let luckyBlend = 0; // 0 = Cherenkov blue, 1 = soft gold (fades smoothly after spin)
+let heartbeatPhase = 0; // continuous [0, 1) phase for smooth lub-dub inner light pulse
 
 // Decide a spin's outcome tier by rolling against SPIN_ODDS. Returns
 // "major", "secondary", "corp" (normal corp-match win), or "none".
@@ -706,7 +707,7 @@ function paintReelAtlas(reel, texCanvas) {
     c.fillStyle = "rgba(0,0,0,0.88)";
     c.fillRect(0, y0 + TEX_SLOT_H - 2, TEX_W, 2);
 
-    // 2) Dark recessed groove + gold trim inlay framing the card slot
+    // 2) Dark recessed groove + gold & blue-twined filigree border
     const padX = 11, padY = 5;
     c.fillStyle = "#040608";
     c.fillRect(padX - 1, y0 + padY - 1, TEX_W - 2 * (padX - 1), TEX_SLOT_H - 2 * (padY - 1));
@@ -720,9 +721,34 @@ function paintReelAtlas(reel, texCanvas) {
     c.fillStyle = trim;
     c.fillRect(padX, y0 + padY, TEX_W - 2 * padX, TEX_SLOT_H - 2 * padY);
 
+    // Twine Cherenkov-blue enamel filigree strands through the gold border
+    const bw = TEX_W - 2 * padX;
+    const bh = TEX_SLOT_H - 2 * padY;
+    for (let x = padX + 4; x < TEX_W - padX - 4; x += 12) {
+      c.fillStyle = "#1868b8";
+      c.fillRect(x, y0 + padY, 5, 2);
+      c.fillRect(x + 6, y0 + padY + bh - 2, 5, 2);
+      c.fillStyle = "#48c4ff";
+      c.fillRect(x + 2, y0 + padY + 1, 3, 1);
+      c.fillRect(x + 8, y0 + padY + bh - 3, 3, 1);
+    }
+    for (let y = y0 + padY + 4; y < y0 + padY + bh - 4; y += 12) {
+      c.fillStyle = "#1868b8";
+      c.fillRect(padX, y, 2, 5);
+      c.fillRect(TEX_W - padX - 2, y + 6, 2, 5);
+      c.fillStyle = "#48c4ff";
+      c.fillRect(padX + 1, y + 2, 1, 3);
+      c.fillRect(TEX_W - padX - 3, y + 8, 1, 3);
+    }
+    // Corner blue-enamel filigree accents
+    [[padX, y0 + padY], [TEX_W - padX - 3, y0 + padY], [padX, y0 + padY + bh - 3], [TEX_W - padX - 3, y0 + padY + bh - 3]].forEach(([fx, fy]) => {
+      c.fillStyle = "#38b6ff";
+      c.fillRect(fx, fy, 3, 3);
+    });
+
     // 3) Inner recessed shiny piano-black card well
-    const wellX = padX + 2, wellY = y0 + padY + 2;
-    const wellW = TEX_W - 2 * wellX, wellH = TEX_SLOT_H - 2 * (padY + 2);
+    const wellX = padX + 3, wellY = y0 + padY + 3;
+    const wellW = TEX_W - 2 * wellX, wellH = TEX_SLOT_H - 2 * (padY + 3);
     const wellBg = c.createLinearGradient(wellX, wellY, wellX, wellY + wellH);
     wellBg.addColorStop(0.00, "#020305");
     wellBg.addColorStop(0.18, "#070b11");
@@ -888,11 +914,15 @@ function drawFrame() {
   gl.useProgram(glProg);
 
   // Internal cabinet light: smoothly blends between soft Cherenkov blue
-  // (luckyBlend=0) and soft gold (luckyBlend=1), flaring brightly on wins.
+  // (luckyBlend=0) and soft gold (luckyBlend=1), with a soft lub-dub
+  // heartbeat pulse (slower when normal, faster when lucky), flaring on wins.
+  const lub = Math.exp(-Math.pow((heartbeatPhase - 0.14) / 0.075, 2));
+  const dub = 0.65 * Math.exp(-Math.pow((heartbeatPhase - 0.31) / 0.065, 2));
+  const hb = Math.max(lub, dub);
   let innerR = 0.14 + (1.0 - 0.14) * luckyBlend;
   let innerG = 0.62 + (0.78 - 0.62) * luckyBlend;
   let innerB = 1.0 + (0.22 - 1.0) * luckyBlend;
-  let innerInt = 0.62 + (0.80 - 0.62) * luckyBlend;
+  let innerInt = (0.58 + (0.76 - 0.58) * luckyBlend) * (0.86 + 0.28 * hb);
   if (winFlash > 0) {
     const rgb = winColor.split(",").map(n => parseInt(n.trim(), 10) / 255);
     const k = Math.min(1, winFlash * 1.4);
@@ -1596,6 +1626,8 @@ function tick(now) {
   const targetLucky = luckyMode ? 1 : 0;
   const luckyRate = targetLucky > luckyBlend ? 8.0 : 1.8;
   luckyBlend += (targetLucky - luckyBlend) * Math.min(1, dt * luckyRate);
+  const hbHz = 0.52 + 0.56 * luckyBlend; // ~31 BPM calm normal, ~65 BPM faster when lucky
+  heartbeatPhase = (heartbeatPhase + dt * hbHz) % 1.0;
   drawFrame();
   updateAndDrawFX(dt);
   requestAnimationFrame(tick);
