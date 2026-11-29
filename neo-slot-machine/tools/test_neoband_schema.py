@@ -7,10 +7,12 @@ import unittest
 
 from analyze_tags import sector_range
 from neoband_schema import (
+    SLOT_MACHINE_MAGIC,
     classify_block,
     normalize_corp,
     read_corp,
     safe_write_candidates,
+    slot_machine_region_status,
 )
 
 
@@ -137,29 +139,42 @@ class TestSafeWriteClassification(unittest.TestCase):
         self.assertIn("username", classify_block(39, 0))
         self.assertIn("Registration", classify_block(39, 2))
         self.assertIn("Allegiance Affiliation", classify_block(39, 3))
-        # Every other sector-39 block is still a claimed (if generic) user field.
         self.assertIn("user field", classify_block(39, 1))
-        self.assertIn("user field", classify_block(39, 14))
+        self.assertIn("user field", classify_block(39, 11))
+        self.assertIn("slot-machine claimed placeholder", classify_block(39, 12))
+        self.assertIn("slot-machine claimed placeholder", classify_block(39, 14))
 
-    def test_fully_provisioned_band_offers_nothing_in_claimed_sectors(self):
-        # Sector 39 is entirely claimed by FIELD_MAP.user.fields (0-14), even
-        # the still-generic "User Field N" placeholders -- there is no spare
-        # region there, unlike our first (incorrect) pass at this spec.
+    def test_provisioned_band_offers_only_slot_machine_tail_blocks(self):
         result = safe_write_candidates(
             blocks_with({NAME: hex_text("Aurora"), FIELD2: hex_text("0"), REGISTRATION: hex_text("Reboot")})
         )
-        self.assertEqual(result, [])
+        self.assertEqual([b for _, b, _ in result], [252, 253, 254])
+        self.assertTrue(all(sector == 39 for sector, _, _ in result))
 
-    def test_empty_band_still_excludes_every_claimed_region(self):
-        candidates = safe_write_candidates(blocks_with())
-        sectors_offered = {sector for sector, _, _ in candidates}
-        self.assertFalse(sectors_offered & {0, 16, 32, 33, 34, 35})
-        self.assertFalse(sectors_offered & (set(range(1, 16)) | set(range(17, 32))))
-        self.assertFalse(sectors_offered & {36, 37, 38})
-        # Sector 39 is never offered either -- every block 0-14 is a named
-        # FIELD_MAP field, so there's nothing left for us to claim as ours.
-        self.assertNotIn(39, sectors_offered)
-        self.assertEqual(candidates, [])
+    def test_foreign_data_in_claimed_block_is_excluded(self):
+        result = safe_write_candidates(blocks_with({252: hex_text(f"{SLOT_MACHINE_MAGIC}:100"), 253: hex_text("foreign")}))
+        self.assertEqual([b for _, b, _ in result], [252, 254])
+
+
+class TestSlotMachineRegionStatus(unittest.TestCase):
+    def test_free_when_untouched(self):
+        status = slot_machine_region_status(blocks_with({NAME: hex_text("Aurora")}))
+        self.assertEqual(status["status"], "free")
+        self.assertTrue(status["writable"])
+        self.assertEqual(status["foreign_blocks"], [])
+
+    def test_ours_when_magic_prefix_present(self):
+        status = slot_machine_region_status(blocks_with({252: hex_text(f"{SLOT_MACHINE_MAGIC}:42:1")}))
+        self.assertEqual(status["status"], "ours")
+        self.assertTrue(status["writable"])
+        self.assertEqual(status["foreign_blocks"], [])
+
+    def test_conflict_when_foreign_data_present(self):
+        status = slot_machine_region_status(blocks_with({252: hex_text(f"{SLOT_MACHINE_MAGIC}:42"), 254: hex_text("other app")}))
+        self.assertEqual(status["status"], "conflict")
+        self.assertFalse(status["writable"])
+        self.assertEqual(status["foreign_blocks"], [254])
+        self.assertTrue(any("do not write" in n for n in status["notes"]))
 
 
 if __name__ == "__main__":

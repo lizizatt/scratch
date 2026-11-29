@@ -1,20 +1,20 @@
 """Shared NeoBand tag schema logic: corp/faction normalization, dual-schema
 corp detection (documented alleycatassetacquisitions/neoband-app layout, with
 our own empirically-observed "legacy" field placement as a fallback), and
-conservative safe-write classification.
+conservative safe-write classification + reserved-region guard.
 
 This is a reference spec/implementation -- not yet wired into firmware. It's
-meant to be the basis for any future reader code (Python or C++) once we
-actually build the on-device corp-detection feature, and is used today by
-analyze_tags.py and test_neoband_schema.py.
+meant to be the basis for any future reader/writer code (Python or C++) once we
+build the on-device corp-detection and on-card balance features, and is used
+today by analyze_tags.py and test_neoband_schema.py.
 
 See neo-slot-machine/README.md, "Reference: the real NeoBand registration
 app", for the full writeup this implements, including two internal
 inconsistencies found in the reference repo itself (keys.js vs. map.js
 sector numbering, and a vestigial per-faction key scheme the live app
-doesn't actually use), and why our first read of this spec was wrong -- the
-app's `FIELD_MAP.user` fields claim every block of sector 39, including
-what we originally thought was free space.
+doesn't actually use), and why we claim the tail placeholder fields in
+sector 39 (blocks 12-14) with a magic-header/empty-check guard for
+networkless operation.
 """
 from __future__ import annotations
 
@@ -166,29 +166,35 @@ def read_corp(blocks: dict) -> CorpReadResult:
 
 
 # ---------------------------------------------------------------------------
-# Safe-write classification.
+# Safe-write classification & claimed slot-machine region.
 #
-# CORRECTED FINDING (our first pass at this was wrong -- see README): every
-# block of a fully-provisioned real NeoBand is claimed by app/map.js's
-# FIELD_MAP, including the sector-39 blocks we initially thought were spare.
-# Sector 39 has 15 data blocks (0-14), and all 15 are named fields in
-# FIELD_MAP.user.fields -- most of them still-generic "User Field N"
-# placeholders with no assigned meaning *yet*, but still live, addressable,
-# writable-by-the-real-app fields, not free space. RESERVED_SECTORS (0, 16,
-# 32-35) aren't in FIELD_MAP either, but the real app explicitly refuses to
-# touch them too (manufacturer/MAD/system use), so there is genuinely no
-# region anywhere on the card we can claim as "ours" without risking a
-# future collision.
+# Networkless operation is critical to the slot machine's design, so we
+# cannot rely on a backend DB to persist player state. While `app/map.js`
+# defines `FIELD_MAP.user.fields` across all 15 data blocks of sector 39,
+# blocks 4-14 (`User Field 5` .. `User Field 15`) are generic, unassigned
+# placeholders.
 #
-# Recommendation (see README): do NOT write slot-machine state (score,
-# lucky-spin count, etc.) to real/production bands for this feature. Keep it
-# in our own backend/session store keyed by UID, as the mockup does today.
+# We claim the tail 3 placeholder fields — relative blocks 12-14 (absolute
+# 252-254, `User Field 13` .. `User Field 15`) — as our slot-machine region.
+# Picking the very end of sector 39 minimizes collision risk if `neoband-app`
+# assigns new fields from the front before the event, and we will re-verify
+# against `alleycatassetacquisitions/neoband-app` before the event.
+#
+# Safety invariant: every block we write MUST begin with `SLOT_MACHINE_MAGIC`
+# ("NEO1"), and any writer MUST call `slot_machine_region_status(blocks)` on
+# every tap. If any block in our region contains non-empty data without our
+# magic prefix, a writer MUST treat it as foreign data, back off immediately,
+# and never overwrite it.
 # ---------------------------------------------------------------------------
+
+SLOT_MACHINE_REL_BLOCKS = (12, 13, 14)  # User Field 13..15 (abs 252-254)
+SLOT_MACHINE_MAGIC = "NEO1"
 
 
 def classify_block(sector: int, rel_block: int) -> str:
     """Classify one non-trailer block by what it's *for*, per the documented
-    FIELD_MAP, regardless of whether it currently holds data.
+    FIELD_MAP and our claimed slot-machine region, regardless of whether it
+    currently holds data.
     """
     if sector in RESERVED_SECTORS:
         return "reserved (manufacturer/MAD/system -- never write)"
@@ -203,31 +209,76 @@ def classify_block(sector: int, rel_block: int) -> str:
             return "Registration field / legacy corp fallback (never write -- this is what we read)"
         if rel_block == DOCUMENTED_CORP_BLOCK:
             return "Allegiance Affiliation field (never write -- this is what we read)"
-        return "user field (part of FIELD_MAP, currently a generic placeholder -- never write)"
+        if rel_block in SLOT_MACHINE_REL_BLOCKS:
+            return "slot-machine claimed placeholder (User Field 13-15 -- verify empty or NEO1 magic before writing)"
+        return "user field (part of FIELD_MAP, currently a generic placeholder -- avoid writing)"
     return "unclassified"
 
 
 def safe_write_candidates(blocks: dict) -> list:
-    """Opportunistic, best-effort list of (sector, absolute_block,
-    classification) for non-trailer blocks outside every region the real
-    app claims, including RESERVED_SECTORS. In practice this always returns
-    an empty list on a real NeoBand -- that's the expected, fail-safe
-    result for this feature, not a bug, since there is no region anywhere
-    on the card that's genuinely ours to write. See README for the
-    recommendation to keep slot-machine state off-card entirely.
+    """Return (sector, absolute_block, classification) for blocks in our
+    claimed slot-machine region (`SLOT_MACHINE_REL_BLOCKS` in sector 39) that
+    are currently empty or already carry our `SLOT_MACHINE_MAGIC` prefix.
+
+    Every other sector/block (reserved, faction, allegiance, and the front
+    user fields 0-11) is excluded. If any block in `SLOT_MACHINE_REL_BLOCKS`
+    holds foreign (non-NEO1) data, that block is excluded as unsafe.
     """
     candidates = []
-    for sector in range(40):
-        if (
-            sector in RESERVED_SECTORS
-            or sector in FACTION_SECTORS
-            or sector in ALLEGIANCE_SECTORS
-            or sector == USERNAME_SECTOR
-        ):
+    first, _ = sector_range(USERNAME_SECTOR)
+    data = _sector_data_blocks(blocks, USERNAME_SECTOR)
+    for i in SLOT_MACHINE_REL_BLOCKS:
+        if i >= len(data):
             continue
-        first, _ = sector_range(sector)
-        data = _sector_data_blocks(blocks, sector)
-        for i, text in enumerate(data):
-            if text is None:
-                candidates.append((sector, first + i, classify_block(sector, i)))
+        text = data[i]
+        if text is None or text.startswith(SLOT_MACHINE_MAGIC):
+            candidates.append((USERNAME_SECTOR, first + i, classify_block(USERNAME_SECTOR, i)))
     return candidates
+
+
+def slot_machine_region_status(blocks: dict) -> dict:
+    """Check whether our claimed slot-machine region (sector 39, relative
+    blocks 12-14 / absolute 252-254) is safe to write.
+
+    Returns a dict with:
+      - `status`: "free" (all empty), "ours" (non-empty blocks all start with
+        `SLOT_MACHINE_MAGIC`), or "conflict" (foreign data found).
+      - `writable`: bool — True for "free" or "ours", False for "conflict".
+      - `foreign_blocks`: list of absolute block numbers with non-NEO1 data.
+      - `notes`: human-readable diagnostic messages.
+    """
+    first, _ = sector_range(USERNAME_SECTOR)
+    data = _sector_data_blocks(blocks, USERNAME_SECTOR)
+    ours = []
+    foreign = []
+    for i in SLOT_MACHINE_REL_BLOCKS:
+        if i >= len(data) or data[i] is None:
+            continue
+        if data[i].startswith(SLOT_MACHINE_MAGIC):
+            ours.append(first + i)
+        else:
+            foreign.append(first + i)
+
+    if foreign:
+        return {
+            "status": "conflict",
+            "writable": False,
+            "foreign_blocks": foreign,
+            "notes": [
+                f"slot-machine region has foreign data in blocks {foreign} -- "
+                "do not write here; another feature/app version has claimed it"
+            ],
+        }
+    if ours:
+        return {
+            "status": "ours",
+            "writable": True,
+            "foreign_blocks": [],
+            "notes": [],
+        }
+    return {
+        "status": "free",
+        "writable": True,
+        "foreign_blocks": [],
+        "notes": [],
+    }
