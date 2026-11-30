@@ -227,6 +227,7 @@
         <button id="grantLuckyBtn" disabled>+1 LUCKY SPIN</button>
         <button id="forceMajorBtn" disabled>FORCE JACKPOT</button>
         <button id="forceMinorBtn" disabled>FORCE 2ND JACKPOT</button>
+        <button id="boardShaderBtn">BOARD SHADER: OFF</button>
       </div>
     </div>
   </div>
@@ -504,6 +505,7 @@ const FS_SRC = `
   uniform float uSpinBlur;
   uniform float uWinFlash;
   uniform float uLayerMode; // 0=drum, 1=internals bg, 2=additive light mask
+  uniform float uBoardShader; // 1.0 = RGB565 quantization approximating ESP32-S3 board
   uniform vec3 uInnerColor;
   uniform float uInnerInt;
   varying vec3 vNorm;
@@ -587,6 +589,9 @@ const FS_SRC = `
     vec3 col = baseColor * light + specTint * spec * (0.35 + 0.65 * edgeAO);
     if (isRim) {
       col += baseColor * uInnerColor * uInnerInt * 0.35;
+    }
+    if (uBoardShader > 0.5) {
+      col = floor(col * vec3(31.0, 63.0, 31.0) + 0.5) / vec3(31.0, 63.0, 31.0);
     }
     gl_FragColor = vec4(col, 1.0);
   }
@@ -941,8 +946,16 @@ function initWebGL() {
 
 function drawFrame() {
   if (!gl || !glProg) return;
-  gl.viewport(0, 0, W, H);
+  const rw = boardShaderMode ? 266 : W;
+  const rh = boardShaderMode ? 160 : H;
+  if (canvas.width !== rw || canvas.height !== rh) {
+    canvas.width = rw;
+    canvas.height = rh;
+    canvas.style.imageRendering = boardShaderMode ? "pixelated" : "auto";
+  }
+  gl.viewport(0, 0, rw, rh);
   gl.useProgram(glProg);
+  gl.uniform1f(gl.getUniformLocation(glProg, "uBoardShader"), boardShaderMode ? 1.0 : 0.0);
 
   // Internal cabinet light: smoothly blends between soft Cherenkov blue
   // (luckyBlend=0) and soft gold (luckyBlend=1), with a soft lub-dub
@@ -1673,6 +1686,14 @@ forceMajorBtn.addEventListener("click", () => {
   forcedChosen = [idx, idx, idx];
   performScoredSpin();
 });
+let boardShaderMode = false;
+const boardShaderBtn = document.getElementById("boardShaderBtn");
+boardShaderBtn.addEventListener("click", () => {
+  boardShaderMode = !boardShaderMode;
+  boardShaderBtn.textContent = `BOARD SHADER: ${boardShaderMode ? "ON" : "OFF"}`;
+  boardShaderBtn.classList.toggle("active", boardShaderMode);
+});
+
 forceMinorBtn.addEventListener("click", () => {
   if (appState !== STATE.LOGGED_IN || anySpinning) return;
   const idx = ICON_NAMES.indexOf("resistance");

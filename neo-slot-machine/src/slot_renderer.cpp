@@ -190,6 +190,43 @@ static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, 
 }
 
 static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, int yOff) {
+  // Lucky mode glowing gold border (2x2 retro blocks around 800x480 screen)
+  if (st.luckyBlend > 0.05f) {
+    int alpha = clamp255((int)(st.luckyBlend * 220.0f));
+    int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
+    for (int py = 0; py < bufH2; py++) {
+      int gy = yOff2 + py;
+      if (gy < 2 || gy >= 238) {
+        for (int px = 0; px < 400; px++) blendPixel2x2(buf, bufH, px, py, 255, 200, 55, alpha);
+      } else {
+        blendPixel2x2(buf, bufH, 0, py, 255, 200, 55, alpha);
+        blendPixel2x2(buf, bufH, 1, py, 255, 200, 55, alpha);
+        blendPixel2x2(buf, bufH, 398, py, 255, 200, 55, alpha);
+        blendPixel2x2(buf, bufH, 399, py, 255, 200, 55, alpha);
+      }
+    }
+  }
+
+  // Jackpot / Secondary Jackpot expanding shockwave ring
+  if (st.winStrobe && st.winFlash > 0.08f) {
+    float p = 1.0f - std::min(1.0f, st.winFlash / 1.85f);
+    int rad2 = 24 + (int)(p * 190.0f); // in 400x240 space
+    int thick = 3;
+    int alpha = clamp255((int)(std::min(1.0f, st.winFlash) * 210.0f));
+    int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
+    for (int py = 0; py < bufH2; py++) {
+      int dy = (yOff2 + py) - 120;
+      for (int px = 0; px < 400; px++) {
+        int dx = px - 200;
+        int d2 = dx * dx + dy * dy;
+        int rMin = rad2 - thick, rMax = rad2 + thick;
+        if (d2 >= rMin * rMin && d2 <= rMax * rMax) {
+          blendPixel2x2(buf, bufH, px, py, st.winR, st.winG, st.winB, alpha);
+        }
+      }
+    }
+  }
+
   if (st.showIdlePrompt) {
     const char *msg = "Tap NeoBand to Login";
     int tw = measureText(JB_BOLD_24, msg);
@@ -275,9 +312,11 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     innerInt += 1.25f * st.winFlash * pulse;
   }
 
-  const int icR = clamp255((int)(innerR * innerInt * 255.0f));
-  const int icG = clamp255((int)(innerG * innerInt * 255.0f));
-  const int icB = clamp255((int)(innerB * innerInt * 255.0f));
+  // Allow HDR internal light intensity (>255) so jackpot/secondary flashes flare
+  // brightly through the Blender light mask just like WebGL.
+  const int icR = std::max(0, (int)(innerR * innerInt * 255.0f));
+  const int icG = std::max(0, (int)(innerG * innerInt * 255.0f));
+  const int icB = std::max(0, (int)(innerB * innerInt * 255.0f));
 
   uint16_t rotX_u16[SLOT_REELS];
   for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
