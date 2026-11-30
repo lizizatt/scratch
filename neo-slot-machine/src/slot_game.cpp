@@ -196,7 +196,7 @@ void SlotGame::updateHud() {
   rs_.playerName[i] = 0;
   rs_.nameColor565 = corpColor565(currentBand_.corp);
   rs_.bankPoints = (int32_t)currentBand_.bankPoints;
-  rs_.luckyRolls = (int32_t)(currentBand_.luckySpins + potLucky_);
+  rs_.luckySpins = (int32_t)(currentBand_.luckySpins + potLucky_);
   rs_.potPoints = (int32_t)potPoints_;
 }
 

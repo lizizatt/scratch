@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     snprintf(st.playerName, sizeof(st.playerName), "KAI");
     st.nameColor565 = rgb565(0xFF, 0xBA, 0x01); // Helix gold
     st.bankPoints = 125;
-    st.luckyRolls = 2;
+    st.luckySpins = 2;
     st.potPoints = 50;
     st.luckyBlend = 1.0f;
     st.heartbeatPhase = 0.14f;
@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
     snprintf(st.playerName, sizeof(st.playerName), "VEX");
     st.nameColor565 = rgb565(0x02, 0xC2, 0x94); // Reboot teal
     st.bankPoints = 300;
-    st.luckyRolls = 3;
+    st.luckySpins = 3;
     st.potPoints = 1000;
     st.luckyBlend = 1.0f;
     st.heartbeatPhase = 0.14f;

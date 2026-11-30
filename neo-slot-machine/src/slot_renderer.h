@@ -33,7 +33,7 @@ struct SlotRenderState {
   char playerName[32];
   uint16_t nameColor565;
   int32_t bankPoints;
-  int32_t luckyRolls;
+  int32_t luckySpins;
   int32_t potPoints;
 
   bool showNotify;
