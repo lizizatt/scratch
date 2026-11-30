@@ -202,10 +202,12 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // Render in 8-line internal SRAM strips (12.8 KB on stack, safe for dual-core!)
-  // at full native 800x480 resolution.
+  // Render in 8-line internal SRAM strips (static per band so we never overflow
+  // Arduino's 8 KB loopTask stack!) at full native 800x480 resolution.
   static constexpr int STRIP_H = 8;
-  uint16_t stripBuf[STRIP_H * SLOT_W];
+  static uint16_t sStripBuf0[STRIP_H * SLOT_W];
+  static uint16_t sStripBuf1[STRIP_H * SLOT_W];
+  uint16_t *stripBuf = (yBegin == 0) ? sStripBuf0 : sStripBuf1;
 
   for (int y0 = yBegin; y0 < yEndBand; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, yEndBand - y0);
