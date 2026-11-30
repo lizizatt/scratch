@@ -25,9 +25,9 @@ import bmesh
 
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-REEL_X = [-1.18, 0.0, 1.18]
+REEL_X = [-1.36, 0.0, 1.36]
 CYL_RADIUS = 1.45
-CYL_WIDTH = 0.96
+CYL_WIDTH = 1.14
 CYL_RIM_THICK = 0.035
 CYL_FACES = 16
 
@@ -134,7 +134,7 @@ def add_internals(mat_steel, mat_brass, mat_gear):
     bpy.ops.mesh.primitive_cylinder_add(
         vertices=24,
         radius=0.14,
-        depth=3.6,
+        depth=4.2,
         location=(0.0, 0.0, 0.0),
         rotation=(0.0, math.pi / 2.0, 0.0),
     )
@@ -144,7 +144,7 @@ def add_internals(mat_steel, mat_brass, mat_gear):
     bpy.ops.object.shade_smooth()
 
     # Brass bushings & toothed encoder gears in the gaps between drums
-    for idx, gx in enumerate([-0.59, 0.59]):
+    for idx, gx in enumerate([-0.68, 0.68]):
         bpy.ops.mesh.primitive_cylinder_add(
             vertices=24,
             radius=0.22,
@@ -171,7 +171,7 @@ def add_internals(mat_steel, mat_brass, mat_gear):
         bpy.ops.mesh.primitive_cylinder_add(
             vertices=16,
             radius=0.055,
-            depth=3.6,
+            depth=4.2,
             location=(0.0, 0.65, rz),
             rotation=(0.0, math.pi / 2.0, 0.0),
         )
@@ -179,7 +179,7 @@ def add_internals(mat_steel, mat_brass, mat_gear):
         rod.name = f"CrossRod_{rz:.2f}"
         rod.data.materials.append(mat_steel)
         bpy.ops.object.shade_smooth()
-        for idx, gx in enumerate([-0.59, 0.59]):
+        for idx, gx in enumerate([-0.68, 0.68]):
             bpy.ops.mesh.primitive_cylinder_add(
                 vertices=16,
                 radius=0.085,
@@ -198,11 +198,11 @@ def add_pcb_backplane(mat_pcb, mat_copper, mat_ic, mat_led):
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, y_pcb, 0.0))
     pcb = bpy.context.active_object
     pcb.name = "PCB_Backplane"
-    pcb.scale = (3.8, 0.06, 3.3)
+    pcb.scale = (4.6, 0.06, 3.3)
     pcb.data.materials.append(mat_pcb)
 
-    # Raised copper traces & IC packages concentrated behind the gaps (X = +-0.59)
-    for g_idx, gx in enumerate([-0.59, 0.59]):
+    # Raised copper traces & IC packages concentrated behind the gaps (X = +-0.68)
+    for g_idx, gx in enumerate([-0.68, 0.68]):
         for t_off in [-0.08, -0.03, 0.02, 0.07]:
             bpy.ops.mesh.primitive_cube_add(size=1.0, location=(gx + t_off, y_pcb - 0.04, 0.0))
             tr = bpy.context.active_object
@@ -230,9 +230,9 @@ def add_pcb_backplane(mat_pcb, mat_copper, mat_ic, mat_led):
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, y_pcb - 0.05, bz))
         bus = bpy.context.active_object
         bus.name = f"PCB_Bus_{bz:.2f}"
-        bus.scale = (2.8, 0.02, 0.08)
+        bus.scale = (3.4, 0.02, 0.08)
         bus.data.materials.append(mat_copper)
-        for gx in [-0.59, 0.59]:
+        for gx in [-0.68, 0.68]:
             bpy.ops.mesh.primitive_cube_add(size=1.0, location=(gx, y_pcb - 0.08, bz))
             hdr = bpy.context.active_object
             hdr.name = f"PCB_Header_{gx:.2f}_{bz:.2f}"
@@ -244,10 +244,10 @@ def add_housing_and_camera():
     mat_case = make_material("Cabinet_Matte", (0.015, 0.018, 0.024), metallic=0.3, roughness=0.75)
     # Top, bottom, left, right cabinet walls framing the 3 drums
     walls = [
-        ("Wall_Top", (0.0, 0.2, 1.72), (4.2, 3.2, 0.25)),
-        ("Wall_Bot", (0.0, 0.2, -1.72), (4.2, 3.2, 0.25)),
-        ("Wall_Left", (-1.85, 0.2, 0.0), (0.25, 3.2, 3.6)),
-        ("Wall_Right", (1.85, 0.2, 0.0), (0.25, 3.2, 3.6)),
+        ("Wall_Top", (0.0, 0.2, 1.72), (5.6, 3.2, 0.25)),
+        ("Wall_Bot", (0.0, 0.2, -1.72), (5.6, 3.2, 0.25)),
+        ("Wall_Left", (-2.24, 0.2, 0.0), (0.65, 3.2, 3.6)),
+        ("Wall_Right", (2.24, 0.2, 0.0), (0.65, 3.2, 3.6)),
     ]
     for name, loc, sc in walls:
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
@@ -281,7 +281,7 @@ def add_lights():
 
     # Internal Cherenkov-blue cabinet area lights behind the gaps
     inner_lights = []
-    for idx, lx in enumerate([-0.59, 0.59]):
+    for idx, lx in enumerate([-0.68, 0.68]):
         ld = bpy.data.lights.new(f"InnerLight_{idx}", type="AREA")
         ld.shape = "RECTANGLE"
         ld.size = 0.24
