@@ -1,0 +1,280 @@
+#include "slot_renderer.h"
+#include "generated/slot_assets.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+static inline uint16_t pack565(int r, int g, int b) {
+  if (r < 0) r = 0; else if (r > 255) r = 255;
+  if (g < 0) g = 0; else if (g > 255) g = 255;
+  if (b < 0) b = 0; else if (b > 255) b = 255;
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+static inline void unpack565(uint16_t c, int &r, int &g, int &b) {
+  r = (c >> 8) & 0xF8;
+  r |= r >> 5;
+  g = (c >> 3) & 0xFC;
+  g |= g >> 6;
+  b = (c << 3) & 0xF8;
+  b |= b >> 5;
+}
+
+static inline int clamp255(int v) {
+  return v < 0 ? 0 : (v > 255 ? 255 : v);
+}
+
+void slotInitDefaultState(SlotRenderState &st) {
+  memset(&st, 0, sizeof(st));
+  // Deterministic attract strip matching the 5 icons
+  static const uint8_t kDefaultStrip[SLOT_REELS][SLOT_STRIP_LEN] = {
+    {ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_HELIX, ICON_NEOTROPOLIS, ICON_REBOOT, ICON_ENDLINE, ICON_RESISTANCE,
+     ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_RESISTANCE, ICON_HELIX},
+    {ICON_ENDLINE, ICON_HELIX, ICON_NEOTROPOLIS, ICON_RESISTANCE, ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_HELIX,
+     ICON_REBOOT, ICON_ENDLINE, ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_RESISTANCE, ICON_HELIX, ICON_REBOOT},
+    {ICON_REBOOT, ICON_ENDLINE, ICON_HELIX, ICON_REBOOT, ICON_ENDLINE, ICON_HELIX, ICON_RESISTANCE, ICON_REBOOT,
+     ICON_ENDLINE, ICON_HELIX, ICON_REBOOT, ICON_NEOTROPOLIS, ICON_ENDLINE, ICON_HELIX, ICON_REBOOT, ICON_ENDLINE},
+  };
+  memcpy(st.strip, kDefaultStrip, sizeof(kDefaultStrip));
+  st.position[0] = 0.0f;
+  st.position[1] = 0.0f;
+  st.position[2] = 0.0f;
+  st.showIdlePrompt = true;
+  st.nameColor565 = 0xFFFF;
+  st.notifyColor565 = 0xFFFF;
+}
+
+// ---- Software bitmap font & HUD helpers ----
+static void blendPixel(uint16_t *fb, int x, int y, int r, int g, int b, int alpha255) {
+  if ((unsigned)x >= SLOT_W || (unsigned)y >= SLOT_H || alpha255 <= 0) return;
+  if (alpha255 >= 255) {
+    fb[y * SLOT_W + x] = pack565(r, g, b);
+    return;
+  }
+  int br, bg, bb;
+  unpack565(fb[y * SLOT_W + x], br, bg, bb);
+  int inv = 255 - alpha255;
+  fb[y * SLOT_W + x] = pack565((br * inv + r * alpha255) >> 8,
+                               (bg * inv + g * alpha255) >> 8,
+                               (bb * inv + b * alpha255) >> 8);
+}
+
+static void fillRoundRectBlend(uint16_t *fb, int x, int y, int w, int h, int rad,
+                               int r, int g, int b, int alpha255,
+                               int brdR = -1, int brdG = 0, int brdB = 0, int brdAlpha = 0) {
+  for (int yy = 0; yy < h; yy++) {
+    int py = y + yy;
+    if ((unsigned)py >= SLOT_H) continue;
+    for (int xx = 0; xx < w; xx++) {
+      int px = x + xx;
+      if ((unsigned)px >= SLOT_W) continue;
+      int dx = 0, dy = 0;
+      if (xx < rad && yy < rad) { dx = rad - xx; dy = rad - yy; }
+      else if (xx >= w - rad && yy < rad) { dx = xx - (w - rad - 1); dy = rad - yy; }
+      else if (xx < rad && yy >= h - rad) { dx = rad - xx; dy = yy - (h - rad - 1); }
+      else if (xx >= w - rad && yy >= h - rad) { dx = xx - (w - rad - 1); dy = yy - (h - rad - 1); }
+      int d2 = dx * dx + dy * dy;
+      if (d2 > rad * rad) continue;
+      bool isBorder = (brdR >= 0) && (xx == 0 || xx == w - 1 || yy == 0 || yy == h - 1 || d2 >= (rad - 1) * (rad - 1));
+      if (isBorder) {
+        blendPixel(fb, px, py, brdR, brdG, brdB, brdAlpha);
+      } else {
+        blendPixel(fb, px, py, r, g, b, alpha255);
+      }
+    }
+  }
+}
+
+static int measureText(const BitmapFont &font, const char *text) {
+  int w = 0;
+  for (const char *p = text; *p; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (ch < 32 || ch > 126) ch = '?';
+    w += font.glyphs[ch - 32].adv;
+  }
+  return w;
+}
+
+static void drawText(uint16_t *fb, const BitmapFont &font, int x, int y, const char *text,
+                     int r, int g, int b, bool shadow = true) {
+  int cx = x;
+  for (const char *p = text; *p; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (ch < 32 || ch > 126) ch = '?';
+    const BitmapGlyph &gl = font.glyphs[ch - 32];
+    const uint8_t *src = font.bitmap + gl.offset;
+    int gx0 = cx + gl.xoff;
+    int gy0 = y + gl.yoff;
+    for (int yy = 0; yy < gl.h; yy++) {
+      int py = gy0 + yy;
+      for (int xx = 0; xx < gl.w; xx += 2) {
+        uint8_t packed = *src++;
+        int a0 = (packed >> 4) * 17;
+        int a1 = (packed & 0x0F) * 17;
+        if (a0 > 0) {
+          if (shadow) blendPixel(fb, gx0 + xx + 1, py + 2, 0, 0, 0, (a0 * 210) >> 8);
+          blendPixel(fb, gx0 + xx, py, r, g, b, a0);
+        }
+        if (xx + 1 < gl.w && a1 > 0) {
+          if (shadow) blendPixel(fb, gx0 + xx + 2, py + 2, 0, 0, 0, (a1 * 210) >> 8);
+          blendPixel(fb, gx0 + xx + 1, py, r, g, b, a1);
+        }
+      }
+    }
+    cx += gl.adv;
+  }
+}
+
+void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
+  // 1) Base Blender mechanical internals + PCB backplane (pre-darkened 0.72x)
+  memcpy(fb, SLOT_INTERNALS_BG, sizeof(uint16_t) * SLOT_W * SLOT_H);
+
+  // 2) Internal cabinet light: Cherenkov blue <-> gold + lub-dub heartbeat + win flash
+  float dLub = (st.heartbeatPhase - 0.14f) / 0.075f;
+  float dDub = (st.heartbeatPhase - 0.31f) / 0.065f;
+  float lub = expf(-(dLub * dLub));
+  float dub = 0.65f * expf(-(dDub * dDub));
+  float hb = lub > dub ? lub : dub;
+
+  float innerR = 0.14f + (1.00f - 0.14f) * st.luckyBlend;
+  float innerG = 0.62f + (0.78f - 0.62f) * st.luckyBlend;
+  float innerB = 1.00f + (0.22f - 1.00f) * st.luckyBlend;
+  float innerInt = (0.58f + (0.76f - 0.58f) * st.luckyBlend) * (0.86f + 0.28f * hb);
+
+  if (st.winFlash > 0.0f) {
+    float k = st.winFlash * 1.4f;
+    if (k > 1.0f) k = 1.0f;
+    float pulse = st.winStrobe ? (1.0f + 0.35f * sinf(nowMs * 0.024f)) : 1.0f;
+    innerR += (st.winR / 255.0f - innerR) * k;
+    innerG += (st.winG / 255.0f - innerG) * k;
+    innerB += (st.winB / 255.0f - innerB) * k;
+    innerInt += 1.25f * st.winFlash * pulse;
+  }
+
+  const int icR = clamp255((int)(innerR * innerInt * 255.0f));
+  const int icG = clamp255((int)(innerG * innerInt * 255.0f));
+  const int icB = clamp255((int)(innerB * innerInt * 255.0f));
+
+  // 3) 3 physical rotating 3D drums via precomputed perspective ray-cylinder LUT
+  for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
+    const ReelLutBox &box = REEL_LUTS[rIdx];
+    const uint16_t rotX_u16 = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
+    const uint8_t *strip = st.strip[rIdx];
+    const ReelLutPixel *lut = box.pixels;
+
+    for (int ly = 0; ly < box.h; ly++) {
+      uint16_t *dstRow = fb + (box.y0 + ly) * SLOT_W + box.x0;
+      const ReelLutPixel *srcRow = lut + ly * box.w;
+      for (int lx = 0; lx < box.w; lx++) {
+        const ReelLutPixel &p = srcRow[lx];
+        if (!(p.flags & 1)) continue;
+
+        const uint16_t v_u16 = (uint16_t)(p.theta + rotX_u16);
+        int r, g, b;
+        if (p.flags & 2) {
+          // Metallic side rim facing into illuminated cabinet gaps
+          const int sinVal = SLOT_SIN_LUT[(v_u16 >> 8) & 255];
+          const int grain = 209 + ((sinVal * 46) >> 8);
+          const int br = (61 * grain) >> 8;
+          const int bg = (71 * grain) >> 8;
+          const int bb = (87 * grain) >> 8;
+          r = ((br * p.light_q8) / 192) + ((217 * p.spec_q8) >> 8) + ((br * icR * 90) >> 16);
+          g = ((bg * p.light_q8) / 192) + ((237 * p.spec_q8) >> 8) + ((bg * icG * 90) >> 16);
+          b = ((bb * p.light_q8) / 192) + ((255 * p.spec_q8) >> 8) + ((bb * icB * 90) >> 16);
+        } else {
+          const uint8_t slot = (uint8_t)((v_u16 >> 12) & 15);
+          const uint8_t v_tile = (uint8_t)((v_u16 >> 5) & 127);
+          const uint16_t tex = SLOT_TILES[strip[slot]][((uint16_t)v_tile << 8) | p.u];
+          int tr, tg, tb;
+          unpack565(tex, tr, tg, tb);
+          const int fres = (p.flags >> 2) * 4;
+          const int fr = (icR * fres) >> 8;
+          const int fg = (icG * fres) >> 8;
+          const int fb_c = (icB * fres) >> 8;
+          r = (((tr + fr) * p.light_q8) / 192) + ((217 * p.spec_q8) >> 8);
+          g = (((tg + fg) * p.light_q8) / 192) + ((237 * p.spec_q8) >> 8);
+          b = (((tb + fb_c) * p.light_q8) / 192) + ((255 * p.spec_q8) >> 8);
+        }
+        dstRow[lx] = pack565(r, g, b);
+      }
+    }
+  }
+
+  // 4) Additive Blender light-leak mask tinted by internal light color
+  const int totalPx = SLOT_W * SLOT_H;
+  for (int i = 0; i < totalPx; i++) {
+    const uint8_t m = SLOT_LIGHT_MASK[i];
+    if (m == 0) continue;
+    int br, bg, bb;
+    unpack565(fb[i], br, bg, bb);
+    br += (m * icR) >> 8;
+    bg += (m * icG) >> 8;
+    bb += (m * icB) >> 8;
+    fb[i] = pack565(br, bg, bb);
+  }
+
+  // 5) HUD & typography overlays (JetBrains Mono)
+  if (st.showIdlePrompt) {
+    const char *msg = "Tap NeoBand to Login";
+    int tw = measureText(JB_BOLD_24, msg);
+    int tx = (SLOT_W - tw) / 2;
+    int ty = (SLOT_H - JB_BOLD_24.lineH) / 2 - (st.idleSubtext[0] ? 12 : 0);
+    drawText(fb, JB_BOLD_24, tx, ty, msg, 155, 216, 255, true);
+    if (st.idleSubtext[0]) {
+      int sw = measureText(JB_BOLD_16, st.idleSubtext);
+      drawText(fb, JB_BOLD_16, (SLOT_W - sw) / 2, ty + 32, st.idleSubtext, 255, 211, 77, true);
+    }
+  }
+
+  if (st.showHud) {
+    // Top-left Score Tab
+    int nr, ng, nb;
+    unpack565(st.nameColor565, nr, ng, nb);
+    char bankBuf[32], luckyBuf[32];
+    snprintf(bankBuf, sizeof(bankBuf), "BANK: %d", (int)st.bankPoints);
+    snprintf(luckyBuf, sizeof(luckyBuf), "LUCKY ROLLS: %d", (int)st.luckyRolls);
+    int w1 = measureText(JB_BOLD_16, st.playerName);
+    int w2 = measureText(JB_BOLD_16, bankBuf);
+    int w3 = measureText(JB_BOLD_16, luckyBuf);
+    int boxW = std::max({w1, w2, w3, 140}) + 28;
+    fillRoundRectBlend(fb, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
+    drawText(fb, JB_BOLD_16, 28, 22, st.playerName, nr, ng, nb, false);
+    drawText(fb, JB_BOLD_16, 28, 43, bankBuf, 232, 236, 244, false);
+    drawText(fb, JB_BOLD_16, 28, 63, luckyBuf, 255, 211, 77, false);
+
+    // Top-right Pot Pill
+    char potBuf[32];
+    snprintf(potBuf, sizeof(potBuf), "POT: %d", (int)st.potPoints);
+    int pw = measureText(JB_BOLD_16, potBuf) + 32;
+    fillRoundRectBlend(fb, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
+    drawText(fb, JB_BOLD_16, SLOT_W - pw - 14 + 16, 23, potBuf, 255, 211, 77, false);
+  }
+
+  if (st.showNotify && st.notifyText[0]) {
+    const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_16;
+    int tw = measureText(nf, st.notifyText);
+    int bw = tw + 36;
+    if (bw > SLOT_W - 40) bw = SLOT_W - 40;
+    int bx = (SLOT_W - bw) / 2;
+    int by = 112;
+    int nr, ng, nb;
+    unpack565(st.notifyColor565, nr, ng, nb);
+    fillRoundRectBlend(fb, bx, by, bw, 36, 10, 8, 11, 16, 234, 110, 160, 210, 120);
+    drawText(fb, nf, (SLOT_W - tw) / 2, by + 9, st.notifyText, nr, ng, nb, false);
+  }
+
+  if (st.showLoot && st.lootMain[0]) {
+    int mw = measureText(JB_BOLD_24, st.lootMain);
+    int sw = st.lootSub[0] ? measureText(JB_BOLD_16, st.lootSub) : 0;
+    int bw = std::max(mw, sw) + 44;
+    int bh = st.lootSub[0] ? 64 : 44;
+    int bx = (SLOT_W - bw) / 2;
+    int by = SLOT_H - bh - 26;
+    fillRoundRectBlend(fb, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
+    drawText(fb, JB_BOLD_24, (SLOT_W - mw) / 2, by + 9, st.lootMain, 255, 224, 102, true);
+    if (st.lootSub[0]) {
+      drawText(fb, JB_BOLD_16, (SLOT_W - sw) / 2, by + 39, st.lootSub, 255, 236, 168, false);
+    }
+  }
+}
