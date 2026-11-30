@@ -303,10 +303,17 @@ void setup() {
 
   gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
   if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  slotInitRendererCache();
   gSlotGame.init(millis());
   if (gFrameBuf) {
     slotRenderFrame(gSlotGame.renderState(), gFrameBuf, millis());
-    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+    uint16_t *lcdFb = hwGfx->getFramebuffer();
+    if (lcdFb) {
+      memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
+      hwGfx->flush(true);
+    } else {
+      hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+    }
   } else {
     sceneDrawStatic(&gfxAdapter, millis());
     sceneDrawUid(&gfxAdapter, lastUid.c_str());
@@ -500,6 +507,7 @@ void loop() {
   }
 
   // Periodic PN532 liveness check
+#if ARDUINO_USB_CDC_ON_BOOT
   if (now - lastHealth > 3000) {
     lastHealth = now;
     bool ok = nfc.getFirmwareVersion() != 0;
@@ -508,6 +516,9 @@ void loop() {
       Serial.println(ok ? "SCANNER_OK" : "SCANNER_FAIL");
     }
   }
+#else
+  (void)lastHealth;
+#endif
 
   // Poll PN532 for NeoBand tap (~12 Hz, short 25ms timeout to keep animation smooth)
   if (sceneNfcOk && now - lastNfcPoll >= 80) {
@@ -539,6 +550,21 @@ void loop() {
   gSlotGame.tick(now, dt);
   if (gFrameBuf) {
     slotRenderFrame(gSlotGame.renderState(), gFrameBuf, now);
-    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+    uint16_t *lcdFb = hwGfx->getFramebuffer();
+    if (lcdFb) {
+      memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
+      hwGfx->flush(true);
+    } else {
+      hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+    }
+  }
+  static uint32_t fpsFrames = 0;
+  static uint32_t fpsLastMs = 0;
+  if (fpsLastMs == 0) fpsLastMs = now;
+  fpsFrames++;
+  if (now - fpsLastMs >= 3000) {
+    Serial.printf("fps=%.1f\n", (fpsFrames * 1000.0f) / (now - fpsLastMs));
+    fpsFrames = 0;
+    fpsLastMs = now;
   }
 }

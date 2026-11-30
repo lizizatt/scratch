@@ -365,7 +365,7 @@ def build_reel_luts():
 
                     theta_u16 = int(round((th / (2.0 * math.pi)) * 65536.0)) & 0xFFFF
                     u_u8 = max(0, min(255, int(round(u * 255.0))))
-                    light_q8 = max(0, min(255, int(round(light * 192.0))))  # 192 = 1.0x (allows >1.0 up to 1.33x)
+                    light_q8 = max(0, min(255, int(round(light * 128.0))))  # 128 = 1.0x (>> 7, no division)
                     spec_q8 = max(0, min(255, int(round(spec * 255.0))))
                     fres_q6 = max(0, min(63, int(round(fres * 255.0))))
                     flags = 1 | (2 if hit_type == 1 else 0) | (fres_q6 << 2)
@@ -454,7 +454,7 @@ def main():
 
     mask_img = Image.open(ROOT / "blender" / "render_light_mask.png").convert("L").resize((W, H))
     mp = mask_img.load()
-    mask_u8 = [mp[x, y] for y in range(H) for x in range(W)]
+    mask_u8 = [0 if mp[x, y] < 8 else mp[x, y] for y in range(H) for x in range(W)]
 
     print("Building 3D cylinder LUTs...")
     luts = build_reel_luts()

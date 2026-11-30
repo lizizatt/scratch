@@ -49,6 +49,9 @@ struct SlotRenderState {
 // Initializes default strip/state values.
 void slotInitDefaultState(SlotRenderState &st);
 
+// Optional: copies Flash-resident assets into fast OPI PSRAM on ESP32-S3.
+void slotInitRendererCache();
+
 // Renders a full 800x480 RGB565 frame into fb (must hold 800*480 uint16_t pixels).
 // Uses the exact same C++ code on both ESP32-S3 and the Windows host test harness.
 void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs);
