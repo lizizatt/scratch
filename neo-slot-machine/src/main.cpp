@@ -301,19 +301,19 @@ void setup() {
 #endif
   Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
 
-  gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
-  if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  uint16_t *lcdFb = hwGfx->getFramebuffer();
+  if (!lcdFb) {
+    gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+    if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  }
   slotInitRendererCache();
   gSlotGame.init(millis());
-  if (gFrameBuf) {
+  if (lcdFb) {
+    slotRenderFrame(gSlotGame.renderState(), lcdFb, millis());
+    hwGfx->flush(true);
+  } else if (gFrameBuf) {
     slotRenderFrame(gSlotGame.renderState(), gFrameBuf, millis());
-    uint16_t *lcdFb = hwGfx->getFramebuffer();
-    if (lcdFb) {
-      memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
-      hwGfx->flush(true);
-    } else {
-      hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
-    }
+    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
   } else {
     sceneDrawStatic(&gfxAdapter, millis());
     sceneDrawUid(&gfxAdapter, lastUid.c_str());
@@ -548,15 +548,13 @@ void loop() {
   }
 
   gSlotGame.tick(now, dt);
-  if (gFrameBuf) {
+  uint16_t *lcdFb = hwGfx->getFramebuffer();
+  if (lcdFb) {
+    slotRenderFrame(gSlotGame.renderState(), lcdFb, now);
+    hwGfx->flush(true);
+  } else if (gFrameBuf) {
     slotRenderFrame(gSlotGame.renderState(), gFrameBuf, now);
-    uint16_t *lcdFb = hwGfx->getFramebuffer();
-    if (lcdFb) {
-      memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
-      hwGfx->flush(true);
-    } else {
-      hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
-    }
+    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
   }
   static uint32_t fpsFrames = 0;
   static uint32_t fpsLastMs = 0;

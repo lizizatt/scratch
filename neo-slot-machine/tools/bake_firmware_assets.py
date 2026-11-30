@@ -20,7 +20,7 @@ OUT_DIR = ROOT / "src" / "generated"
 OUT_PATH = OUT_DIR / "slot_assets.h"
 
 W, H = 800, 480
-TEX_W, TEX_H = 256, 128
+TEX_W, TEX_H = 128, 64
 ICON_NAMES = ["helix", "reboot", "endline", "neotropolis", "resistance"]
 
 # Exact 3D camera & cylinder geometry from mockups/slot_machine_mockup.html
@@ -93,7 +93,7 @@ def render_card_slot_tile(icon_name):
     draw.rectangle([0, TEX_H - 2, TEX_W - 1, TEX_H - 1], fill=(0, 0, 0, 224))
 
     # 2) Dark recessed groove + gold & blue-twined filigree border
-    padX, padY = 11, 5
+    padX, padY = 6, 3
     draw.rectangle([padX - 1, padY - 1, TEX_W - padX, TEX_H - padY], fill=(4, 6, 8, 255))
 
     trim_stops = [
@@ -126,8 +126,8 @@ def render_card_slot_tile(icon_name):
         draw.rectangle([fx, fy, fx + 2, fy + 2], fill=hex_rgb("#38b6ff") + (255,))
 
     # 3) Inner recessed shiny piano-black card well
-    wellX, wellY = padX + 3, padY + 3
-    wellW, wellH = TEX_W - 2 * wellX, TEX_H - 2 * (padY + 3)
+    wellX, wellY = padX + 2, padY + 2
+    wellW, wellH = TEX_W - 2 * wellX, TEX_H - 2 * (padY + 2)
     well_stops = [
         (0.00, hex_rgb("#020305")),
         (0.18, hex_rgb("#070b11")),
@@ -158,22 +158,20 @@ def render_card_slot_tile(icon_name):
     draw.rectangle([wellX, wellY + wellH - 1, wellX + wellW - 1, wellY + wellH - 1], fill=(255, 255, 255, 20))
 
     # 4) Chrome & gold-tipped retaining clips
-    clipY, clipH = TEX_H // 2 - 12, 24
+    clipY, clipH = TEX_H // 2 - 6, 12
     for side in (0, 1):
-        cx = 3 if side == 0 else TEX_W - 16
-        draw.rectangle([cx - 1, clipY - 1, cx + 12, clipY + clipH], fill=(8, 11, 15, 255))
-        draw.rectangle([cx, clipY, cx + 11, clipY + clipH - 1], fill=(108, 120, 136, 255))
-        gx = cx + 10 if side == 0 else cx
-        draw.rectangle([gx, clipY + 4, gx + 1, clipY + clipH - 5], fill=(201, 150, 44, 255))
+        cx = 2 if side == 0 else TEX_W - 8
+        draw.rectangle([cx - 1, clipY - 1, cx + 6, clipY + clipH], fill=(8, 11, 15, 255))
+        draw.rectangle([cx, clipY, cx + 5, clipY + clipH - 1], fill=(108, 120, 136, 255))
+        gx = cx + 5 if side == 0 else cx
+        draw.rectangle([gx, clipY + 2, gx, clipY + clipH - 3], fill=(201, 150, 44, 255))
 
     # Corner rivets
-    for rx, ry in [(6, 5), (TEX_W - 6, 5), (6, TEX_H - 5), (TEX_W - 6, TEX_H - 5)]:
-        draw.ellipse([rx - 3, ry - 3, rx + 3, ry + 3], fill=(16, 21, 28, 255))
-        draw.ellipse([rx - 2, ry - 2, rx + 2, ry + 2], fill=(138, 150, 166, 255))
-        draw.rectangle([rx - 1, ry, rx + 1, ry], fill=(34, 41, 51, 255))
+    for rx, ry in [(3, 3), (TEX_W - 3, 3), (3, TEX_H - 3), (TEX_W - 3, TEX_H - 3)]:
+        draw.ellipse([rx - 1, ry - 1, rx + 1, ry + 1], fill=(138, 150, 166, 255))
 
     # 5) Centered icon artwork
-    icon_w, icon_h = 194, 114
+    icon_w, icon_h = 97, 57
     ix, iy = (TEX_W - icon_w) // 2, (TEX_H - icon_h) // 2
     icon_img = Image.open(ROOT / "assets" / "icons" / f"{icon_name}.png").convert("RGBA")
     icon_img = icon_img.resize((icon_w, icon_h), Image.Resampling.LANCZOS)
@@ -364,25 +362,32 @@ def build_reel_luts():
                         fres = ((1.0 - ndotv) ** 2.5) * 0.14
 
                     theta_u16 = int(round((th / (2.0 * math.pi)) * 65536.0)) & 0xFFFF
-                    u_u8 = max(0, min(255, int(round(u * 255.0))))
-                    light_q8 = max(0, min(255, int(round(light * 128.0))))  # 128 = 1.0x (>> 7, no division)
-                    spec_q8 = max(0, min(255, int(round(spec * 255.0))))
-                    fres_q6 = max(0, min(63, int(round(fres * 255.0))))
-                    flags = 1 | (2 if hit_type == 1 else 0) | (fres_q6 << 2)
-                    hits[(px, py)] = (theta_u16, u_u8, light_q8, spec_q8, flags)
+                    u_7 = max(0, min(127, int(round(u * 127.0))))
+                    u_rim = u_7 | (0x80 if hit_type == 1 else 0)
+                    light_5 = max(0, min(31, int(round(light * 22.0))))  # 22 = 1.0x
+                    spec_3 = max(0, min(7, int(round(spec * 12.0))))
+                    light_spec = light_5 | (spec_3 << 5)
+                    hits[(px, py)] = (theta_u16, u_rim, light_spec)
                     min_x = min(min_x, px)
                     max_x = max(max_x, px)
                     min_y = min(min_y, py)
                     max_y = max(max_y, py)
 
-        bw = max_x - min_x + 1
-        bh = max_y - min_y + 1
-        rows = []
+        # Compact per-row spans [x0, x1] storing only actual hit pixels (4 bytes/px)
+        spans = []
+        packed_px = []
         for py in range(min_y, max_y + 1):
-            for px in range(min_x, max_x + 1):
-                rows.append(hits.get((px, py), (0, 0, 0, 0, 0)))
-        luts.append((min_x, min_y, bw, bh, rows))
-        print(f"Reel {r_idx} LUT bbox: x={min_x}..{max_x} ({bw}), y={min_y}..{max_y} ({bh}), {len(hits)} hits")
+            xs = [px for (px, y) in hits if y == py]
+            if not xs:
+                spans.append((py, 0, 0, len(packed_px)))
+                continue
+            rx0, rx1 = min(xs), max(xs)
+            off = len(packed_px)
+            for px in range(rx0, rx1 + 1):
+                packed_px.append(hits.get((px, py), (0, 0, 0)))
+            spans.append((py, rx0, rx1 - rx0 + 1, off))
+        luts.append((min_y, max_y - min_y + 1, spans, packed_px))
+        print(f"Reel {r_idx} LUT: y={min_y}..{max_y}, {len(packed_px)} span px ({len(packed_px)*4//1024} KB)")
     return luts
 
 
@@ -491,26 +496,34 @@ def main():
 
         f.write("struct ReelLutPixel {\n")
         f.write("  uint16_t theta;\n")
-        f.write("  uint8_t u;\n")
-        f.write("  uint8_t light_q8;\n")
-        f.write("  uint8_t spec_q8;\n")
-        f.write("  uint8_t flags;\n")
+        f.write("  uint8_t u_rim;\n")
+        f.write("  uint8_t light_spec;\n")
+        f.write("};\n\n")
+        f.write("struct ReelRowSpan {\n")
+        f.write("  uint16_t y, x0, w;\n")
+        f.write("  uint32_t offset;\n")
         f.write("};\n\n")
         f.write("struct ReelLutBox {\n")
-        f.write("  int16_t x0, y0, w, h;\n")
+        f.write("  int16_t y0, h;\n")
+        f.write("  const ReelRowSpan *spans;\n")
         f.write("  const ReelLutPixel *pixels;\n")
         f.write("};\n\n")
 
-        for r_idx, (x0, y0, bw, bh, rows) in enumerate(luts):
-            f.write(f"static const ReelLutPixel REEL_LUT_{r_idx}[{len(rows)}] = {{\n")
-            for i in range(0, len(rows), 6):
-                chunk = ", ".join(f"{{{t},{u},{lq},{sq},{fl}}}" for (t, u, lq, sq, fl) in rows[i : i + 6])
+        for r_idx, (y0, bh, spans, packed_px) in enumerate(luts):
+            f.write(f"static const ReelRowSpan REEL_SPANS_{r_idx}[{len(spans)}] = {{\n")
+            for i in range(0, len(spans), 6):
+                chunk = ", ".join(f"{{{sy},{sx0},{sw},{soff}}}" for (sy, sx0, sw, soff) in spans[i : i + 6])
+                f.write(f"  {chunk},\n")
+            f.write("};\n\n")
+            f.write(f"static const ReelLutPixel REEL_LUT_{r_idx}[{len(packed_px)}] = {{\n")
+            for i in range(0, len(packed_px), 8):
+                chunk = ", ".join(f"{{{t},{ur},{ls}}}" for (t, ur, ls) in packed_px[i : i + 8])
                 f.write(f"  {chunk},\n")
             f.write("};\n\n")
 
         f.write("static const ReelLutBox REEL_LUTS[3] = {\n")
-        for r_idx, (x0, y0, bw, bh, _) in enumerate(luts):
-            f.write(f"  {{{x0}, {y0}, {bw}, {bh}, REEL_LUT_{r_idx}}},\n")
+        for r_idx, (y0, bh, spans, _) in enumerate(luts):
+            f.write(f"  {{{y0}, {bh}, REEL_SPANS_{r_idx}, REEL_LUT_{r_idx}}},\n")
         f.write("};\n\n")
 
         f.write("struct BitmapGlyph {\n")

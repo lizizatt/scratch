@@ -14,6 +14,7 @@ static const uint16_t *gTiles[SLOT_ICON_COUNT] = {
   SLOT_TILE_0, SLOT_TILE_1, SLOT_TILE_2, SLOT_TILE_3, SLOT_TILE_4
 };
 static const ReelLutPixel *gReelLut[3] = { REEL_LUT_0, REEL_LUT_1, REEL_LUT_2 };
+static const ReelRowSpan *gReelSpans[3] = { REEL_SPANS_0, REEL_SPANS_1, REEL_SPANS_2 };
 
 void slotInitRendererCache() {
 #ifdef ESP32
@@ -23,14 +24,25 @@ void slotInitRendererCache() {
     memcpy(dst, src, bytes);
     return dst;
   };
+  auto sramCopy = [](const void *src, size_t bytes) -> const void * {
+    void *dst = malloc(bytes);
+    if (!dst) dst = ps_malloc(bytes);
+    if (!dst) return src;
+    memcpy(dst, src, bytes);
+    return dst;
+  };
+  // Put all 5 128x64 tiles (80 KB total) in 0-wait-state internal SRAM!
+  for (int i = 0; i < SLOT_ICON_COUNT; i++) {
+    gTiles[i] = (const uint16_t *)sramCopy(SLOT_TILES[i], sizeof(uint16_t) * SLOT_TILE_W * SLOT_TILE_H);
+  }
   gInternalsBg = (const uint16_t *)psramCopy(SLOT_INTERNALS_BG, sizeof(SLOT_INTERNALS_BG));
   gLightMask = (const uint8_t *)psramCopy(SLOT_LIGHT_MASK, sizeof(SLOT_LIGHT_MASK));
-  for (int i = 0; i < SLOT_ICON_COUNT; i++) {
-    gTiles[i] = (const uint16_t *)psramCopy(SLOT_TILES[i], sizeof(uint16_t) * SLOT_TILE_W * SLOT_TILE_H);
-  }
   gReelLut[0] = (const ReelLutPixel *)psramCopy(REEL_LUT_0, sizeof(REEL_LUT_0));
   gReelLut[1] = (const ReelLutPixel *)psramCopy(REEL_LUT_1, sizeof(REEL_LUT_1));
   gReelLut[2] = (const ReelLutPixel *)psramCopy(REEL_LUT_2, sizeof(REEL_LUT_2));
+  gReelSpans[0] = (const ReelRowSpan *)sramCopy(REEL_SPANS_0, sizeof(REEL_SPANS_0));
+  gReelSpans[1] = (const ReelRowSpan *)sramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
+  gReelSpans[2] = (const ReelRowSpan *)sramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
 #endif
 }
 
@@ -156,10 +168,7 @@ static void drawText(uint16_t *fb, const BitmapFont &font, int x, int y, const c
 }
 
 void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
-  // 1) Base Blender mechanical internals + PCB backplane (pre-darkened 0.72x)
-  memcpy(fb, gInternalsBg, sizeof(uint16_t) * SLOT_W * SLOT_H);
-
-  // 2) Internal cabinet light: Cherenkov blue <-> gold + lub-dub heartbeat + win flash
+  // 1) Internal cabinet light: Cherenkov blue <-> gold + lub-dub heartbeat + win flash
   float dLub = (st.heartbeatPhase - 0.14f) / 0.075f;
   float dDub = (st.heartbeatPhase - 0.31f) / 0.065f;
   float lub = expf(-(dLub * dLub));
@@ -185,68 +194,91 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
   const int icG = clamp255((int)(innerG * innerInt * 255.0f));
   const int icB = clamp255((int)(innerB * innerInt * 255.0f));
 
-  // 3) 3 physical rotating 3D drums via precomputed perspective ray-cylinder LUT
+  uint16_t rotX_u16[SLOT_REELS];
   for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
-    const ReelLutBox &box = REEL_LUTS[rIdx];
-    const uint16_t rotX_u16 = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
-    const uint8_t *strip = st.strip[rIdx];
-    const ReelLutPixel *lut = gReelLut[rIdx];
-
-    for (int ly = 0; ly < box.h; ly++) {
-      uint16_t *dstRow = fb + (box.y0 + ly) * SLOT_W + box.x0;
-      const ReelLutPixel *srcRow = lut + ly * box.w;
-      for (int lx = 0; lx < box.w; lx++) {
-        const ReelLutPixel &p = srcRow[lx];
-        if (!(p.flags & 1)) continue;
-
-        const uint16_t v_u16 = (uint16_t)(p.theta + rotX_u16);
-        int r, g, b;
-        if (p.flags & 2) {
-          // Metallic side rim facing into illuminated cabinet gaps
-          const int sinVal = SLOT_SIN_LUT[(v_u16 >> 8) & 255];
-          const int grain = 209 + ((sinVal * 46) >> 8);
-          const int br = (61 * grain) >> 8;
-          const int bg = (71 * grain) >> 8;
-          const int bb = (87 * grain) >> 8;
-          r = ((br * p.light_q8) >> 7) + ((217 * p.spec_q8) >> 8) + ((br * icR * 90) >> 16);
-          g = ((bg * p.light_q8) >> 7) + ((237 * p.spec_q8) >> 8) + ((bg * icG * 90) >> 16);
-          b = ((bb * p.light_q8) >> 7) + ((255 * p.spec_q8) >> 8) + ((bb * icB * 90) >> 16);
-        } else {
-          const uint8_t slot = (uint8_t)((v_u16 >> 12) & 15);
-          const uint8_t v_tile = (uint8_t)((v_u16 >> 5) & 127);
-          const uint16_t tex = gTiles[strip[slot]][((uint16_t)v_tile << 8) | p.u];
-          int tr, tg, tb;
-          unpack565(tex, tr, tg, tb);
-          const int fres = (p.flags >> 2) * 4;
-          const int fr = (icR * fres) >> 8;
-          const int fg = (icG * fres) >> 8;
-          const int fb_c = (icB * fres) >> 8;
-          r = (((tr + fr) * p.light_q8) >> 7) + ((217 * p.spec_q8) >> 8);
-          g = (((tg + fg) * p.light_q8) >> 7) + ((237 * p.spec_q8) >> 8);
-          b = (((tb + fb_c) * p.light_q8) >> 7) + ((255 * p.spec_q8) >> 8);
-        }
-        dstRow[lx] = pack565(r, g, b);
-      }
-    }
+    rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // 4) Additive Blender light-leak mask tinted by internal light color (4 pixels at a time)
-  const int totalPx = SLOT_W * SLOT_H;
-  const uint32_t *m32 = (const uint32_t *)gLightMask;
-  for (int i4 = 0; i4 < totalPx / 4; i4++) {
-    uint32_t mv = m32[i4];
-    if (mv == 0) continue;
-    int base = i4 * 4;
-    for (int k = 0; k < 4; k++) {
-      uint8_t m = gLightMask[base + k];
-      if (m == 0) continue;
-      int br, bg, bb;
-      unpack565(fb[base + k], br, bg, bb);
-      br += (m * icR) >> 8;
-      bg += (m * icG) >> 8;
-      bb += (m * icB) >> 8;
-      fb[base + k] = pack565(br, bg, bb);
+  // 2) Render in 16-line internal SRAM strips so all pixel blending happens at 240 MHz
+  // with zero PSRAM read-modify-write, then burst-copy each strip to fb.
+  static constexpr int STRIP_H = 16;
+  static uint16_t stripBuf[STRIP_H * SLOT_W];
+
+  for (int y0 = 0; y0 < SLOT_H; y0 += STRIP_H) {
+    memcpy(stripBuf, gInternalsBg + y0 * SLOT_W, sizeof(uint16_t) * STRIP_H * SLOT_W);
+
+    for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
+      const ReelLutBox &box = REEL_LUTS[rIdx];
+      int yStart = std::max(y0, (int)box.y0);
+      int yEnd = std::min(y0 + STRIP_H, (int)(box.y0 + box.h));
+      if (yStart >= yEnd) continue;
+
+      const uint16_t rx = rotX_u16[rIdx];
+      const uint8_t *strip = st.strip[rIdx];
+      const ReelLutPixel *lut = gReelLut[rIdx];
+      const ReelRowSpan *spans = gReelSpans[rIdx];
+
+      for (int y = yStart; y < yEnd; y++) {
+        const ReelRowSpan &sp = spans[y - box.y0];
+        if (sp.w == 0) continue;
+        uint16_t *dst = stripBuf + (y - y0) * SLOT_W + sp.x0;
+        const ReelLutPixel *src = lut + sp.offset;
+
+        for (int i = 0; i < sp.w; i++) {
+          const ReelLutPixel &p = src[i];
+          const uint8_t ls = p.light_spec;
+          const int light5 = ls & 31;
+          if (light5 == 0 && p.theta == 0 && p.u_rim == 0) continue;
+
+          const uint16_t v_u16 = (uint16_t)(p.theta + rx);
+          const int spec = (ls >> 5) * 24;
+          int r, g, b;
+          if (p.u_rim & 0x80) {
+            const int sinVal = SLOT_SIN_LUT[(v_u16 >> 8) & 255];
+            const int grain = 209 + ((sinVal * 46) >> 8);
+            const int br = (61 * grain) >> 8;
+            const int bg = (71 * grain) >> 8;
+            const int bb = (87 * grain) >> 8;
+            r = ((br * light5) / 22) + spec + ((br * icR * 90) >> 16);
+            g = ((bg * light5) / 22) + spec + ((bg * icG * 90) >> 16);
+            b = ((bb * light5) / 22) + spec + ((bb * icB * 90) >> 16);
+          } else {
+            const uint8_t slot = (uint8_t)((v_u16 >> 12) & 15);
+            const uint8_t v_tile = (uint8_t)((v_u16 >> 6) & 63);
+            const uint16_t tex = gTiles[strip[slot]][((uint16_t)v_tile << 7) | (p.u_rim & 0x7F)];
+            int tr, tg, tb;
+            unpack565(tex, tr, tg, tb);
+            // Multiply by light5/22 via (x * light5 * 23) >> 9 (~1/22.26) - zero divisions!
+            const int mul = light5 * 23;
+            r = ((tr * mul) >> 9) + spec;
+            g = ((tg * mul) >> 9) + spec;
+            b = ((tb * mul) >> 9) + spec;
+          }
+          dst[i] = pack565(r, g, b);
+        }
+      }
     }
+
+    // Additive Blender light-leak mask (4 pixels at a time in SRAM)
+    const uint8_t *lm = gLightMask + y0 * SLOT_W;
+    const uint32_t *m32 = (const uint32_t *)lm;
+    const int n4 = (STRIP_H * SLOT_W) / 4;
+    for (int i4 = 0; i4 < n4; i4++) {
+      if (m32[i4] == 0) continue;
+      int base = i4 * 4;
+      for (int k = 0; k < 4; k++) {
+        uint8_t m = lm[base + k];
+        if (m == 0) continue;
+        int br, bg, bb;
+        unpack565(stripBuf[base + k], br, bg, bb);
+        br += (m * icR) >> 8;
+        bg += (m * icG) >> 8;
+        bb += (m * icB) >> 8;
+        stripBuf[base + k] = pack565(br, bg, bb);
+      }
+    }
+
+    memcpy(fb + y0 * SLOT_W, stripBuf, sizeof(uint16_t) * STRIP_H * SLOT_W);
   }
 
   // 5) HUD & typography overlays (JetBrains Mono)
