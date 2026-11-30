@@ -90,27 +90,28 @@ void slotInitDefaultState(SlotRenderState &st) {
   st.notifyColor565 = 0xFFFF;
 }
 
-// ---- Software bitmap font & HUD helpers ----
-static void blendPixel(uint16_t *fb, int x, int y, int r, int g, int b, int alpha255) {
-  if ((unsigned)x >= SLOT_W || (unsigned)y >= SLOT_H || alpha255 <= 0) return;
+// ---- Software bitmap font & HUD helpers (clip-aware for SRAM strip buffers) ----
+static void blendPixel(uint16_t *buf, int bufH, int x, int y, int r, int g, int b, int alpha255) {
+  if ((unsigned)x >= SLOT_W || (unsigned)y >= (unsigned)bufH || alpha255 <= 0) return;
   if (alpha255 >= 255) {
-    fb[y * SLOT_W + x] = pack565(r, g, b);
+    buf[y * SLOT_W + x] = pack565(r, g, b);
     return;
   }
   int br, bg, bb;
-  unpack565(fb[y * SLOT_W + x], br, bg, bb);
+  unpack565(buf[y * SLOT_W + x], br, bg, bb);
   int inv = 255 - alpha255;
-  fb[y * SLOT_W + x] = pack565((br * inv + r * alpha255) >> 8,
-                               (bg * inv + g * alpha255) >> 8,
-                               (bb * inv + b * alpha255) >> 8);
+  buf[y * SLOT_W + x] = pack565((br * inv + r * alpha255) >> 8,
+                                (bg * inv + g * alpha255) >> 8,
+                                (bb * inv + b * alpha255) >> 8);
 }
 
-static void fillRoundRectBlend(uint16_t *fb, int x, int y, int w, int h, int rad,
+static void fillRoundRectBlend(uint16_t *buf, int bufH, int yOff, int x, int y, int w, int h, int rad,
                                int r, int g, int b, int alpha255,
                                int brdR = -1, int brdG = 0, int brdB = 0, int brdAlpha = 0) {
+  if (y + h <= yOff || y >= yOff + bufH) return;
   for (int yy = 0; yy < h; yy++) {
-    int py = y + yy;
-    if ((unsigned)py >= SLOT_H) continue;
+    int py = (y + yy) - yOff;
+    if ((unsigned)py >= (unsigned)bufH) continue;
     for (int xx = 0; xx < w; xx++) {
       int px = x + xx;
       if ((unsigned)px >= SLOT_W) continue;
@@ -123,9 +124,9 @@ static void fillRoundRectBlend(uint16_t *fb, int x, int y, int w, int h, int rad
       if (d2 > rad * rad) continue;
       bool isBorder = (brdR >= 0) && (xx == 0 || xx == w - 1 || yy == 0 || yy == h - 1 || d2 >= (rad - 1) * (rad - 1));
       if (isBorder) {
-        blendPixel(fb, px, py, brdR, brdG, brdB, brdAlpha);
+        blendPixel(buf, bufH, px, py, brdR, brdG, brdB, brdAlpha);
       } else {
-        blendPixel(fb, px, py, r, g, b, alpha255);
+        blendPixel(buf, bufH, px, py, r, g, b, alpha255);
       }
     }
   }
@@ -141,8 +142,9 @@ static int measureText(const BitmapFont &font, const char *text) {
   return w;
 }
 
-static void drawText(uint16_t *fb, const BitmapFont &font, int x, int y, const char *text,
+static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, int x, int y, const char *text,
                      int r, int g, int b, bool shadow = true) {
+  if (y + font.lineH + 6 <= yOff || y - 6 >= yOff + bufH) return;
   int cx = x;
   for (const char *p = text; *p; p++) {
     unsigned char ch = (unsigned char)*p;
@@ -150,24 +152,88 @@ static void drawText(uint16_t *fb, const BitmapFont &font, int x, int y, const c
     const BitmapGlyph &gl = font.glyphs[ch - 32];
     const uint8_t *src = font.bitmap + gl.offset;
     int gx0 = cx + gl.xoff;
-    int gy0 = y + gl.yoff;
+    int gy0 = y + gl.yoff - yOff;
     for (int yy = 0; yy < gl.h; yy++) {
       int py = gy0 + yy;
+      if (py + 2 < 0 || py >= bufH) { src += (gl.w + 1) >> 1; continue; }
       for (int xx = 0; xx < gl.w; xx += 2) {
         uint8_t packed = *src++;
         int a0 = (packed >> 4) * 17;
         int a1 = (packed & 0x0F) * 17;
         if (a0 > 0) {
-          if (shadow) blendPixel(fb, gx0 + xx + 1, py + 2, 0, 0, 0, (a0 * 210) >> 8);
-          blendPixel(fb, gx0 + xx, py, r, g, b, a0);
+          if (shadow) blendPixel(buf, bufH, gx0 + xx + 1, py + 2, 0, 0, 0, (a0 * 210) >> 8);
+          blendPixel(buf, bufH, gx0 + xx, py, r, g, b, a0);
         }
         if (xx + 1 < gl.w && a1 > 0) {
-          if (shadow) blendPixel(fb, gx0 + xx + 2, py + 2, 0, 0, 0, (a1 * 210) >> 8);
-          blendPixel(fb, gx0 + xx + 1, py, r, g, b, a1);
+          if (shadow) blendPixel(buf, bufH, gx0 + xx + 2, py + 2, 0, 0, 0, (a1 * 210) >> 8);
+          blendPixel(buf, bufH, gx0 + xx + 1, py, r, g, b, a1);
         }
       }
     }
     cx += gl.adv;
+  }
+}
+
+static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, int yOff) {
+  if (st.showIdlePrompt) {
+    const char *msg = "Tap NeoBand to Login";
+    int tw = measureText(JB_BOLD_24, msg);
+    int tx = (SLOT_W - tw) / 2;
+    int ty = (SLOT_H - JB_BOLD_24.lineH) / 2 - (st.idleSubtext[0] ? 12 : 0);
+    drawText(buf, bufH, yOff, JB_BOLD_24, tx, ty, msg, 155, 216, 255, true);
+    if (st.idleSubtext[0]) {
+      int sw = measureText(JB_BOLD_16, st.idleSubtext);
+      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, ty + 32, st.idleSubtext, 255, 211, 77, true);
+    }
+  }
+
+  if (st.showHud) {
+    int nr, ng, nb;
+    unpack565(st.nameColor565, nr, ng, nb);
+    char bankBuf[32], luckyBuf[32];
+    snprintf(bankBuf, sizeof(bankBuf), "BANK: %d", (int)st.bankPoints);
+    snprintf(luckyBuf, sizeof(luckyBuf), "LUCKY ROLLS: %d", (int)st.luckyRolls);
+    int w1 = measureText(JB_BOLD_16, st.playerName);
+    int w2 = measureText(JB_BOLD_16, bankBuf);
+    int w3 = measureText(JB_BOLD_16, luckyBuf);
+    int boxW = std::max({w1, w2, w3, 140}) + 28;
+    fillRoundRectBlend(buf, bufH, yOff, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 22, st.playerName, nr, ng, nb, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 43, bankBuf, 232, 236, 244, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 63, luckyBuf, 255, 211, 77, false);
+
+    char potBuf[32];
+    snprintf(potBuf, sizeof(potBuf), "POT: %d", (int)st.potPoints);
+    int pw = measureText(JB_BOLD_16, potBuf) + 32;
+    fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
+    drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 23, potBuf, 255, 211, 77, false);
+  }
+
+  if (st.showNotify && st.notifyText[0]) {
+    const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_16;
+    int tw = measureText(nf, st.notifyText);
+    int bw = tw + 36;
+    if (bw > SLOT_W - 40) bw = SLOT_W - 40;
+    int bx = (SLOT_W - bw) / 2;
+    int by = 112;
+    int nr, ng, nb;
+    unpack565(st.notifyColor565, nr, ng, nb);
+    fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, 36, 10, 8, 11, 16, 234, 110, 160, 210, 120);
+    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + 9, st.notifyText, nr, ng, nb, false);
+  }
+
+  if (st.showLoot && st.lootMain[0]) {
+    int mw = measureText(JB_BOLD_24, st.lootMain);
+    int sw = st.lootSub[0] ? measureText(JB_BOLD_16, st.lootSub) : 0;
+    int bw = std::max(mw, sw) + 44;
+    int bh = st.lootSub[0] ? 64 : 44;
+    int bx = (SLOT_W - bw) / 2;
+    int by = SLOT_H - bh - 26;
+    fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
+    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 9, st.lootMain, 255, 224, 102, true);
+    if (st.lootSub[0]) {
+      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, by + 39, st.lootSub, 255, 236, 168, false);
+    }
   }
 }
 
@@ -202,26 +268,28 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // Render 3D scene at 400x240 in 16-line (+1 overlap row for bilinear) internal SRAM strips
-  // (static per band so we never overflow Arduino's 8 KB loopTask stack!), then 50/50 bilinear
-  // 2x2 expand to native 800x480 fb.
-  static constexpr int STRIP_H = 16;
-  static uint16_t sStripBuf0[(STRIP_H + 1) * SLOT_3D_W];
-  static uint16_t sStripBuf1[(STRIP_H + 1) * SLOT_3D_W];
-  uint16_t *stripBuf = (yBegin == 0) ? sStripBuf0 : sStripBuf1;
+  // Render 3D scene at 266x160 in 4-line SRAM strips (4*3 = 12 native rows = 19.2 KB),
+  // expand 3x3 to 798x480 inside sStripOut, composite HUD in SRAM (zero flicker!), and burst-copy to fb.
+  static constexpr int STRIP_H = 4;
+  static constexpr int SCALE = 3;
+  static uint16_t sStrip3D0[STRIP_H * SLOT_3D_W];
+  static uint16_t sStrip3D1[STRIP_H * SLOT_3D_W];
+  static uint16_t sStripOut0[(STRIP_H * SCALE) * SLOT_W];
+  static uint16_t sStripOut1[(STRIP_H * SCALE) * SLOT_W];
+  uint16_t *strip3D = (yBegin == 0) ? sStrip3D0 : sStrip3D1;
+  uint16_t *stripOut = (yBegin == 0) ? sStripOut0 : sStripOut1;
 
-  const int y3dBegin = yBegin >> 1;
-  const int y3dEnd = yEndBand >> 1;
+  const int y3dBegin = yBegin / SCALE;
+  const int y3dEnd = yEndBand / SCALE;
 
   for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, y3dEnd - y0);
-    int renderH = (y0 + curH < SLOT_3D_H) ? (curH + 1) : curH;
-    memcpy(stripBuf, gInternalsBg + y0 * SLOT_3D_W, sizeof(uint16_t) * renderH * SLOT_3D_W);
+    memcpy(strip3D, gInternalsBg + y0 * SLOT_3D_W, sizeof(uint16_t) * curH * SLOT_3D_W);
 
     for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
       const ReelLutBox &box = REEL_LUTS[rIdx];
       int yStart = std::max(y0, (int)box.y0);
-      int yEnd = std::min(y0 + renderH, (int)(box.y0 + box.h));
+      int yEnd = std::min(y0 + curH, (int)(box.y0 + box.h));
       if (yStart >= yEnd) continue;
 
       const uint16_t rx = rotX_u16[rIdx];
@@ -232,7 +300,7 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       for (int y = yStart; y < yEnd; y++) {
         const ReelRowSpan &sp = spans[y - box.y0];
         if (sp.w == 0) continue;
-        uint16_t *dst = stripBuf + (y - y0) * SLOT_3D_W + sp.x0;
+        uint16_t *dst = strip3D + (y - y0) * SLOT_3D_W + sp.x0;
         const ReelLutPixel *src = lut + sp.offset;
 
         for (int i = 0; i < sp.w; i++) {
@@ -271,123 +339,51 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       }
     }
 
-    // Additive Blender light-leak mask (4 pixels at a time in SRAM)
+    // Additive Blender light-leak mask (in SRAM)
     const uint8_t *lm = gLightMask + y0 * SLOT_3D_W;
-    const uint32_t *m32 = (const uint32_t *)lm;
-    const int n4 = (renderH * SLOT_3D_W) / 4;
-    for (int i4 = 0; i4 < n4; i4++) {
-      if (m32[i4] == 0) continue;
-      int base = i4 * 4;
-      for (int k = 0; k < 4; k++) {
-        uint8_t m = lm[base + k];
-        if (m == 0) continue;
-        int br, bg, bb;
-        unpack565(stripBuf[base + k], br, bg, bb);
-        br += (m * icR) >> 8;
-        bg += (m * icG) >> 8;
-        bb += (m * icB) >> 8;
-        stripBuf[base + k] = pack565(br, bg, bb);
-      }
+    const int nPx = curH * SLOT_3D_W;
+    for (int i = 0; i < nPx; i++) {
+      uint8_t m = lm[i];
+      if (m == 0) continue;
+      int br, bg, bb;
+      unpack565(strip3D[i], br, bg, bb);
+      br += (m * icR) >> 8;
+      bg += (m * icG) >> 8;
+      bb += (m * icB) >> 8;
+      strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Fast 50/50 bilinear 2x2 expand into native 800x480 fb
-    auto avg565 = [](uint32_t a, uint32_t b) -> uint32_t {
-      return ((a & 0xF7DEu) + (b & 0xF7DEu)) >> 1;
-    };
+    // Fast 3x3 expand into SRAM stripOut (798x480 + 2px black edge)
+    const int outH = curH * SCALE;
     for (int sy = 0; sy < curH; sy++) {
-      const uint16_t *srow = stripBuf + sy * SLOT_3D_W;
-      const uint16_t *nrow = (y0 + sy + 1 < SLOT_3D_H) ? (srow + SLOT_3D_W) : srow;
-      uint32_t *drow0 = (uint32_t *)(fb + ((y0 + sy) * 2) * SLOT_W);
-      uint32_t *drow1 = (uint32_t *)(fb + ((y0 + sy) * 2 + 1) * SLOT_W);
-      for (int sx = 0; sx < SLOT_3D_W - 1; sx++) {
-        uint32_t a0 = srow[sx];
-        uint32_t b0 = srow[sx + 1];
-        uint32_t a1 = nrow[sx];
-        uint32_t b1 = nrow[sx + 1];
-        uint32_t h0 = avg565(a0, b0);
-        uint32_t v0 = avg565(a0, a1);
-        uint32_t h1 = avg565(a1, b1);
-        uint32_t c1 = avg565(h0, h1);
-        drow0[sx] = a0 | (h0 << 16);
-        drow1[sx] = v0 | (c1 << 16);
+      const uint16_t *srow = strip3D + sy * SLOT_3D_W;
+      uint16_t *d0 = stripOut + (sy * 3 + 0) * SLOT_W;
+      uint16_t *d1 = stripOut + (sy * 3 + 1) * SLOT_W;
+      uint16_t *d2 = stripOut + (sy * 3 + 2) * SLOT_W;
+      for (int sx = 0; sx < SLOT_3D_W; sx++) {
+        uint16_t c = srow[sx];
+        int dx = sx * 3;
+        d0[dx] = d0[dx + 1] = d0[dx + 2] = c;
+        d1[dx] = d1[dx + 1] = d1[dx + 2] = c;
+        d2[dx] = d2[dx + 1] = d2[dx + 2] = c;
       }
-      uint32_t last0 = srow[SLOT_3D_W - 1];
-      uint32_t last1 = nrow[SLOT_3D_W - 1];
-      uint32_t vLast = avg565(last0, last1);
-      drow0[SLOT_3D_W - 1] = last0 | (last0 << 16);
-      drow1[SLOT_3D_W - 1] = vLast | (vLast << 16);
+      d0[798] = d0[799] = 0;
+      d1[798] = d1[799] = 0;
+      d2[798] = d2[799] = 0;
     }
+
+    // Composite native 800x480 HUD inside SRAM BEFORE writing to fb (zero flicker!)
+    const int outY0 = y0 * SCALE;
+    renderHudStrip(st, stripOut, outH, outY0);
+    memcpy(fb + outY0 * SLOT_W, stripOut, sizeof(uint16_t) * outH * SLOT_W);
   }
 }
 
 void slotRenderHud(const SlotRenderState &st, uint16_t *fb) {
-
-  // 5) HUD & typography overlays (JetBrains Mono)
-  if (st.showIdlePrompt) {
-    const char *msg = "Tap NeoBand to Login";
-    int tw = measureText(JB_BOLD_24, msg);
-    int tx = (SLOT_W - tw) / 2;
-    int ty = (SLOT_H - JB_BOLD_24.lineH) / 2 - (st.idleSubtext[0] ? 12 : 0);
-    drawText(fb, JB_BOLD_24, tx, ty, msg, 155, 216, 255, true);
-    if (st.idleSubtext[0]) {
-      int sw = measureText(JB_BOLD_16, st.idleSubtext);
-      drawText(fb, JB_BOLD_16, (SLOT_W - sw) / 2, ty + 32, st.idleSubtext, 255, 211, 77, true);
-    }
-  }
-
-  if (st.showHud) {
-    // Top-left Score Tab
-    int nr, ng, nb;
-    unpack565(st.nameColor565, nr, ng, nb);
-    char bankBuf[32], luckyBuf[32];
-    snprintf(bankBuf, sizeof(bankBuf), "BANK: %d", (int)st.bankPoints);
-    snprintf(luckyBuf, sizeof(luckyBuf), "LUCKY ROLLS: %d", (int)st.luckyRolls);
-    int w1 = measureText(JB_BOLD_16, st.playerName);
-    int w2 = measureText(JB_BOLD_16, bankBuf);
-    int w3 = measureText(JB_BOLD_16, luckyBuf);
-    int boxW = std::max({w1, w2, w3, 140}) + 28;
-    fillRoundRectBlend(fb, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
-    drawText(fb, JB_BOLD_16, 28, 22, st.playerName, nr, ng, nb, false);
-    drawText(fb, JB_BOLD_16, 28, 43, bankBuf, 232, 236, 244, false);
-    drawText(fb, JB_BOLD_16, 28, 63, luckyBuf, 255, 211, 77, false);
-
-    // Top-right Pot Pill
-    char potBuf[32];
-    snprintf(potBuf, sizeof(potBuf), "POT: %d", (int)st.potPoints);
-    int pw = measureText(JB_BOLD_16, potBuf) + 32;
-    fillRoundRectBlend(fb, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
-    drawText(fb, JB_BOLD_16, SLOT_W - pw - 14 + 16, 23, potBuf, 255, 211, 77, false);
-  }
-
-  if (st.showNotify && st.notifyText[0]) {
-    const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_16;
-    int tw = measureText(nf, st.notifyText);
-    int bw = tw + 36;
-    if (bw > SLOT_W - 40) bw = SLOT_W - 40;
-    int bx = (SLOT_W - bw) / 2;
-    int by = 112;
-    int nr, ng, nb;
-    unpack565(st.notifyColor565, nr, ng, nb);
-    fillRoundRectBlend(fb, bx, by, bw, 36, 10, 8, 11, 16, 234, 110, 160, 210, 120);
-    drawText(fb, nf, (SLOT_W - tw) / 2, by + 9, st.notifyText, nr, ng, nb, false);
-  }
-
-  if (st.showLoot && st.lootMain[0]) {
-    int mw = measureText(JB_BOLD_24, st.lootMain);
-    int sw = st.lootSub[0] ? measureText(JB_BOLD_16, st.lootSub) : 0;
-    int bw = std::max(mw, sw) + 44;
-    int bh = st.lootSub[0] ? 64 : 44;
-    int bx = (SLOT_W - bw) / 2;
-    int by = SLOT_H - bh - 26;
-    fillRoundRectBlend(fb, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
-    drawText(fb, JB_BOLD_24, (SLOT_W - mw) / 2, by + 9, st.lootMain, 255, 224, 102, true);
-    if (st.lootSub[0]) {
-      drawText(fb, JB_BOLD_16, (SLOT_W - sw) / 2, by + 39, st.lootSub, 255, 236, 168, false);
-    }
-  }
+  (void)st;
+  (void)fb;
 }
 
 void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
   slotRenderBand(st, fb, nowMs, 0, SLOT_H);
-  slotRenderHud(st, fb);
 }

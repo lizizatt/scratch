@@ -30,32 +30,34 @@ static SemaphoreHandle_t gRenderStartSem = nullptr;
 static SemaphoreHandle_t gRenderDoneSem = nullptr;
 static volatile uint32_t gRenderNowMs = 0;
 
+static uint16_t *gRenderTarget = nullptr;
+
 static void renderWorkerTask(void *arg) {
   (void)arg;
   for (;;) {
     xSemaphoreTake(gRenderStartSem, portMAX_DELAY);
-    slotRenderBand(gSlotGame.renderState(), gFrameBuf, gRenderNowMs, 0, SLOT_H / 2);
+    slotRenderBand(gSlotGame.renderState(), gRenderTarget, gRenderNowMs, 0, SLOT_H / 2);
     xSemaphoreGive(gRenderDoneSem);
   }
 }
 
 static void renderAndPresent(uint32_t nowMs) {
-  if (!gFrameBuf) return;
+  uint16_t *lcdFb = hwGfx->getFramebuffer();
+  uint16_t *dst = lcdFb ? lcdFb : gFrameBuf;
+  if (!dst) return;
+  gRenderTarget = dst;
   if (gRenderStartSem && gRenderDoneSem) {
     gRenderNowMs = nowMs;
     xSemaphoreGive(gRenderStartSem);
-    slotRenderBand(gSlotGame.renderState(), gFrameBuf, nowMs, SLOT_H / 2, SLOT_H);
+    slotRenderBand(gSlotGame.renderState(), dst, nowMs, SLOT_H / 2, SLOT_H);
     xSemaphoreTake(gRenderDoneSem, portMAX_DELAY);
   } else {
-    slotRenderBand(gSlotGame.renderState(), gFrameBuf, nowMs, 0, SLOT_H);
+    slotRenderBand(gSlotGame.renderState(), dst, nowMs, 0, SLOT_H);
   }
-  slotRenderHud(gSlotGame.renderState(), gFrameBuf);
-  uint16_t *lcdFb = hwGfx->getFramebuffer();
   if (lcdFb) {
-    memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
     hwGfx->flush(true);
   } else {
-    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+    hwGfx->draw16bitRGBBitmap(0, 0, dst, SLOT_W, SLOT_H);
   }
 }
 
