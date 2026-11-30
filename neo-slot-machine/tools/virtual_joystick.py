@@ -430,14 +430,14 @@ slot_frame = tk.LabelFrame(left, text="Slot Machine Test Controls", padx=6, pady
 slot_frame.pack(pady=(8, 0), fill="x")
 
 tk.Label(slot_frame, text="Simulate NeoBand Tap:", font=("Consolas", 8), fg="#555").pack(anchor="w")
-for label, bid in [
+for band_label, bid in [
     ("ALICE · HELIX", "alice"),
     ("BRAM · REBOOT", "bram"),
     ("CASS · ENDLINE", "cass"),
     ("DRIFT · NO FACTION", "drift"),
     ("??? UNKNOWN", "unknown"),
 ]:
-    tk.Button(slot_frame, text=label,
+    tk.Button(slot_frame, text=band_label,
               command=lambda b=bid: send_cmd_bytes(f"TAP_BAND {b}\n".encode())).pack(pady=1, fill="x")
 
 joy_row = tk.Frame(slot_frame)
