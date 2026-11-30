@@ -20,7 +20,7 @@ OUT_DIR = ROOT / "src" / "generated"
 OUT_PATH = OUT_DIR / "slot_assets.h"
 
 W, H = 800, 480
-W3D, H3D = 800, 480
+W3D, H3D = 400, 240
 TEX_W, TEX_H = 256, 128
 ICON_NAMES = ["helix", "reboot", "endline", "neotropolis", "resistance"]
 

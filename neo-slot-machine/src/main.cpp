@@ -21,7 +21,7 @@ Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     14 /* B0 */, 38 /* B1 */, 18 /* B2 */, 17 /* B3 */, 10 /* B4 */,
     0 /* hsync_polarity */, 8 /* hsync_front_porch */, 4 /* hsync_pulse_width */, 8 /* hsync_back_porch */,
     0 /* vsync_polarity */, 8 /* vsync_front_porch */, 4 /* vsync_pulse_width */, 8 /* vsync_back_porch */,
-    1 /* pclk_active_neg */, 16000000 /* prefer_speed */, false, 0, 0, 800 * 10 /* bounce */);
+    1 /* pclk_active_neg */, 12000000 /* prefer_speed */, false, 0, 0, 800 * 10 /* bounce */);
 Arduino_RGB_Display *hwGfx = new Arduino_RGB_Display(LCD_W, LCD_H, rgbpanel);
 
 // Dual-core render worker on Core 0: renders top half [0, 240) while Core 1

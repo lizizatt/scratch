@@ -34,13 +34,13 @@ void slotInitRendererCache() {
     memcpy(dst, src, bytes);
     return dst;
   };
-  // Put all 5 128x128 paletted tiles (80 KB) + palettes (2.5 KB) in 0-wait-state internal SRAM!
+  // Put all 5 128x128 paletted tiles (80 KB) + palettes (2.5 KB) + 400x240 light mask (96 KB) in SRAM!
   for (int i = 0; i < SLOT_ICON_COUNT; i++) {
     gTilePals[i] = (const uint16_t *)sramCopy(SLOT_TILE_PALS[i], sizeof(uint16_t) * 256);
     gTileIdxs[i] = (const uint8_t *)sramCopy(SLOT_TILE_IDXS[i], 128 * 128);
   }
+  gLightMask = (const uint8_t *)sramCopy(SLOT_LIGHT_MASK, sizeof(SLOT_LIGHT_MASK));
   gInternalsBg = (const uint16_t *)psramCopy(SLOT_INTERNALS_BG, sizeof(SLOT_INTERNALS_BG));
-  gLightMask = (const uint8_t *)psramCopy(SLOT_LIGHT_MASK, sizeof(SLOT_LIGHT_MASK));
   gReelLut[0] = (const ReelLutPixel *)psramCopy(REEL_LUT_0, sizeof(REEL_LUT_0));
   gReelLut[1] = (const ReelLutPixel *)psramCopy(REEL_LUT_1, sizeof(REEL_LUT_1));
   gReelLut[2] = (const ReelLutPixel *)psramCopy(REEL_LUT_2, sizeof(REEL_LUT_2));
@@ -202,21 +202,26 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // Render in 8-line internal SRAM strips (static per band so we never overflow
-  // Arduino's 8 KB loopTask stack!) at full native 800x480 resolution.
-  static constexpr int STRIP_H = 8;
-  static uint16_t sStripBuf0[STRIP_H * SLOT_W];
-  static uint16_t sStripBuf1[STRIP_H * SLOT_W];
+  // Render 3D scene at 400x240 in 16-line (+1 overlap row for bilinear) internal SRAM strips
+  // (static per band so we never overflow Arduino's 8 KB loopTask stack!), then 50/50 bilinear
+  // 2x2 expand to native 800x480 fb.
+  static constexpr int STRIP_H = 16;
+  static uint16_t sStripBuf0[(STRIP_H + 1) * SLOT_3D_W];
+  static uint16_t sStripBuf1[(STRIP_H + 1) * SLOT_3D_W];
   uint16_t *stripBuf = (yBegin == 0) ? sStripBuf0 : sStripBuf1;
 
-  for (int y0 = yBegin; y0 < yEndBand; y0 += STRIP_H) {
-    int curH = std::min(STRIP_H, yEndBand - y0);
-    memcpy(stripBuf, gInternalsBg + y0 * SLOT_W, sizeof(uint16_t) * curH * SLOT_W);
+  const int y3dBegin = yBegin >> 1;
+  const int y3dEnd = yEndBand >> 1;
+
+  for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
+    int curH = std::min(STRIP_H, y3dEnd - y0);
+    int renderH = (y0 + curH < SLOT_3D_H) ? (curH + 1) : curH;
+    memcpy(stripBuf, gInternalsBg + y0 * SLOT_3D_W, sizeof(uint16_t) * renderH * SLOT_3D_W);
 
     for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
       const ReelLutBox &box = REEL_LUTS[rIdx];
       int yStart = std::max(y0, (int)box.y0);
-      int yEnd = std::min(y0 + curH, (int)(box.y0 + box.h));
+      int yEnd = std::min(y0 + renderH, (int)(box.y0 + box.h));
       if (yStart >= yEnd) continue;
 
       const uint16_t rx = rotX_u16[rIdx];
@@ -227,7 +232,7 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       for (int y = yStart; y < yEnd; y++) {
         const ReelRowSpan &sp = spans[y - box.y0];
         if (sp.w == 0) continue;
-        uint16_t *dst = stripBuf + (y - y0) * SLOT_W + sp.x0;
+        uint16_t *dst = stripBuf + (y - y0) * SLOT_3D_W + sp.x0;
         const ReelLutPixel *src = lut + sp.offset;
 
         for (int i = 0; i < sp.w; i++) {
@@ -267,9 +272,9 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     }
 
     // Additive Blender light-leak mask (4 pixels at a time in SRAM)
-    const uint8_t *lm = gLightMask + y0 * SLOT_W;
+    const uint8_t *lm = gLightMask + y0 * SLOT_3D_W;
     const uint32_t *m32 = (const uint32_t *)lm;
-    const int n4 = (curH * SLOT_W) / 4;
+    const int n4 = (renderH * SLOT_3D_W) / 4;
     for (int i4 = 0; i4 < n4; i4++) {
       if (m32[i4] == 0) continue;
       int base = i4 * 4;
@@ -285,7 +290,33 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       }
     }
 
-    memcpy(fb + y0 * SLOT_W, stripBuf, sizeof(uint16_t) * curH * SLOT_W);
+    // Fast 50/50 bilinear 2x2 expand into native 800x480 fb
+    auto avg565 = [](uint32_t a, uint32_t b) -> uint32_t {
+      return ((a & 0xF7DEu) + (b & 0xF7DEu)) >> 1;
+    };
+    for (int sy = 0; sy < curH; sy++) {
+      const uint16_t *srow = stripBuf + sy * SLOT_3D_W;
+      const uint16_t *nrow = (y0 + sy + 1 < SLOT_3D_H) ? (srow + SLOT_3D_W) : srow;
+      uint32_t *drow0 = (uint32_t *)(fb + ((y0 + sy) * 2) * SLOT_W);
+      uint32_t *drow1 = (uint32_t *)(fb + ((y0 + sy) * 2 + 1) * SLOT_W);
+      for (int sx = 0; sx < SLOT_3D_W - 1; sx++) {
+        uint32_t a0 = srow[sx];
+        uint32_t b0 = srow[sx + 1];
+        uint32_t a1 = nrow[sx];
+        uint32_t b1 = nrow[sx + 1];
+        uint32_t h0 = avg565(a0, b0);
+        uint32_t v0 = avg565(a0, a1);
+        uint32_t h1 = avg565(a1, b1);
+        uint32_t c1 = avg565(h0, h1);
+        drow0[sx] = a0 | (h0 << 16);
+        drow1[sx] = v0 | (c1 << 16);
+      }
+      uint32_t last0 = srow[SLOT_3D_W - 1];
+      uint32_t last1 = nrow[SLOT_3D_W - 1];
+      uint32_t vLast = avg565(last0, last1);
+      drow0[SLOT_3D_W - 1] = last0 | (last0 << 16);
+      drow1[SLOT_3D_W - 1] = vLast | (vLast << 16);
+    }
   }
 }
 
