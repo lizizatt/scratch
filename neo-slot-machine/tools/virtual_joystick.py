@@ -421,6 +421,50 @@ queue_wipe = tk.Button(left, text="Queue Wipe (next tap)",
                        command=lambda: send_cmd_bytes(b"ARM_WIPE\n"))
 queue_wipe.pack(pady=4, fill="x")
 
+# --- Slot Machine Web-Demo Test Controls ---
+def pulse_joy_y(val):
+    state["y"] = val
+    root.after(140, lambda: state.update(y=0.0))
+
+slot_frame = tk.LabelFrame(left, text="Slot Machine Test Controls", padx=6, pady=6)
+slot_frame.pack(pady=(8, 0), fill="x")
+
+tk.Label(slot_frame, text="Simulate NeoBand Tap:", font=("Consolas", 8), fg="#555").pack(anchor="w")
+for label, bid in [
+    ("ALICE · HELIX", "alice"),
+    ("BRAM · REBOOT", "bram"),
+    ("CASS · ENDLINE", "cass"),
+    ("DRIFT · NO FACTION", "drift"),
+    ("??? UNKNOWN", "unknown"),
+]:
+    tk.Button(slot_frame, text=label,
+              command=lambda b=bid: send_cmd_bytes(f"TAP_BAND {b}\n".encode())).pack(pady=1, fill="x")
+
+joy_row = tk.Frame(slot_frame)
+joy_row.pack(fill="x", pady=(6, 2))
+tk.Button(joy_row, text="▼ SPIN", command=lambda: pulse_joy_y(1.0)).pack(side="left", expand=True, fill="x", padx=(0, 2))
+tk.Button(joy_row, text="▲ SIGN OUT", command=lambda: pulse_joy_y(-1.0)).pack(side="left", expand=True, fill="x", padx=(2, 0))
+
+tk.Button(slot_frame, text="FORGOT TO TAP OUT?",
+          command=lambda: send_cmd_bytes(b"FORGOT_TAP_OUT\n")).pack(pady=2, fill="x")
+
+write_fail_state = {"on": False}
+def toggle_write_fail():
+    write_fail_state["on"] = not write_fail_state["on"]
+    send_cmd_bytes(f"WRITE_FAIL {1 if write_fail_state['on'] else 0}\n".encode())
+    write_fail_btn.configure(text=f"WRITE FAIL: {'ON' if write_fail_state['on'] else 'OFF'}")
+
+write_fail_btn = tk.Button(slot_frame, text="WRITE FAIL: OFF", command=toggle_write_fail)
+write_fail_btn.pack(pady=2, fill="x")
+tk.Button(slot_frame, text="WIPE ALL BAND DATA",
+          command=lambda: send_cmd_bytes(b"WIPE_ALL_BANDS\n")).pack(pady=2, fill="x")
+tk.Button(slot_frame, text="+1 LUCKY SPIN",
+          command=lambda: send_cmd_bytes(b"GRANT_LUCKY\n")).pack(pady=2, fill="x")
+tk.Button(slot_frame, text="FORCE JACKPOT",
+          command=lambda: send_cmd_bytes(b"FORCE_JACKPOT\n")).pack(pady=2, fill="x")
+tk.Button(slot_frame, text="FORCE 2ND JACKPOT",
+          command=lambda: send_cmd_bytes(b"FORCE_SECONDARY\n")).pack(pady=2, fill="x")
+
 if MOCK:
     tk.Label(left, text="-- Mock device (no board) --", font=("Consolas", 9), fg="#888").pack(pady=(10, 0))
     tk.Button(left, text="Simulate Tag Tap", command=lambda: mock_simulate_tap()).pack(pady=4, fill="x")

@@ -438,15 +438,73 @@ static void handleTapCounter(const uint8_t *uidIn, uint8_t len) {
   sceneDrawStatusLine(&gfxAdapter, millis());
 }
 
+struct MockBandEntry {
+  const char *id;
+  uint8_t uid[4];
+  const char *name;
+  SlotCorp corp;
+  uint32_t bankPoints;
+  uint32_t luckySpins;
+};
+
+static MockBandEntry gMockBands[5] = {
+  {"alice",   {0xA1, 0x01, 0x00, 0x01}, "ALICE", CORP_HELIX,   0, 0},
+  {"bram",    {0xB2, 0x02, 0x00, 0x02}, "BRAM",  CORP_REBOOT,  0, 0},
+  {"cass",    {0xC3, 0x03, 0x00, 0x03}, "CASS",  CORP_ENDLINE, 0, 0},
+  {"drift",   {0xD4, 0x04, 0x00, 0x04}, "DRIFT", CORP_NONE,    0, 0},
+  {"unknown", {0xE5, 0x05, 0x00, 0x05}, "???",   CORP_NONE,    0, 0},
+};
+
+class MockTagAdapter : public ITag {
+  MockBandEntry *entry_ = nullptr;
+  uint8_t blk252_[16] = {0};
+public:
+  void setEntry(MockBandEntry *e) {
+    entry_ = e;
+    memset(blk252_, 0, sizeof(blk252_));
+  }
+  bool authenticateBlock(int block) override { return entry_ != nullptr && block == 252; }
+  bool readBlock(int block, uint8_t out[16]) override {
+    if (block != 252) return false;
+    memcpy(out, blk252_, 16);
+    return true;
+  }
+  bool writeBlock(int block, const uint8_t data[16]) override {
+    if (!entry_ || block != 252) return false;
+    memcpy(blk252_, data, 16);
+    if (data[0] == 'D' && data[1] == 'A' && data[2] == 'M' && data[3] == 'E') {
+      entry_->bankPoints = (uint32_t)data[4] | ((uint32_t)data[5] << 8) | ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
+      entry_->luckySpins = (uint32_t)data[8] | ((uint32_t)data[9] << 8) | ((uint32_t)data[10] << 16) | ((uint32_t)data[11] << 24);
+    }
+    return true;
+  }
+};
+static MockTagAdapter gMockTag;
+
+static void tapMockBand(MockBandEntry &e) {
+  BandInfo band;
+  memset(&band, 0, sizeof(band));
+  memcpy(band.uid, e.uid, 4);
+  band.uidLen = 4;
+  snprintf(band.name, sizeof(band.name), "%s", e.name);
+  band.corp = e.corp;
+  band.bankPoints = e.bankPoints;
+  band.luckySpins = e.luckySpins;
+  band.dmeValid = true;
+  gMockTag.setEntry(&e);
+  Serial.printf("SIM_TAP id=%s name=%s bank=%lu lucky=%lu\n",
+                e.id, band.name, (unsigned long)band.bankPoints, (unsigned long)band.luckySpins);
+  gSlotGame.onBandTapped(band, &gMockTag, millis());
+}
+
 // Lines from the PC: "J <x> <y> <btn>" for the virtual joystick,
-// "WRITETEST [block]" to run the safe write/readback/restore probe above, or
-// "ARM_WIPE" / "DISARM_WIPE" to queue/cancel a one-shot counter reset on the
-// next tapped tag.
+// plus web-demo test commands (TAP_BAND, FORGOT_TAP_OUT, WRITE_FAIL,
+// WIPE_ALL_BANDS, GRANT_LUCKY, FORCE_JACKPOT, FORCE_SECONDARY).
 static void pollVirtualJoystick() {
   static String line;
   while (Serial.available()) {
     char ch = Serial.read();
-    if (ch != '\n') { if (ch != '\r' && line.length() < 40) line += ch; continue; }
+    if (ch != '\n') { if (ch != '\r' && line.length() < 48) line += ch; continue; }
     int x, y, b;
     if (sscanf(line.c_str(), "J %d %d %d", &x, &y, &b) == 3) {
       virtX = constrain(x, 0, 26400);
@@ -472,6 +530,23 @@ static void pollVirtualJoystick() {
     } else if (line == "FORCE_SECONDARY") {
       gSlotGame.forceSpin(ICON_RESISTANCE, millis());
       Serial.println("FORCE_SECONDARY");
+    } else if (line == "FORGOT_TAP_OUT") {
+      gSlotGame.triggerForgotTapOut(millis());
+      Serial.println("FORGOT_TAP_OUT");
+    } else if (line.startsWith("WRITE_FAIL")) {
+      int v = 0;
+      sscanf(line.c_str(), "WRITE_FAIL %d", &v);
+      gSlotGame.setWriteFail(v != 0);
+      Serial.printf("WRITE_FAIL %d\n", v != 0 ? 1 : 0);
+    } else if (line == "WIPE_ALL_BANDS") {
+      for (auto &e : gMockBands) { e.bankPoints = 0; e.luckySpins = 0; }
+      Serial.println("WIPE_ALL_BANDS");
+    } else if (line.startsWith("TAP_BAND ")) {
+      String id = line.substring(9);
+      id.trim();
+      for (auto &e : gMockBands) {
+        if (id == e.id) { tapMockBand(e); break; }
+      }
     } else if (line.startsWith("TAP")) {
       BandInfo band;
       memset(&band, 0, sizeof(band));

@@ -90,8 +90,8 @@ void slotInitDefaultState(SlotRenderState &st) {
   st.notifyColor565 = 0xFFFF;
 }
 
-// ---- Software bitmap font & HUD helpers (clip-aware for SRAM strip buffers) ----
-static void blendPixel(uint16_t *buf, int bufH, int x, int y, int r, int g, int b, int alpha255) {
+// ---- Software bitmap font & HUD helpers (2x2 retro pixel-matched, clip-aware for SRAM strip) ----
+static inline void blendPixel1(uint16_t *buf, int bufH, int x, int y, int r, int g, int b, int alpha255) {
   if ((unsigned)x >= SLOT_W || (unsigned)y >= (unsigned)bufH || alpha255 <= 0) return;
   if (alpha255 >= 255) {
     buf[y * SLOT_W + x] = pack565(r, g, b);
@@ -105,28 +105,40 @@ static void blendPixel(uint16_t *buf, int bufH, int x, int y, int r, int g, int 
                                 (bb * inv + b * alpha255) >> 8);
 }
 
+static void blendPixel2x2(uint16_t *buf, int bufH, int x2, int y2, int r, int g, int b, int alpha255) {
+  if (alpha255 <= 0) return;
+  int px = x2 * 2, py = y2 * 2;
+  blendPixel1(buf, bufH, px, py, r, g, b, alpha255);
+  blendPixel1(buf, bufH, px + 1, py, r, g, b, alpha255);
+  blendPixel1(buf, bufH, px, py + 1, r, g, b, alpha255);
+  blendPixel1(buf, bufH, px + 1, py + 1, r, g, b, alpha255);
+}
+
 static void fillRoundRectBlend(uint16_t *buf, int bufH, int yOff, int x, int y, int w, int h, int rad,
                                int r, int g, int b, int alpha255,
                                int brdR = -1, int brdG = 0, int brdB = 0, int brdAlpha = 0) {
+  // Coordinates passed in 800x480 space; quantize to 400x240 2x2 blocks for retro HUD aesthetic
+  int x2 = x >> 1, y2 = y >> 1, w2 = w >> 1, h2 = h >> 1, rad2 = std::max(1, rad >> 1);
+  int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
   if (y + h <= yOff || y >= yOff + bufH) return;
-  for (int yy = 0; yy < h; yy++) {
-    int py = (y + yy) - yOff;
-    if ((unsigned)py >= (unsigned)bufH) continue;
-    for (int xx = 0; xx < w; xx++) {
-      int px = x + xx;
-      if ((unsigned)px >= SLOT_W) continue;
+  for (int yy = 0; yy < h2; yy++) {
+    int py = (y2 + yy) - yOff2;
+    if (py < 0 || py >= bufH2) continue;
+    for (int xx = 0; xx < w2; xx++) {
+      int px = x2 + xx;
+      if ((unsigned)px >= (SLOT_W >> 1)) continue;
       int dx = 0, dy = 0;
-      if (xx < rad && yy < rad) { dx = rad - xx; dy = rad - yy; }
-      else if (xx >= w - rad && yy < rad) { dx = xx - (w - rad - 1); dy = rad - yy; }
-      else if (xx < rad && yy >= h - rad) { dx = rad - xx; dy = yy - (h - rad - 1); }
-      else if (xx >= w - rad && yy >= h - rad) { dx = xx - (w - rad - 1); dy = yy - (h - rad - 1); }
+      if (xx < rad2 && yy < rad2) { dx = rad2 - xx; dy = rad2 - yy; }
+      else if (xx >= w2 - rad2 && yy < rad2) { dx = xx - (w2 - rad2 - 1); dy = rad2 - yy; }
+      else if (xx < rad2 && yy >= h2 - rad2) { dx = rad2 - xx; dy = yy - (h2 - rad2 - 1); }
+      else if (xx >= w2 - rad2 && yy >= h2 - rad2) { dx = xx - (w2 - rad2 - 1); dy = yy - (h2 - rad2 - 1); }
       int d2 = dx * dx + dy * dy;
-      if (d2 > rad * rad) continue;
-      bool isBorder = (brdR >= 0) && (xx == 0 || xx == w - 1 || yy == 0 || yy == h - 1 || d2 >= (rad - 1) * (rad - 1));
+      if (d2 > rad2 * rad2) continue;
+      bool isBorder = (brdR >= 0) && (xx == 0 || xx == w2 - 1 || yy == 0 || yy == h2 - 1 || d2 >= (rad2 - 1) * (rad2 - 1));
       if (isBorder) {
-        blendPixel(buf, bufH, px, py, brdR, brdG, brdB, brdAlpha);
+        blendPixel2x2(buf, bufH, px, py, brdR, brdG, brdB, brdAlpha);
       } else {
-        blendPixel(buf, bufH, px, py, r, g, b, alpha255);
+        blendPixel2x2(buf, bufH, px, py, r, g, b, alpha255);
       }
     }
   }
@@ -137,40 +149,43 @@ static int measureText(const BitmapFont &font, const char *text) {
   for (const char *p = text; *p; p++) {
     unsigned char ch = (unsigned char)*p;
     if (ch < 32 || ch > 126) ch = '?';
-    w += font.glyphs[ch - 32].adv;
+    w += font.glyphs[ch - 32].adv * 2; // 2x2 block scale
   }
   return w;
 }
 
 static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, int x, int y, const char *text,
                      int r, int g, int b, bool shadow = true) {
-  if (y + font.lineH + 6 <= yOff || y - 6 >= yOff + bufH) return;
-  int cx = x;
+  if (y + font.lineH * 2 + 6 <= yOff || y - 6 >= yOff + bufH) return;
+  int cx2 = x >> 1;
+  int y2 = y >> 1;
+  int yOff2 = yOff >> 1;
+  int bufH2 = (bufH + 1) >> 1;
   for (const char *p = text; *p; p++) {
     unsigned char ch = (unsigned char)*p;
     if (ch < 32 || ch > 126) ch = '?';
     const BitmapGlyph &gl = font.glyphs[ch - 32];
     const uint8_t *src = font.bitmap + gl.offset;
-    int gx0 = cx + gl.xoff;
-    int gy0 = y + gl.yoff - yOff;
+    int gx0 = cx2 + gl.xoff;
+    int gy0 = y2 + gl.yoff - yOff2;
     for (int yy = 0; yy < gl.h; yy++) {
       int py = gy0 + yy;
-      if (py + 2 < 0 || py >= bufH) { src += (gl.w + 1) >> 1; continue; }
+      if (py + 1 < 0 || py >= bufH2) { src += (gl.w + 1) >> 1; continue; }
       for (int xx = 0; xx < gl.w; xx += 2) {
         uint8_t packed = *src++;
         int a0 = (packed >> 4) * 17;
         int a1 = (packed & 0x0F) * 17;
         if (a0 > 0) {
-          if (shadow) blendPixel(buf, bufH, gx0 + xx + 1, py + 2, 0, 0, 0, (a0 * 210) >> 8);
-          blendPixel(buf, bufH, gx0 + xx, py, r, g, b, a0);
+          if (shadow) blendPixel2x2(buf, bufH, gx0 + xx + 1, py + 1, 0, 0, 0, (a0 * 210) >> 8);
+          blendPixel2x2(buf, bufH, gx0 + xx, py, r, g, b, a0);
         }
         if (xx + 1 < gl.w && a1 > 0) {
-          if (shadow) blendPixel(buf, bufH, gx0 + xx + 2, py + 2, 0, 0, 0, (a1 * 210) >> 8);
-          blendPixel(buf, bufH, gx0 + xx + 1, py, r, g, b, a1);
+          if (shadow) blendPixel2x2(buf, bufH, gx0 + xx + 2, py + 1, 0, 0, 0, (a1 * 210) >> 8);
+          blendPixel2x2(buf, bufH, gx0 + xx + 1, py, r, g, b, a1);
         }
       }
     }
-    cx += gl.adv;
+    cx2 += gl.adv;
   }
 }
 
@@ -179,7 +194,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     const char *msg = "Tap NeoBand to Login";
     int tw = measureText(JB_BOLD_24, msg);
     int tx = (SLOT_W - tw) / 2;
-    int ty = (SLOT_H - JB_BOLD_24.lineH) / 2 - (st.idleSubtext[0] ? 12 : 0);
+    int ty = (SLOT_H - JB_BOLD_24.lineH * 2) / 2 - (st.idleSubtext[0] ? 12 : 0);
     drawText(buf, bufH, yOff, JB_BOLD_24, tx, ty, msg, 155, 216, 255, true);
     if (st.idleSubtext[0]) {
       int sw = measureText(JB_BOLD_16, st.idleSubtext);
@@ -210,16 +225,17 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
   }
 
   if (st.showNotify && st.notifyText[0]) {
-    const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_16;
+    const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_24;
     int tw = measureText(nf, st.notifyText);
-    int bw = tw + 36;
+    int bw = tw + 64;
     if (bw > SLOT_W - 40) bw = SLOT_W - 40;
+    int bh = 64;
     int bx = (SLOT_W - bw) / 2;
-    int by = 112;
+    int by = 104;
     int nr, ng, nb;
     unpack565(st.notifyColor565, nr, ng, nb);
-    fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, 36, 10, 8, 11, 16, 234, 110, 160, 210, 120);
-    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + 9, st.notifyText, nr, ng, nb, false);
+    fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 14, 8, 11, 16, 234, 110, 160, 210, 120);
+    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2, st.notifyText, nr, ng, nb, false);
   }
 
   if (st.showLoot && st.lootMain[0]) {

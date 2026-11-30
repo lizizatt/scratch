@@ -354,16 +354,16 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
   updateHud();
 }
 
-void SlotGame::generateChallenge(bool wrongBand, uint32_t nowMs) {
+void SlotGame::generateChallenge(bool wrongBand, uint32_t nowMs, bool afterWrongInput) {
   challengeWrongBand_ = wrongBand;
   challengeProg_ = 0;
   for (int i = 0; i < CHALLENGE_LEN; i++) {
     challengeSeq_[i] = (rand() & 1) ? JOY_UP : JOY_DOWN;
   }
-  renderChallenge(nowMs);
+  renderChallenge(nowMs, afterWrongInput);
 }
 
-void SlotGame::renderChallenge(uint32_t nowMs) {
+void SlotGame::renderChallenge(uint32_t nowMs, bool afterWrongInput) {
   char glyphs[64] = {0};
   size_t pos = 0;
   for (int i = 0; i < CHALLENGE_LEN && pos + 6 < sizeof(glyphs); i++) {
@@ -373,9 +373,9 @@ void SlotGame::renderChallenge(uint32_t nowMs) {
     else pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "%s ", sym);
   }
   char msg[128];
-  snprintf(msg, sizeof(msg), "%s  %s",
-           challengeWrongBand_ ? "Wrong NeoBand! Match to claim:" : "UNATTENDED - match:",
-           glyphs);
+  const char *prefix = afterWrongInput ? "Wrong input! New:"
+                      : (challengeWrongBand_ ? "Wrong NeoBand! Match:" : "UNATTENDED - match:");
+  snprintf(msg, sizeof(msg), "%s  %s", prefix, glyphs);
   showNotify(msg, false, make565(255, 224, 130), true, nowMs);
 }
 
@@ -386,11 +386,10 @@ void SlotGame::handleChallengeInput(JoyDir dir, uint32_t nowMs) {
     if (challengeProg_ >= CHALLENGE_LEN) {
       releaseSession(nowMs);
     } else {
-      renderChallenge(nowMs);
+      renderChallenge(nowMs, false);
     }
   } else {
-    showNotify("Wrong input - new sequence", false, make565(255, 130, 130), false, nowMs, 1400);
-    generateChallenge(challengeWrongBand_, nowMs);
+    generateChallenge(challengeWrongBand_, nowMs, true);
   }
 }
 
@@ -405,11 +404,15 @@ void SlotGame::releaseSession(uint32_t nowMs) {
 }
 
 void SlotGame::commitLogout(ITag *tag, uint32_t nowMs) {
+  if (simulateWriteFail_) {
+    showNotify("NeoBand write failed - tap again!", false, make565(255, 130, 130), true, nowMs);
+    return;
+  }
   uint32_t newBank = currentBand_.bankPoints + potPoints_;
   uint32_t newLucky = currentBand_.luckySpins + potLucky_;
   if (tag && !currentBand_.dmeBlocked) {
     if (!writeBandBalance(tag, newBank, newLucky)) {
-      showNotify("NeoBand write failed!", false, make565(255, 130, 130), false, nowMs, 2600);
+      showNotify("NeoBand write failed!", false, make565(255, 130, 130), true, nowMs);
       return;
     }
   }
@@ -490,6 +493,12 @@ void SlotGame::grantLucky(uint32_t n) {
 void SlotGame::forceSpin(SlotIcon icon, uint32_t nowMs) {
   if (appState_ != STATE_LOGGED_IN || anySpinning_) return;
   performScoredSpin(&icon, nowMs);
+}
+
+void SlotGame::triggerForgotTapOut(uint32_t nowMs) {
+  if (appState_ != STATE_LOGOUT_PENDING || anySpinning_) return;
+  setAppState(STATE_RECOVERY_CHALLENGE, nowMs);
+  generateChallenge(false, nowMs);
 }
 
 void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {

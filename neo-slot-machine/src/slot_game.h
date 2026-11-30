@@ -46,6 +46,8 @@ public:
   // Debug / serial helpers
   void grantLucky(uint32_t n);
   void forceSpin(SlotIcon icon, uint32_t nowMs);
+  void setWriteFail(bool enabled) { simulateWriteFail_ = enabled; }
+  void triggerForgotTapOut(uint32_t nowMs);
 
   const SlotRenderState &renderState() const { return rs_; }
   SlotAppState appState() const { return appState_; }
@@ -94,6 +96,7 @@ private:
   JoyDir challengeSeq_[CHALLENGE_LEN] = {};
   int challengeProg_ = 0;
   bool challengeWrongBand_ = false;
+  bool simulateWriteFail_ = false;
 
   void setAppState(SlotAppState next, uint32_t nowMs);
   void updateHud();
@@ -104,8 +107,8 @@ private:
   void cancelDecorativeSpin();
   void performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs);
   void resolveScoredSpin(uint32_t nowMs);
-  void generateChallenge(bool wrongBand, uint32_t nowMs);
-  void renderChallenge(uint32_t nowMs);
+  void generateChallenge(bool wrongBand, uint32_t nowMs, bool afterWrongInput = false);
+  void renderChallenge(uint32_t nowMs, bool afterWrongInput = false);
   void handleChallengeInput(JoyDir dir, uint32_t nowMs);
   void releaseSession(uint32_t nowMs);
   void commitLogout(ITag *tag, uint32_t nowMs);
