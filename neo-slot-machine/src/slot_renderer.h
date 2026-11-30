@@ -49,8 +49,14 @@ struct SlotRenderState {
 // Initializes default strip/state values.
 void slotInitDefaultState(SlotRenderState &st);
 
-// Optional: copies Flash-resident assets into fast OPI PSRAM on ESP32-S3.
+// Optional: copies Flash-resident assets into fast OPI PSRAM / internal SRAM on ESP32-S3.
 void slotInitRendererCache();
+
+// Renders a horizontal band [yBegin, yEnd) (multiples of 16) of the 3D scene at native 800x480.
+void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int yBegin, int yEnd);
+
+// Draws the 800x480 JetBrains Mono HUD and notifications onto fb.
+void slotRenderHud(const SlotRenderState &st, uint16_t *fb);
 
 // Renders a full 800x480 RGB565 frame into fb (must hold 800*480 uint16_t pixels).
 // Uses the exact same C++ code on both ESP32-S3 and the Windows host test harness.

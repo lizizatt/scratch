@@ -24,6 +24,41 @@ Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     1 /* pclk_active_neg */, 16000000 /* prefer_speed */, false, 0, 0, 800 * 10 /* bounce */);
 Arduino_RGB_Display *hwGfx = new Arduino_RGB_Display(LCD_W, LCD_H, rgbpanel);
 
+// Dual-core render worker on Core 0: renders top half [0, 240) while Core 1
+// renders [240, 480) into off-screen gFrameBuf (eliminates UI flicker & doubles throughput).
+static SemaphoreHandle_t gRenderStartSem = nullptr;
+static SemaphoreHandle_t gRenderDoneSem = nullptr;
+static volatile uint32_t gRenderNowMs = 0;
+
+static void renderWorkerTask(void *arg) {
+  (void)arg;
+  for (;;) {
+    xSemaphoreTake(gRenderStartSem, portMAX_DELAY);
+    slotRenderBand(gSlotGame.renderState(), gFrameBuf, gRenderNowMs, 0, SLOT_H / 2);
+    xSemaphoreGive(gRenderDoneSem);
+  }
+}
+
+static void renderAndPresent(uint32_t nowMs) {
+  if (!gFrameBuf) return;
+  if (gRenderStartSem && gRenderDoneSem) {
+    gRenderNowMs = nowMs;
+    xSemaphoreGive(gRenderStartSem);
+    slotRenderBand(gSlotGame.renderState(), gFrameBuf, nowMs, SLOT_H / 2, SLOT_H);
+    xSemaphoreTake(gRenderDoneSem, portMAX_DELAY);
+  } else {
+    slotRenderBand(gSlotGame.renderState(), gFrameBuf, nowMs, 0, SLOT_H);
+  }
+  slotRenderHud(gSlotGame.renderState(), gFrameBuf);
+  uint16_t *lcdFb = hwGfx->getFramebuffer();
+  if (lcdFb) {
+    memcpy(lcdFb, gFrameBuf, SLOT_W * SLOT_H * sizeof(uint16_t));
+    hwGfx->flush(true);
+  } else {
+    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+  }
+}
+
 Adafruit_ADS1115 ads;
 Adafruit_PN532 nfc(-1, -1, &Wire1);
 
@@ -301,19 +336,17 @@ void setup() {
 #endif
   Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
 
-  uint16_t *lcdFb = hwGfx->getFramebuffer();
-  if (!lcdFb) {
-    gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
-    if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
-  }
+  gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
   slotInitRendererCache();
   gSlotGame.init(millis());
-  if (lcdFb) {
-    slotRenderFrame(gSlotGame.renderState(), lcdFb, millis());
-    hwGfx->flush(true);
-  } else if (gFrameBuf) {
-    slotRenderFrame(gSlotGame.renderState(), gFrameBuf, millis());
-    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+  if (gFrameBuf) {
+    gRenderStartSem = xSemaphoreCreateBinary();
+    gRenderDoneSem = xSemaphoreCreateBinary();
+    if (gRenderStartSem && gRenderDoneSem) {
+      xTaskCreatePinnedToCore(renderWorkerTask, "slot_c0", 24576, nullptr, 2, nullptr, 0);
+    }
+    renderAndPresent(millis());
   } else {
     sceneDrawStatic(&gfxAdapter, millis());
     sceneDrawUid(&gfxAdapter, lastUid.c_str());
@@ -548,14 +581,7 @@ void loop() {
   }
 
   gSlotGame.tick(now, dt);
-  uint16_t *lcdFb = hwGfx->getFramebuffer();
-  if (lcdFb) {
-    slotRenderFrame(gSlotGame.renderState(), lcdFb, now);
-    hwGfx->flush(true);
-  } else if (gFrameBuf) {
-    slotRenderFrame(gSlotGame.renderState(), gFrameBuf, now);
-    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
-  }
+  renderAndPresent(now);
   static uint32_t fpsFrames = 0;
   static uint32_t fpsLastMs = 0;
   if (fpsLastMs == 0) fpsLastMs = now;

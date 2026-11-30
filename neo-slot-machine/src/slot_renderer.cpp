@@ -10,8 +10,11 @@
 
 static const uint16_t *gInternalsBg = SLOT_INTERNALS_BG;
 static const uint8_t *gLightMask = SLOT_LIGHT_MASK;
-static const uint16_t *gTiles[SLOT_ICON_COUNT] = {
-  SLOT_TILE_0, SLOT_TILE_1, SLOT_TILE_2, SLOT_TILE_3, SLOT_TILE_4
+static const uint16_t *gTilePals[SLOT_ICON_COUNT] = {
+  SLOT_TILE_PAL_0, SLOT_TILE_PAL_1, SLOT_TILE_PAL_2, SLOT_TILE_PAL_3, SLOT_TILE_PAL_4
+};
+static const uint8_t *gTileIdxs[SLOT_ICON_COUNT] = {
+  SLOT_TILE_IDX_0, SLOT_TILE_IDX_1, SLOT_TILE_IDX_2, SLOT_TILE_IDX_3, SLOT_TILE_IDX_4
 };
 static const ReelLutPixel *gReelLut[3] = { REEL_LUT_0, REEL_LUT_1, REEL_LUT_2 };
 static const ReelRowSpan *gReelSpans[3] = { REEL_SPANS_0, REEL_SPANS_1, REEL_SPANS_2 };
@@ -31,18 +34,19 @@ void slotInitRendererCache() {
     memcpy(dst, src, bytes);
     return dst;
   };
-  // Put all 5 128x64 tiles (80 KB) and 400x240 light mask (96 KB) in 0-wait-state internal SRAM!
+  // Put all 5 128x128 paletted tiles (80 KB) + palettes (2.5 KB) in 0-wait-state internal SRAM!
   for (int i = 0; i < SLOT_ICON_COUNT; i++) {
-    gTiles[i] = (const uint16_t *)sramCopy(SLOT_TILES[i], sizeof(uint16_t) * SLOT_TILE_W * SLOT_TILE_H);
+    gTilePals[i] = (const uint16_t *)sramCopy(SLOT_TILE_PALS[i], sizeof(uint16_t) * 256);
+    gTileIdxs[i] = (const uint8_t *)sramCopy(SLOT_TILE_IDXS[i], 128 * 128);
   }
-  gLightMask = (const uint8_t *)sramCopy(SLOT_LIGHT_MASK, sizeof(SLOT_LIGHT_MASK));
   gInternalsBg = (const uint16_t *)psramCopy(SLOT_INTERNALS_BG, sizeof(SLOT_INTERNALS_BG));
+  gLightMask = (const uint8_t *)psramCopy(SLOT_LIGHT_MASK, sizeof(SLOT_LIGHT_MASK));
   gReelLut[0] = (const ReelLutPixel *)psramCopy(REEL_LUT_0, sizeof(REEL_LUT_0));
   gReelLut[1] = (const ReelLutPixel *)psramCopy(REEL_LUT_1, sizeof(REEL_LUT_1));
   gReelLut[2] = (const ReelLutPixel *)psramCopy(REEL_LUT_2, sizeof(REEL_LUT_2));
-  gReelSpans[0] = (const ReelRowSpan *)sramCopy(REEL_SPANS_0, sizeof(REEL_SPANS_0));
-  gReelSpans[1] = (const ReelRowSpan *)sramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
-  gReelSpans[2] = (const ReelRowSpan *)sramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
+  gReelSpans[0] = (const ReelRowSpan *)psramCopy(REEL_SPANS_0, sizeof(REEL_SPANS_0));
+  gReelSpans[1] = (const ReelRowSpan *)psramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
+  gReelSpans[2] = (const ReelRowSpan *)psramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
 #endif
 }
 
@@ -167,8 +171,7 @@ static void drawText(uint16_t *fb, const BitmapFont &font, int x, int y, const c
   }
 }
 
-void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
-  // 1) Internal cabinet light: Cherenkov blue <-> gold + lub-dub heartbeat + win flash
+void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int yBegin, int yEndBand) {
   float dLub = (st.heartbeatPhase - 0.14f) / 0.075f;
   float dDub = (st.heartbeatPhase - 0.31f) / 0.065f;
   float lub = expf(-(dLub * dLub));
@@ -199,18 +202,19 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
     rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // 2) Render 3D scene at 400x240 in 16-line internal SRAM strips (12.8 KB),
-  // then fast 32-bit 2x2 expand to native 800x480 fb; HUD text renders at native 800x480.
-  static constexpr int STRIP_H = 16;
-  static uint16_t stripBuf[STRIP_H * SLOT_3D_W];
+  // Render in 8-line internal SRAM strips (12.8 KB on stack, safe for dual-core!)
+  // at full native 800x480 resolution.
+  static constexpr int STRIP_H = 8;
+  uint16_t stripBuf[STRIP_H * SLOT_W];
 
-  for (int y0 = 0; y0 < SLOT_3D_H; y0 += STRIP_H) {
-    memcpy(stripBuf, gInternalsBg + y0 * SLOT_3D_W, sizeof(uint16_t) * STRIP_H * SLOT_3D_W);
+  for (int y0 = yBegin; y0 < yEndBand; y0 += STRIP_H) {
+    int curH = std::min(STRIP_H, yEndBand - y0);
+    memcpy(stripBuf, gInternalsBg + y0 * SLOT_W, sizeof(uint16_t) * curH * SLOT_W);
 
     for (int rIdx = 0; rIdx < SLOT_REELS; rIdx++) {
       const ReelLutBox &box = REEL_LUTS[rIdx];
       int yStart = std::max(y0, (int)box.y0);
-      int yEnd = std::min(y0 + STRIP_H, (int)(box.y0 + box.h));
+      int yEnd = std::min(y0 + curH, (int)(box.y0 + box.h));
       if (yStart >= yEnd) continue;
 
       const uint16_t rx = rotX_u16[rIdx];
@@ -221,7 +225,7 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
       for (int y = yStart; y < yEnd; y++) {
         const ReelRowSpan &sp = spans[y - box.y0];
         if (sp.w == 0) continue;
-        uint16_t *dst = stripBuf + (y - y0) * SLOT_3D_W + sp.x0;
+        uint16_t *dst = stripBuf + (y - y0) * SLOT_W + sp.x0;
         const ReelLutPixel *src = lut + sp.offset;
 
         for (int i = 0; i < sp.w; i++) {
@@ -244,8 +248,10 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
             b = ((bb * light5 * 23) >> 9) + spec + ((bb * icB * 90) >> 16);
           } else {
             const uint8_t slot = (uint8_t)((v_u16 >> 12) & 15);
-            const uint8_t v_tile = (uint8_t)((v_u16 >> 6) & 63);
-            const uint16_t tex = gTiles[strip[slot]][((uint16_t)v_tile << 7) | (p.u_rim & 0x7F)];
+            const uint8_t v_tile = (uint8_t)((v_u16 >> 5) & 127);
+            const uint8_t icon = strip[slot];
+            const uint8_t pidx = gTileIdxs[icon][((uint16_t)v_tile << 7) | (p.u_rim & 0x7F)];
+            const uint16_t tex = gTilePals[icon][pidx];
             int tr, tg, tb;
             unpack565(tex, tr, tg, tb);
             const int mul = light5 * 23;
@@ -259,9 +265,9 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
     }
 
     // Additive Blender light-leak mask (4 pixels at a time in SRAM)
-    const uint8_t *lm = gLightMask + y0 * SLOT_3D_W;
+    const uint8_t *lm = gLightMask + y0 * SLOT_W;
     const uint32_t *m32 = (const uint32_t *)lm;
-    const int n4 = (STRIP_H * SLOT_3D_W) / 4;
+    const int n4 = (curH * SLOT_W) / 4;
     for (int i4 = 0; i4 < n4; i4++) {
       if (m32[i4] == 0) continue;
       int base = i4 * 4;
@@ -277,19 +283,11 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
       }
     }
 
-    // Fast 32-bit 2x2 expand into native 800x480 fb
-    for (int sy = 0; sy < STRIP_H; sy++) {
-      const uint16_t *srow = stripBuf + sy * SLOT_3D_W;
-      uint32_t *drow0 = (uint32_t *)(fb + ((y0 + sy) * 2) * SLOT_W);
-      uint32_t *drow1 = (uint32_t *)(fb + ((y0 + sy) * 2 + 1) * SLOT_W);
-      for (int sx = 0; sx < SLOT_3D_W; sx++) {
-        uint32_t px = srow[sx];
-        uint32_t pair = px | (px << 16);
-        drow0[sx] = pair;
-        drow1[sx] = pair;
-      }
-    }
+    memcpy(fb + y0 * SLOT_W, stripBuf, sizeof(uint16_t) * curH * SLOT_W);
   }
+}
+
+void slotRenderHud(const SlotRenderState &st, uint16_t *fb) {
 
   // 5) HUD & typography overlays (JetBrains Mono)
   if (st.showIdlePrompt) {
@@ -354,4 +352,9 @@ void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
       drawText(fb, JB_BOLD_16, (SLOT_W - sw) / 2, by + 39, st.lootSub, 255, 236, 168, false);
     }
   }
+}
+
+void slotRenderFrame(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs) {
+  slotRenderBand(st, fb, nowMs, 0, SLOT_H);
+  slotRenderHud(st, fb);
 }

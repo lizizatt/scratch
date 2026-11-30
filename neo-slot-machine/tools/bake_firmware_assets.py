@@ -20,8 +20,8 @@ OUT_DIR = ROOT / "src" / "generated"
 OUT_PATH = OUT_DIR / "slot_assets.h"
 
 W, H = 800, 480
-W3D, H3D = 400, 240
-TEX_W, TEX_H = 128, 64
+W3D, H3D = 800, 480
+TEX_W, TEX_H = 256, 128
 ICON_NAMES = ["helix", "reboot", "endline", "neotropolis", "resistance"]
 
 # Exact 3D camera & cylinder geometry from mockups/slot_machine_mockup.html
@@ -94,7 +94,7 @@ def render_card_slot_tile(icon_name):
     draw.rectangle([0, TEX_H - 2, TEX_W - 1, TEX_H - 1], fill=(0, 0, 0, 224))
 
     # 2) Dark recessed groove + gold & blue-twined filigree border
-    padX, padY = 6, 3
+    padX, padY = 11, 5
     draw.rectangle([padX - 1, padY - 1, TEX_W - padX, TEX_H - padY], fill=(4, 6, 8, 255))
 
     trim_stops = [
@@ -127,8 +127,8 @@ def render_card_slot_tile(icon_name):
         draw.rectangle([fx, fy, fx + 2, fy + 2], fill=hex_rgb("#38b6ff") + (255,))
 
     # 3) Inner recessed shiny piano-black card well
-    wellX, wellY = padX + 2, padY + 2
-    wellW, wellH = TEX_W - 2 * wellX, TEX_H - 2 * (padY + 2)
+    wellX, wellY = padX + 3, padY + 3
+    wellW, wellH = TEX_W - 2 * wellX, TEX_H - 2 * (padY + 3)
     well_stops = [
         (0.00, hex_rgb("#020305")),
         (0.18, hex_rgb("#070b11")),
@@ -159,20 +159,22 @@ def render_card_slot_tile(icon_name):
     draw.rectangle([wellX, wellY + wellH - 1, wellX + wellW - 1, wellY + wellH - 1], fill=(255, 255, 255, 20))
 
     # 4) Chrome & gold-tipped retaining clips
-    clipY, clipH = TEX_H // 2 - 6, 12
+    clipY, clipH = TEX_H // 2 - 12, 24
     for side in (0, 1):
-        cx = 2 if side == 0 else TEX_W - 8
-        draw.rectangle([cx - 1, clipY - 1, cx + 6, clipY + clipH], fill=(8, 11, 15, 255))
-        draw.rectangle([cx, clipY, cx + 5, clipY + clipH - 1], fill=(108, 120, 136, 255))
-        gx = cx + 5 if side == 0 else cx
-        draw.rectangle([gx, clipY + 2, gx, clipY + clipH - 3], fill=(201, 150, 44, 255))
+        cx = 3 if side == 0 else TEX_W - 16
+        draw.rectangle([cx - 1, clipY - 1, cx + 12, clipY + clipH], fill=(8, 11, 15, 255))
+        draw.rectangle([cx, clipY, cx + 11, clipY + clipH - 1], fill=(108, 120, 136, 255))
+        gx = cx + 10 if side == 0 else cx
+        draw.rectangle([gx, clipY + 4, gx + 1, clipY + clipH - 5], fill=(201, 150, 44, 255))
 
     # Corner rivets
-    for rx, ry in [(3, 3), (TEX_W - 3, 3), (3, TEX_H - 3), (TEX_W - 3, TEX_H - 3)]:
-        draw.ellipse([rx - 1, ry - 1, rx + 1, ry + 1], fill=(138, 150, 166, 255))
+    for rx, ry in [(6, 5), (TEX_W - 6, 5), (6, TEX_H - 5), (TEX_W - 6, TEX_H - 5)]:
+        draw.ellipse([rx - 3, ry - 3, rx + 3, ry + 3], fill=(16, 21, 28, 255))
+        draw.ellipse([rx - 2, ry - 2, rx + 2, ry + 2], fill=(138, 150, 166, 255))
+        draw.rectangle([rx - 1, ry, rx + 1, ry], fill=(34, 41, 51, 255))
 
     # 5) Centered icon artwork
-    icon_w, icon_h = 97, 57
+    icon_w, icon_h = 194, 114
     ix, iy = (TEX_W - icon_w) // 2, (TEX_H - icon_h) // 2
     icon_img = Image.open(ROOT / "assets" / "icons" / f"{icon_name}.png").convert("RGBA")
     icon_img = icon_img.resize((icon_w, icon_h), Image.Resampling.LANCZOS)
@@ -239,12 +241,13 @@ def render_card_slot_tile(icon_name):
 
     img.alpha_composite(icon_img, (ix, iy))
 
-    # Bake subtle front-lit emboss relief into the RGB565 tile so icons keep
-    # their crisp 3D embossed bevel without per-pixel neighbor reads on ESP32.
+    # Bake subtle front-lit emboss relief, resize to 128x128, and quantize to 256 colors
+    # so all 5 tiles fit in 80 KB of 0-wait-state internal SRAM on ESP32-S3.
     rgb = img.convert("RGB")
     rp = rgb.load()
     lum = [[(rp[x, y][0] * 0.3 + rp[x, y][1] * 0.59 + rp[x, y][2] * 0.11) / 255.0 for x in range(TEX_W)] for y in range(TEX_H)]
-    out = []
+    emb_img = Image.new("RGB", (TEX_W, TEX_H))
+    ep = emb_img.load()
     for y in range(TEX_H):
         ym = max(0, y - 1)
         yp = min(TEX_H - 1, y + 1)
@@ -255,11 +258,14 @@ def render_card_slot_tile(icon_name):
             dy = (lum[ym][x] - lum[yp][x]) * 0.8
             emb = max(0.84, min(1.12, 1.0 + dx * -0.15 + dy * 0.18))
             r, g, b = rp[x, y]
-            r = min(255, int(r * emb))
-            g = min(255, int(g * emb))
-            b = min(255, int(b * emb))
-            out.append(rgb888_to_rgb565(r, g, b))
-    return out
+            ep[x, y] = (min(255, int(r * emb)), min(255, int(g * emb)), min(255, int(b * emb)))
+
+    small = emb_img.resize((128, 128), Image.Resampling.LANCZOS)
+    q = small.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+    raw_pal = q.getpalette()[: 256 * 3]
+    pal565 = [rgb888_to_rgb565(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]) for i in range(256)]
+    idx_bytes = list(q.tobytes())
+    return pal565, idx_bytes
 
 
 def ray_intersect_cylinder(ox, oy, oz, dx, dy, dz, cx):
@@ -489,10 +495,13 @@ def main():
         sin_lut = [int(round((math.sin(i / 256.0 * 2.0 * math.pi) * 0.5 + 0.5) * 255.0)) for i in range(256)]
         write_u8_array(f, "SLOT_SIN_LUT", sin_lut)
 
-        for idx, tile in enumerate(tiles):
-            write_u16_array(f, f"SLOT_TILE_{idx}", tile)
-        f.write("static const uint16_t * const SLOT_TILES[SLOT_ICON_COUNT] = {\n")
-        f.write("  " + ", ".join(f"SLOT_TILE_{i}" for i in range(len(tiles))) + "\n};\n\n")
+        for idx, (pal, idxs) in enumerate(tiles):
+            write_u16_array(f, f"SLOT_TILE_PAL_{idx}", pal)
+            write_u8_array(f, f"SLOT_TILE_IDX_{idx}", idxs)
+        f.write("static const uint16_t * const SLOT_TILE_PALS[SLOT_ICON_COUNT] = {\n")
+        f.write("  " + ", ".join(f"SLOT_TILE_PAL_{i}" for i in range(len(tiles))) + "\n};\n\n")
+        f.write("static const uint8_t * const SLOT_TILE_IDXS[SLOT_ICON_COUNT] = {\n")
+        f.write("  " + ", ".join(f"SLOT_TILE_IDX_{i}" for i in range(len(tiles))) + "\n};\n\n")
 
         write_u16_array(f, "SLOT_INTERNALS_BG", internals_565)
         write_u8_array(f, "SLOT_LIGHT_MASK", mask_u8)
