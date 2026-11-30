@@ -20,6 +20,7 @@ OUT_DIR = ROOT / "src" / "generated"
 OUT_PATH = OUT_DIR / "slot_assets.h"
 
 W, H = 800, 480
+W3D, H3D = 400, 240
 TEX_W, TEX_H = 128, 64
 ICON_NAMES = ["helix", "reboot", "endline", "neotropolis", "resistance"]
 
@@ -317,21 +318,21 @@ def ray_intersect_cylinder(ox, oy, oz, dx, dy, dz, cx):
 
 
 def build_reel_luts():
-    """Precompute tight bounding box + exact ray-cylinder shading LUT per reel."""
+    """Precompute tight bounding box + exact ray-cylinder shading LUT per reel at W3D x H3D."""
     lx, ly, lz = -0.15, 0.18, 1.0
     ll = math.sqrt(lx * lx + ly * ly + lz * lz)
     lx, ly, lz = lx / ll, ly / ll, lz / ll
 
     luts = []
     for r_idx, cx in enumerate(REEL_X_OFFSETS):
-        min_x, min_y = W, H
+        min_x, min_y = W3D, H3D
         max_x, max_y = -1, -1
         hits = {}
-        for py in range(H):
-            ndc_y = 1.0 - 2.0 * (py + 0.5) / H
+        for py in range(H3D):
+            ndc_y = 1.0 - 2.0 * (py + 0.5) / H3D
             dy_dir = ndc_y * TAN_HALF_Y
-            for px in range(W):
-                ndc_x = 2.0 * (px + 0.5) / W - 1.0
+            for px in range(W3D):
+                ndc_x = 2.0 * (px + 0.5) / W3D - 1.0
                 dx_dir = ndc_x * TAN_HALF_Y * ASPECT
                 dz_dir = -1.0
                 dl = math.sqrt(dx_dir * dx_dir + dy_dir * dy_dir + dz_dir * dz_dir)
@@ -447,19 +448,19 @@ def main():
     print("Baking 5 card-slot tiles...")
     tiles = [render_card_slot_tile(name) for name in ICON_NAMES]
 
-    print("Loading 800x480 Blender internals + light mask...")
-    internals_img = Image.open(ROOT / "blender" / "render_internals.png").convert("RGB").resize((W, H))
+    print("Loading 400x240 Blender internals + light mask...")
+    internals_img = Image.open(ROOT / "blender" / "render_internals.png").convert("RGB").resize((W3D, H3D), Image.Resampling.LANCZOS)
     ip = internals_img.load()
     internals_565 = []
-    for y in range(H):
-        for x in range(W):
+    for y in range(H3D):
+        for x in range(W3D):
             r, g, b = ip[x, y]
             # Match FS_SRC uLayerMode==1: bg * 0.72
             internals_565.append(rgb888_to_rgb565(int(r * 0.72), int(g * 0.72), int(b * 0.72)))
 
-    mask_img = Image.open(ROOT / "blender" / "render_light_mask.png").convert("L").resize((W, H))
+    mask_img = Image.open(ROOT / "blender" / "render_light_mask.png").convert("L").resize((W3D, H3D), Image.Resampling.LANCZOS)
     mp = mask_img.load()
-    mask_u8 = [0 if mp[x, y] < 8 else mp[x, y] for y in range(H) for x in range(W)]
+    mask_u8 = [0 if mp[x, y] < 8 else mp[x, y] for y in range(H3D) for x in range(W3D)]
 
     print("Building 3D cylinder LUTs...")
     luts = build_reel_luts()
@@ -478,6 +479,8 @@ def main():
         f.write("#include <stdint.h>\n\n")
         f.write(f"#define SLOT_SCREEN_W {W}\n")
         f.write(f"#define SLOT_SCREEN_H {H}\n")
+        f.write(f"#define SLOT_3D_W {W3D}\n")
+        f.write(f"#define SLOT_3D_H {H3D}\n")
         f.write(f"#define SLOT_TILE_W {TEX_W}\n")
         f.write(f"#define SLOT_TILE_H {TEX_H}\n")
         f.write(f"#define SLOT_ICON_COUNT {len(ICON_NAMES)}\n\n")
