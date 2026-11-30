@@ -282,6 +282,7 @@ void setup() {
   sceneAdsOk = ads.begin(ADS1115_ADDR, &Wire);
   if (sceneAdsOk) ads.setGain(GAIN_ONE);
 
+#if ARDUINO_USB_CDC_ON_BOOT
   Wire1.begin(PIN_NFC_SDA, PIN_NFC_SCL, 100000);
   nfc.begin();
   uint32_t ver = nfc.getFirmwareVersion();
@@ -292,6 +293,12 @@ void setup() {
   } else {
     Serial.println("PN532 not found (check I2C DIP switches + wiring)");
   }
+#else
+  // UART0 (GPIO43/44) is used for Serial over the CH343P UART USB-C port,
+  // so don't reassign GPIO43/44 to Wire1.
+  sceneNfcOk = false;
+  Serial.println("UART0 mode: PN532 on GPIO43/44 disabled; use serial TAP [name] [corp]");
+#endif
   Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
 
   gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
@@ -423,6 +430,21 @@ static void pollVirtualJoystick() {
     } else if (line == "FORCE_SECONDARY") {
       gSlotGame.forceSpin(ICON_RESISTANCE, millis());
       Serial.println("FORCE_SECONDARY");
+    } else if (line.startsWith("TAP")) {
+      BandInfo band;
+      memset(&band, 0, sizeof(band));
+      band.uid[0] = 0x8B; band.uid[1] = 0x43; band.uid[2] = 0x5C; band.uid[3] = 0x07;
+      band.uidLen = 4;
+      char nbuf[24] = "AURORA", cbuf[24] = "reboot";
+      sscanf(line.c_str(), "TAP %23s %23s", nbuf, cbuf);
+      for (size_t i = 0; nbuf[i] && i + 1 < sizeof(band.name); i++) {
+        band.name[i] = (char)toupper((unsigned char)nbuf[i]);
+        band.name[i + 1] = 0;
+      }
+      band.corp = normalizeCorpText(cbuf);
+      band.dmeValid = true;
+      Serial.printf("SIM_TAP name=%s corp=%d\n", band.name, (int)band.corp);
+      gSlotGame.onBandTapped(band, nullptr, millis());
     }
     line = "";
   }
