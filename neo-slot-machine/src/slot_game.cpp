@@ -81,10 +81,7 @@ bool readBandFromTag(ITag *tag, const uint8_t *uid, uint8_t uidLen, BandInfo &ou
     char tmp[20];
     cleanAscii(blk, tmp, sizeof(tmp));
     if (tmp[0]) {
-      for (size_t i = 0; tmp[i] && i + 1 < sizeof(out.name); i++) {
-        out.name[i] = (char)toupper((unsigned char)tmp[i]);
-        out.name[i + 1] = 0;
-      }
+      snprintf(out.name, sizeof(out.name), "%s", tmp);
     }
   }
 
@@ -192,7 +189,11 @@ void SlotGame::setAppState(SlotAppState next, uint32_t nowMs) {
 
 void SlotGame::updateHud() {
   if (!hasBand_) return;
-  snprintf(rs_.playerName, sizeof(rs_.playerName), "%s", currentBand_.name);
+  size_t i = 0;
+  for (; currentBand_.name[i] && i + 1 < sizeof(rs_.playerName); i++) {
+    rs_.playerName[i] = (char)toupper((unsigned char)currentBand_.name[i]);
+  }
+  rs_.playerName[i] = 0;
   rs_.nameColor565 = corpColor565(currentBand_.corp);
   rs_.bankPoints = (int32_t)currentBand_.bankPoints;
   rs_.luckyRolls = (int32_t)(currentBand_.luckySpins + potLucky_);

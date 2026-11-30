@@ -448,10 +448,10 @@ struct MockBandEntry {
 };
 
 static MockBandEntry gMockBands[5] = {
-  {"alice",   {0xA1, 0x01, 0x00, 0x01}, "ALICE", CORP_HELIX,   0, 0},
-  {"bram",    {0xB2, 0x02, 0x00, 0x02}, "BRAM",  CORP_REBOOT,  0, 0},
-  {"cass",    {0xC3, 0x03, 0x00, 0x03}, "CASS",  CORP_ENDLINE, 0, 0},
-  {"drift",   {0xD4, 0x04, 0x00, 0x04}, "DRIFT", CORP_NONE,    0, 0},
+  {"alice",   {0xA1, 0x01, 0x00, 0x01}, "Alice", CORP_HELIX,   0, 0},
+  {"bram",    {0xB2, 0x02, 0x00, 0x02}, "Bram",  CORP_REBOOT,  0, 0},
+  {"cass",    {0xC3, 0x03, 0x00, 0x03}, "Cass",  CORP_ENDLINE, 0, 0},
+  {"drift",   {0xD4, 0x04, 0x00, 0x04}, "Drift", CORP_NONE,    0, 0},
   {"unknown", {0xE5, 0x05, 0x00, 0x05}, "???",   CORP_NONE,    0, 0},
 };
 
@@ -552,12 +552,9 @@ static void pollVirtualJoystick() {
       memset(&band, 0, sizeof(band));
       band.uid[0] = 0x8B; band.uid[1] = 0x43; band.uid[2] = 0x5C; band.uid[3] = 0x07;
       band.uidLen = 4;
-      char nbuf[24] = "AURORA", cbuf[24] = "reboot";
+      char nbuf[24] = "Aurora", cbuf[24] = "reboot";
       sscanf(line.c_str(), "TAP %23s %23s", nbuf, cbuf);
-      for (size_t i = 0; nbuf[i] && i + 1 < sizeof(band.name); i++) {
-        band.name[i] = (char)toupper((unsigned char)nbuf[i]);
-        band.name[i + 1] = 0;
-      }
+      snprintf(band.name, sizeof(band.name), "%s", nbuf);
       band.corp = normalizeCorpText(cbuf);
       band.dmeValid = true;
       Serial.printf("SIM_TAP name=%s corp=%d\n", band.name, (int)band.corp);

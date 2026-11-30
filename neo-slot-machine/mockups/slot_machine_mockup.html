@@ -363,7 +363,7 @@ function bandCorpColor(band) {
   return (band && band.corp && CORP_COLORS[band.corp]) || "#ffffff";
 }
 function bandDisplayName(band) {
-  return (band.name || "???!").toUpperCase();
+  return band.name || "???!";
 }
 
 const canvas = document.getElementById("reels");
@@ -1269,7 +1269,7 @@ function updateScoreTab() {
   if (!currentBand) return;
   const bs = getBandState(currentBand.id);
   const lucky = bs.luckySpins + sessionPot.luckySpins; // banked + earned-this-session, both usable right now
-  scoreTabNameEl.textContent = bandDisplayName(currentBand);
+  scoreTabNameEl.textContent = bandDisplayName(currentBand).toUpperCase();
   scoreTabNameEl.style.color = bandCorpColor(currentBand);
   scoreTabPointsEl.textContent = `BANK: ${bs.points}`; // persisted balance only -- this session's pot is shown separately until it's committed
   scoreTabLuckyEl.textContent = `LUCKY ROLLS: ${lucky}`;
