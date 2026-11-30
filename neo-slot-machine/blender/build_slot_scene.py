@@ -350,11 +350,7 @@ def main():
     bpy.context.scene.render.filepath = beauty_path
     bpy.ops.render.render(write_still=True)
 
-    # Switch to 480x340 for mockup-matched passes
-    bpy.context.scene.render.resolution_x = 480
-    bpy.context.scene.render.resolution_y = 340
-
-    # Pass 2: Static internal light-leak mask (front key off, drum faces matte black)
+    # Pass 2: Static internal light-leak mask (800x480; front key off, drum faces matte black)
     key_light.hide_render = True
     for lo in inner_lights:
         lo.data.color = (1.0, 1.0, 1.0)
