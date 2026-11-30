@@ -267,7 +267,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
   }
 
   if (st.showIdlePrompt) {
-    const char *msg = "Tap NeoBand to Login";
+    const char *msg = "TAP NEOBAND TO LOGIN";
     int tw = measureText(JB_BOLD_24, msg);
     int tx = (SLOT_W - tw) / 2;
     int ty = (SLOT_H - JB_BOLD_24.lineH * 2) / 2 - (st.idleSubtext[0] ? 12 : 0);
