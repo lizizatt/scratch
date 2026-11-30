@@ -1,0 +1,590 @@
+#include "slot_game.h"
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+static constexpr int BLK_NAME = 240;         // S39:0 Username
+static constexpr int BLK_REGISTRATION = 242; // S39:2 Registration (legacy corp fallback)
+static constexpr int BLK_ALLEGIANCE = 243;   // S39:3 Allegiance Affiliation (documented corp)
+static constexpr int BLK_DAME_STATE = 252;   // S39:12 User Field 13 (claimed slot state)
+
+static uint16_t make565(uint8_t r, uint8_t g, uint8_t b) {
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+uint16_t corpColor565(SlotCorp c) {
+  switch (c) {
+    case CORP_HELIX:   return make565(0xFF, 0xBA, 0x01); // #ffba01
+    case CORP_REBOOT:  return make565(0x02, 0xC2, 0x94); // #02c294
+    case CORP_ENDLINE: return make565(0xEF, 0x33, 0x33); // #ef3333
+    default:           return 0xFFFF;                    // #ffffff
+  }
+}
+
+static void cleanAscii(const uint8_t in[16], char *out, size_t outSz) {
+  size_t len = 0;
+  for (size_t i = 0; i < 16 && len + 1 < outSz; i++) {
+    uint8_t c = in[i];
+    if (c == 0) break;
+    if (c >= 32 && c < 127) out[len++] = (char)c;
+  }
+  while (len > 0 && out[len - 1] == ' ') len--;
+  out[len] = 0;
+}
+
+static void trimLower(const char *in, char *out, size_t outSz) {
+  while (*in && isspace((unsigned char)*in)) in++;
+  size_t len = 0;
+  while (*in && len + 1 < outSz) out[len++] = (char)tolower((unsigned char)*in++);
+  while (len > 0 && isspace((unsigned char)out[len - 1])) len--;
+  out[len] = 0;
+}
+
+SlotCorp normalizeCorpText(const char *raw) {
+  if (!raw || !raw[0]) return CORP_NONE;
+  char buf[32];
+  trimLower(raw, buf, sizeof(buf));
+  if (strcmp(buf, "helix") == 0) return CORP_HELIX;
+  if (strcmp(buf, "endline") == 0) return CORP_ENDLINE;
+  if (strcmp(buf, "reboot") == 0 || strcmp(buf, "the resistance") == 0 || strcmp(buf, "resistance") == 0) {
+    return CORP_REBOOT;
+  }
+  return CORP_NONE;
+}
+
+static SlotIcon corpToIcon(SlotCorp c) {
+  switch (c) {
+    case CORP_HELIX:   return ICON_HELIX;
+    case CORP_REBOOT:  return ICON_REBOOT;
+    case CORP_ENDLINE: return ICON_ENDLINE;
+    default:           return ICON_HELIX;
+  }
+}
+
+static uint32_t dameChecksum(uint32_t pts, uint32_t lucky) {
+  return (pts ^ (lucky * 0x9E3779B9u) ^ 0x44414D45u);
+}
+
+bool readBandFromTag(ITag *tag, const uint8_t *uid, uint8_t uidLen, BandInfo &out) {
+  memset(&out, 0, sizeof(out));
+  uint8_t ulen = uidLen > 7 ? 7 : uidLen;
+  memcpy(out.uid, uid, ulen);
+  out.uidLen = ulen;
+  snprintf(out.name, sizeof(out.name), "PLAYER");
+
+  if (!tag || !tag->authenticateBlock(BLK_NAME)) return false;
+
+  uint8_t blk[16];
+  if (tag->readBlock(BLK_NAME, blk)) {
+    char tmp[20];
+    cleanAscii(blk, tmp, sizeof(tmp));
+    if (tmp[0]) {
+      for (size_t i = 0; tmp[i] && i + 1 < sizeof(out.name); i++) {
+        out.name[i] = (char)toupper((unsigned char)tmp[i]);
+        out.name[i + 1] = 0;
+      }
+    }
+  }
+
+  // Documented corp field first (sector 39 block 3: Allegiance Affiliation),
+  // then legacy fallback (sector 39 block 2: Registration).
+  SlotCorp corp = CORP_NONE;
+  if (tag->readBlock(BLK_ALLEGIANCE, blk)) {
+    char tmp[20];
+    cleanAscii(blk, tmp, sizeof(tmp));
+    corp = normalizeCorpText(tmp);
+  }
+  if (corp == CORP_NONE && tag->readBlock(BLK_REGISTRATION, blk)) {
+    char tmp[20];
+    cleanAscii(blk, tmp, sizeof(tmp));
+    corp = normalizeCorpText(tmp);
+  }
+  out.corp = corp;
+
+  // Claimed slot-machine region (block 252): DAME magic guard
+  if (tag->readBlock(BLK_DAME_STATE, blk)) {
+    bool allZero = true;
+    for (int i = 0; i < 16; i++) if (blk[i] != 0) allZero = false;
+    if (allZero) {
+      out.dmeValid = true;
+    } else if (blk[0] == 'D' && blk[1] == 'A' && blk[2] == 'M' && blk[3] == 'E') {
+      uint32_t pts = (uint32_t)blk[4] | ((uint32_t)blk[5] << 8) | ((uint32_t)blk[6] << 16) | ((uint32_t)blk[7] << 24);
+      uint32_t lck = (uint32_t)blk[8] | ((uint32_t)blk[9] << 8) | ((uint32_t)blk[10] << 16) | ((uint32_t)blk[11] << 24);
+      uint32_t chk = (uint32_t)blk[12] | ((uint32_t)blk[13] << 8) | ((uint32_t)blk[14] << 16) | ((uint32_t)blk[15] << 24);
+      if (chk == dameChecksum(pts, lck)) {
+        out.bankPoints = pts;
+        out.luckySpins = lck;
+        out.dmeValid = true;
+      } else {
+        out.dmeBlocked = true;
+      }
+    } else {
+      out.dmeBlocked = true;
+    }
+  }
+  return true;
+}
+
+bool writeBandBalance(ITag *tag, uint32_t points, uint32_t luckySpins) {
+  if (!tag || !tag->authenticateBlock(BLK_DAME_STATE)) return false;
+  uint8_t cur[16];
+  if (!tag->readBlock(BLK_DAME_STATE, cur)) return false;
+  bool allZero = true;
+  for (int i = 0; i < 16; i++) if (cur[i] != 0) allZero = false;
+  bool isDame = (cur[0] == 'D' && cur[1] == 'A' && cur[2] == 'M' && cur[3] == 'E');
+  if (!allZero && !isDame) return false; // Never overwrite non-DAME data
+
+  uint8_t blk[16];
+  blk[0] = 'D'; blk[1] = 'A'; blk[2] = 'M'; blk[3] = 'E';
+  blk[4] = (uint8_t)(points & 0xFF);
+  blk[5] = (uint8_t)((points >> 8) & 0xFF);
+  blk[6] = (uint8_t)((points >> 16) & 0xFF);
+  blk[7] = (uint8_t)((points >> 24) & 0xFF);
+  blk[8] = (uint8_t)(luckySpins & 0xFF);
+  blk[9] = (uint8_t)((luckySpins >> 8) & 0xFF);
+  blk[10] = (uint8_t)((luckySpins >> 16) & 0xFF);
+  blk[11] = (uint8_t)((luckySpins >> 24) & 0xFF);
+  uint32_t chk = dameChecksum(points, luckySpins);
+  blk[12] = (uint8_t)(chk & 0xFF);
+  blk[13] = (uint8_t)((chk >> 8) & 0xFF);
+  blk[14] = (uint8_t)((chk >> 16) & 0xFF);
+  blk[15] = (uint8_t)((chk >> 24) & 0xFF);
+  return tag->writeBlock(BLK_DAME_STATE, blk);
+}
+
+static float rand01() {
+  return (float)(rand() & 0x7FFF) / 32768.0f;
+}
+
+void SlotGame::init(uint32_t nowMs) {
+  srand(nowMs ^ 0x13572468u);
+  slotInitDefaultState(rs_);
+  hasBand_ = false;
+  potPoints_ = 0;
+  potLucky_ = 0;
+  unclaimedPoints_ = 0;
+  unclaimedLucky_ = 0;
+  setAppState(STATE_IDLE, nowMs);
+}
+
+void SlotGame::setAppState(SlotAppState next, uint32_t nowMs) {
+  appState_ = next;
+  rs_.showIdlePrompt = (next == STATE_IDLE);
+  rs_.showHud = (next == STATE_LOGGED_IN || next == STATE_LOGOUT_PENDING || next == STATE_RECOVERY_CHALLENGE);
+  if (next == STATE_IDLE) {
+    if (unclaimedPoints_ > 0 || unclaimedLucky_ > 0) {
+      if (unclaimedLucky_ > 0) {
+        snprintf(rs_.idleSubtext, sizeof(rs_.idleSubtext), "Unclaimed pot waiting: +%lu pts, +%lu lucky",
+                 (unsigned long)unclaimedPoints_, (unsigned long)unclaimedLucky_);
+      } else {
+        snprintf(rs_.idleSubtext, sizeof(rs_.idleSubtext), "Unclaimed pot waiting: +%lu pts",
+                 (unsigned long)unclaimedPoints_);
+      }
+    } else {
+      rs_.idleSubtext[0] = 0;
+    }
+    nextIdleSpinAtMs_ = nowMs + 30000;
+  }
+  updateHud();
+}
+
+void SlotGame::updateHud() {
+  if (!hasBand_) return;
+  snprintf(rs_.playerName, sizeof(rs_.playerName), "%s", currentBand_.name);
+  rs_.nameColor565 = corpColor565(currentBand_.corp);
+  rs_.bankPoints = (int32_t)currentBand_.bankPoints;
+  rs_.luckyRolls = (int32_t)(currentBand_.luckySpins + potLucky_);
+  rs_.potPoints = (int32_t)potPoints_;
+}
+
+void SlotGame::showNotify(const char *msg, bool italic, uint16_t color565, bool persistent, uint32_t nowMs, uint32_t durMs) {
+  snprintf(rs_.notifyText, sizeof(rs_.notifyText), "%s", msg);
+  rs_.notifyItalic = italic;
+  rs_.notifyColor565 = color565;
+  rs_.showNotify = true;
+  notifyPersistent_ = persistent;
+  notifyUntilMs_ = persistent ? 0 : (nowMs + durMs);
+}
+
+void SlotGame::showLoot(const char *mainText, const char *subText, uint32_t nowMs) {
+  snprintf(rs_.lootMain, sizeof(rs_.lootMain), "%s", mainText);
+  snprintf(rs_.lootSub, sizeof(rs_.lootSub), "%s", subText ? subText : "");
+  rs_.showLoot = true;
+  lootUntilMs_ = nowMs + 2200;
+}
+
+void SlotGame::performDecorativeSpin(uint32_t nowMs) {
+  if (anySpinning_) return;
+  anySpinning_ = true;
+  decorativeSpin_ = true;
+  rs_.winFlash = 0.0f;
+  static const uint8_t corps[3] = {ICON_HELIX, ICON_REBOOT, ICON_ENDLINE};
+  uint8_t icon = corps[rand() % 3];
+  for (int i = 0; i < SLOT_REELS; i++) {
+    chosenStop_[i] = icon;
+    reelSpinning_[i] = true;
+    reelHasTarget_[i] = false;
+    reelStoppedEvt_[i] = false;
+    reelVel_[i] = 14.0f + rand01() * 2.0f;
+    stopAtMs_[i] = nowMs + 900 + i * 650;
+  }
+  spinDoneAtMs_ = nowMs + 900 + (SLOT_REELS - 1) * 650 + 700;
+}
+
+void SlotGame::performSingleReelSpin(uint32_t nowMs) {
+  if (anySpinning_) return;
+  anySpinning_ = true;
+  decorativeSpin_ = true;
+  int rIdx = rand() % SLOT_REELS;
+  if (rIdx == lastSingleReel_) rIdx = (rIdx + 1) % SLOT_REELS;
+  lastSingleReel_ = rIdx;
+  for (int i = 0; i < SLOT_REELS; i++) {
+    reelSpinning_[i] = false;
+    reelHasTarget_[i] = false;
+    reelStoppedEvt_[i] = true;
+  }
+  reelHasTarget_[rIdx] = true;
+  reelTarget_[rIdx] = roundf(rs_.position[rIdx]) + (float)SLOT_STRIP_LEN;
+  spinDoneAtMs_ = nowMs + 1500;
+}
+
+void SlotGame::cancelDecorativeSpin() {
+  if (!decorativeSpin_) return;
+  decorativeSpin_ = false;
+  anySpinning_ = false;
+  for (int i = 0; i < SLOT_REELS; i++) {
+    reelSpinning_[i] = false;
+    reelHasTarget_[i] = true;
+    reelTarget_[i] = roundf(rs_.position[i]);
+    reelStoppedEvt_[i] = true;
+  }
+}
+
+void SlotGame::performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs) {
+  if (anySpinning_ || !hasBand_) return;
+  anySpinning_ = true;
+  decorativeSpin_ = false;
+  rs_.winFlash = 0.0f;
+  spinUsedLucky_ = (currentBand_.luckySpins + potLucky_) > 0;
+
+  if (forcedIcon) {
+    for (int i = 0; i < SLOT_REELS; i++) chosenStop_[i] = (uint8_t)*forcedIcon;
+  } else {
+    float r = rand01();
+    bool major = false, secondary = false, corpWin = false;
+    if (spinUsedLucky_) {
+      if (r < 1.0f / 25.0f) major = true;
+      else if (r < 1.0f / 25.0f + 1.0f / 5.0f) secondary = true;
+      else corpWin = true;
+    } else {
+      if (r < 1.0f / 250.0f) major = true;
+      else if (r < 1.0f / 250.0f + 1.0f / 50.0f) secondary = true;
+      else if (r < 1.0f / 250.0f + 1.0f / 50.0f + 1.0f / 10.0f) corpWin = true;
+    }
+
+    if (major) {
+      chosenStop_[0] = chosenStop_[1] = chosenStop_[2] = ICON_NEOTROPOLIS;
+    } else if (secondary) {
+      chosenStop_[0] = chosenStop_[1] = chosenStop_[2] = ICON_RESISTANCE;
+    } else if (corpWin) {
+      static const uint8_t corps[3] = {ICON_HELIX, ICON_REBOOT, ICON_ENDLINE};
+      uint8_t c = corps[rand() % 3];
+      chosenStop_[0] = chosenStop_[1] = chosenStop_[2] = c;
+    } else {
+      for (int i = 0; i < SLOT_REELS; i++) chosenStop_[i] = (uint8_t)(rand() % SLOT_ICON_COUNT);
+      if (chosenStop_[0] == chosenStop_[1] && chosenStop_[1] == chosenStop_[2]) {
+        chosenStop_[2] = (chosenStop_[2] + 1) % SLOT_ICON_COUNT;
+      }
+    }
+  }
+
+  for (int i = 0; i < SLOT_REELS; i++) {
+    reelSpinning_[i] = true;
+    reelHasTarget_[i] = false;
+    reelStoppedEvt_[i] = false;
+    reelVel_[i] = 14.0f + rand01() * 2.0f;
+    stopAtMs_[i] = nowMs + 900 + i * 650;
+  }
+  spinDoneAtMs_ = nowMs + 900 + (SLOT_REELS - 1) * 650 + 700;
+}
+
+void SlotGame::resolveScoredSpin(uint32_t nowMs) {
+  anySpinning_ = false;
+  if (spinUsedLucky_ && potLucky_ > 0) {
+    potLucky_ -= 1;
+  } else if (spinUsedLucky_ && currentBand_.luckySpins > 0) {
+    currentBand_.luckySpins -= 1;
+  }
+
+  bool allSame = (chosenStop_[0] == chosenStop_[1] && chosenStop_[1] == chosenStop_[2]);
+  if (allSame) {
+    uint8_t m = chosenStop_[0];
+    if (m == ICON_NEOTROPOLIS) {
+      rs_.winFlash = 1.85f;
+      winFlashDecay_ = 0.38f;
+      rs_.winStrobe = true;
+      rs_.winR = 255; rs_.winG = 211; rs_.winB = 77;
+      potPoints_ += 250;
+      potLucky_ += 3;
+      showLoot("+250", "+3 LUCKY SPINS", nowMs);
+    } else if (m == ICON_RESISTANCE) {
+      rs_.winFlash = 1.25f;
+      winFlashDecay_ = 0.52f;
+      rs_.winStrobe = true;
+      rs_.winR = 224; rs_.winG = 228; rs_.winB = 235;
+      potPoints_ += 50;
+      potLucky_ += 1;
+      showLoot("+50", "+1 LUCKY SPIN", nowMs);
+    } else {
+      bool ownCorp = (currentBand_.corp != CORP_NONE && (uint8_t)corpToIcon(currentBand_.corp) == m);
+      uint32_t pts = ownCorp ? 25 : 10;
+      rs_.winFlash = spinUsedLucky_ ? 0.58f : 0.72f;
+      winFlashDecay_ = 0.95f;
+      rs_.winStrobe = false;
+      if (spinUsedLucky_) { rs_.winR = 255; rs_.winG = 195; rs_.winB = 65; }
+      else { rs_.winR = 65; rs_.winG = 215; rs_.winB = 255; }
+      potPoints_ += pts;
+      char buf[16];
+      snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
+      showLoot(buf, ownCorp ? "(FACTION BONUS)" : "", nowMs);
+    }
+  }
+  updateHud();
+}
+
+void SlotGame::generateChallenge(bool wrongBand, uint32_t nowMs) {
+  challengeWrongBand_ = wrongBand;
+  challengeProg_ = 0;
+  for (int i = 0; i < CHALLENGE_LEN; i++) {
+    challengeSeq_[i] = (rand() & 1) ? JOY_UP : JOY_DOWN;
+  }
+  renderChallenge(nowMs);
+}
+
+void SlotGame::renderChallenge(uint32_t nowMs) {
+  char glyphs[64] = {0};
+  size_t pos = 0;
+  for (int i = 0; i < CHALLENGE_LEN && pos + 6 < sizeof(glyphs); i++) {
+    const char *sym = (challengeSeq_[i] == JOY_UP) ? "^" : "v";
+    if (i < challengeProg_) pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "OK ");
+    else if (i == challengeProg_) pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "[%s] ", sym);
+    else pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "%s ", sym);
+  }
+  char msg[128];
+  snprintf(msg, sizeof(msg), "%s  %s",
+           challengeWrongBand_ ? "Wrong NeoBand! Match to claim:" : "UNATTENDED - match:",
+           glyphs);
+  showNotify(msg, false, make565(255, 224, 130), true, nowMs);
+}
+
+void SlotGame::handleChallengeInput(JoyDir dir, uint32_t nowMs) {
+  if (dir == JOY_NONE) return;
+  if (challengeSeq_[challengeProg_] == dir) {
+    challengeProg_++;
+    if (challengeProg_ >= CHALLENGE_LEN) {
+      releaseSession(nowMs);
+    } else {
+      renderChallenge(nowMs);
+    }
+  } else {
+    showNotify("Wrong input - new sequence", false, make565(255, 130, 130), false, nowMs, 1400);
+    generateChallenge(challengeWrongBand_, nowMs);
+  }
+}
+
+void SlotGame::releaseSession(uint32_t nowMs) {
+  unclaimedPoints_ += potPoints_;
+  unclaimedLucky_ += potLucky_;
+  hasBand_ = false;
+  potPoints_ = 0;
+  potLucky_ = 0;
+  showNotify("Session released - pot up for grabs!", false, make565(255, 224, 130), false, nowMs, 2600);
+  setAppState(STATE_IDLE, nowMs);
+}
+
+void SlotGame::commitLogout(ITag *tag, uint32_t nowMs) {
+  uint32_t newBank = currentBand_.bankPoints + potPoints_;
+  uint32_t newLucky = currentBand_.luckySpins + potLucky_;
+  if (tag && !currentBand_.dmeBlocked) {
+    if (!writeBandBalance(tag, newBank, newLucky)) {
+      showNotify("NeoBand write failed!", false, make565(255, 130, 130), false, nowMs, 2600);
+      return;
+    }
+  }
+  char msg[64];
+  snprintf(msg, sizeof(msg), (rand() & 1) ? "See you next time, %s" : "Good luck out there, %s", currentBand_.name);
+  showNotify(msg, true, corpColor565(currentBand_.corp), false, nowMs, 2600);
+  hasBand_ = false;
+  potPoints_ = 0;
+  potLucky_ = 0;
+  setAppState(STATE_IDLE, nowMs);
+}
+
+void SlotGame::onJoystick(JoyDir dir, bool btnPressedEdge, uint32_t nowMs) {
+  if (anySpinning_) return;
+  if (appState_ == STATE_LOGOUT_PENDING && btnPressedEdge) {
+    setAppState(STATE_RECOVERY_CHALLENGE, nowMs);
+    generateChallenge(false, nowMs);
+    return;
+  }
+  if (appState_ == STATE_RECOVERY_CHALLENGE) {
+    handleChallengeInput(dir, nowMs);
+    return;
+  }
+  if (dir == JOY_DOWN) {
+    if (appState_ == STATE_IDLE) performDecorativeSpin(nowMs);
+    else if (appState_ == STATE_LOGGED_IN) performScoredSpin(nullptr, nowMs);
+  } else if (dir == JOY_UP && appState_ == STATE_LOGGED_IN) {
+    setAppState(STATE_LOGOUT_PENDING, nowMs);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Tap your NeoBand to save, %s", currentBand_.name);
+    showNotify(msg, false, make565(255, 224, 130), true, nowMs);
+  }
+}
+
+void SlotGame::onBandTapped(const BandInfo &band, ITag *tagForWrite, uint32_t nowMs) {
+  if (anySpinning_) {
+    if (decorativeSpin_) cancelDecorativeSpin();
+    else return;
+  }
+  if (appState_ == STATE_IDLE) {
+    currentBand_ = band;
+    hasBand_ = true;
+    potPoints_ = unclaimedPoints_;
+    potLucky_ = unclaimedLucky_;
+    bool hadUnclaimed = (unclaimedPoints_ > 0 || unclaimedLucky_ > 0);
+    unclaimedPoints_ = 0;
+    unclaimedLucky_ = 0;
+    setAppState(STATE_LOGGED_IN, nowMs);
+    char msg[64];
+    snprintf(msg, sizeof(msg), (band.bankPoints > 0) ? "Welcome back, %s" : "Hello there, %s", band.name);
+    showNotify(msg, true, corpColor565(band.corp), false, nowMs, 2600);
+    if (hadUnclaimed) {
+      char mainB[32], subB[32];
+      snprintf(mainB, sizeof(mainB), "+%lu UNCLAIMED", (unsigned long)potPoints_);
+      if (potLucky_ > 0) snprintf(subB, sizeof(subB), "+%lu LUCKY", (unsigned long)potLucky_);
+      else subB[0] = 0;
+      showLoot(mainB, subB, nowMs);
+    }
+    return;
+  }
+  if (appState_ == STATE_LOGOUT_PENDING || appState_ == STATE_RECOVERY_CHALLENGE) {
+    bool sameUid = (band.uidLen == currentBand_.uidLen) && (memcmp(band.uid, currentBand_.uid, band.uidLen) == 0);
+    if (sameUid) {
+      commitLogout(tagForWrite, nowMs);
+    } else {
+      if (appState_ == STATE_LOGOUT_PENDING) setAppState(STATE_RECOVERY_CHALLENGE, nowMs);
+      generateChallenge(true, nowMs);
+    }
+  }
+}
+
+void SlotGame::grantLucky(uint32_t n) {
+  if (!hasBand_) return;
+  potLucky_ += n;
+  updateHud();
+}
+
+void SlotGame::forceSpin(SlotIcon icon, uint32_t nowMs) {
+  if (appState_ != STATE_LOGGED_IN || anySpinning_) return;
+  performScoredSpin(&icon, nowMs);
+}
+
+void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
+  float dt = dtMs / 1000.0f;
+  if (dt > 0.05f) dt = 0.05f;
+
+  // Idle attract scheduler
+  if (appState_ == STATE_IDLE && !anySpinning_ && (int32_t)(nowMs - nextIdleSpinAtMs_) >= 0) {
+    if ((idleSpinPhase_ & 1u) == 0) performSingleReelSpin(nowMs);
+    else performDecorativeSpin(nowMs);
+    idleSpinPhase_++;
+    nextIdleSpinAtMs_ = nowMs + 30000;
+  }
+
+  // Spin stop cascade + reel physics + living tics
+  for (int i = 0; i < SLOT_REELS; i++) {
+    if (anySpinning_ && !decorativeSpin_ && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
+      reelStoppedEvt_[i] = true;
+      reelSpinning_[i] = false;
+      int32_t landIdx = (int32_t)floorf(rs_.position[i]) + 2;
+      int slot = ((landIdx % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
+      rs_.strip[i][slot] = chosenStop_[i];
+      reelHasTarget_[i] = true;
+      reelTarget_[i] = (float)landIdx;
+    } else if (anySpinning_ && decorativeSpin_ && reelSpinning_[i] && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
+      reelStoppedEvt_[i] = true;
+      reelSpinning_[i] = false;
+      int32_t landIdx = (int32_t)floorf(rs_.position[i]) + 2;
+      int slot = ((landIdx % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
+      rs_.strip[i][slot] = chosenStop_[i];
+      reelHasTarget_[i] = true;
+      reelTarget_[i] = (float)landIdx;
+    }
+
+    if (reelSpinning_[i]) {
+      rs_.position[i] += reelVel_[i] * dt;
+      rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
+      ticVel_[i] = 0.0f;
+    } else if (reelHasTarget_[i]) {
+      rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
+      ticVel_[i] = 0.0f;
+      float diff = reelTarget_[i] - rs_.position[i];
+      if (fabsf(diff) < 0.01f) {
+        rs_.position[i] = reelTarget_[i];
+        reelHasTarget_[i] = false;
+        reelVel_[i] = 0.0f;
+      } else {
+        float k = dt * 6.0f;
+        if (k > 1.0f) k = 1.0f;
+        rs_.position[i] += diff * k;
+      }
+    } else {
+      nextTicSec_[i] -= dt;
+      if (nextTicSec_[i] <= 0.0f) {
+        nextTicSec_[i] = 2.4f + rand01() * 4.5f;
+        float dir = (rand() & 1) ? 1.0f : -1.0f;
+        ticVel_[i] += dir * (0.28f + rand01() * 0.24f);
+      }
+      float acc = -36.0f * rs_.ticOffset[i] - 8.5f * ticVel_[i];
+      ticVel_[i] += acc * dt;
+      rs_.ticOffset[i] += ticVel_[i] * dt;
+      if (fabsf(rs_.ticOffset[i]) < 0.0002f && fabsf(ticVel_[i]) < 0.001f) {
+        rs_.ticOffset[i] = 0.0f;
+        ticVel_[i] = 0.0f;
+      }
+    }
+  }
+
+  if (anySpinning_ && (int32_t)(nowMs - spinDoneAtMs_) >= 0) {
+    if (decorativeSpin_) {
+      decorativeSpin_ = false;
+      anySpinning_ = false;
+    } else {
+      resolveScoredSpin(nowMs);
+    }
+  }
+
+  // Heartbeat + lucky blend + win flash decay
+  if (rs_.winFlash > 0.0f) {
+    rs_.winFlash = fmaxf(0.0f, rs_.winFlash - dt * winFlashDecay_);
+  }
+  bool luckyActive = (appState_ == STATE_LOGGED_IN) && hasBand_ && ((currentBand_.luckySpins + potLucky_) > 0);
+  float targetLucky = luckyActive ? 1.0f : 0.0f;
+  float rate = (targetLucky > rs_.luckyBlend) ? 8.0f : 1.8f;
+  float k = dt * rate;
+  if (k > 1.0f) k = 1.0f;
+  rs_.luckyBlend += (targetLucky - rs_.luckyBlend) * k;
+
+  float hbHz = 0.52f + 0.56f * rs_.luckyBlend;
+  rs_.heartbeatPhase = fmodf(rs_.heartbeatPhase + dt * hbHz, 1.0f);
+
+  if (rs_.showNotify && !notifyPersistent_ && (int32_t)(nowMs - notifyUntilMs_) >= 0) {
+    rs_.showNotify = false;
+  }
+  if (rs_.showLoot && (int32_t)(nowMs - lootUntilMs_) >= 0) {
+    rs_.showLoot = false;
+  }
+}

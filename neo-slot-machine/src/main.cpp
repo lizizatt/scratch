@@ -8,6 +8,11 @@
 #include "tag_iface.h"
 #include "scene.h"
 #include "writelib.h"
+#include "slot_renderer.h"
+#include "slot_game.h"
+
+static uint16_t *gFrameBuf = nullptr;
+static SlotGame gSlotGame;
 
 Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
     5 /* DE */, 3 /* VSYNC */, 46 /* HSYNC */, 7 /* PCLK */,
@@ -289,9 +294,17 @@ void setup() {
   }
   Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
 
-  sceneDrawStatic(&gfxAdapter, millis());
-  sceneDrawUid(&gfxAdapter, lastUid.c_str());
-  Serial.println("Hello World");
+  gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
+  gSlotGame.init(millis());
+  if (gFrameBuf) {
+    slotRenderFrame(gSlotGame.renderState(), gFrameBuf, millis());
+    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
+  } else {
+    sceneDrawStatic(&gfxAdapter, millis());
+    sceneDrawUid(&gfxAdapter, lastUid.c_str());
+  }
+  Serial.println("NeoSlot Ready");
 }
 
 static int virtX = 13200, virtY = 13200;
@@ -398,11 +411,18 @@ static void pollVirtualJoystick() {
     } else if (line == "ARM_WIPE") {
       sceneWipeArmed = true;
       Serial.println("WIPE_ARMED");
-      sceneDrawStatusLine(&gfxAdapter, millis());
     } else if (line == "DISARM_WIPE") {
       sceneWipeArmed = false;
       Serial.println("WIPE_DISARMED");
-      sceneDrawStatusLine(&gfxAdapter, millis());
+    } else if (line == "GRANT_LUCKY") {
+      gSlotGame.grantLucky(1);
+      Serial.println("GRANT_LUCKY +1");
+    } else if (line == "FORCE_JACKPOT") {
+      gSlotGame.forceSpin(ICON_NEOTROPOLIS, millis());
+      Serial.println("FORCE_JACKPOT");
+    } else if (line == "FORCE_SECONDARY") {
+      gSlotGame.forceSpin(ICON_RESISTANCE, millis());
+      Serial.println("FORCE_SECONDARY");
     }
     line = "";
   }
@@ -429,54 +449,74 @@ bool pollJoystickPressed() {
 }
 
 void loop() {
-  static uint32_t lastJoy = 0, lastSeen = 0, lastClock = 0, lastHealth = 0;
+  static uint32_t lastFrameMs = millis();
+  static uint32_t lastSeen = 0, lastHealth = 0, lastNfcPoll = 0;
+  static bool joyNeutral = true;
+  static bool prevBtn = false;
+
+  uint32_t now = millis();
+  uint32_t dt = now - lastFrameMs;
+  lastFrameMs = now;
+
   pollVirtualJoystick();
-  if (millis() - lastJoy > 60) {
-    lastJoy = millis();
-    int x, y;
-    bool pressed;
-    readJoystick(x, y, pressed);
-    sceneDrawJoy(&gfxAdapter, x, y, pressed);
-    static uint32_t lastLog = 0;
-    if (millis() - lastLog > 500) {
-      lastLog = millis();
-      Serial.printf("joy x=%d y=%d btn=%d\n", x, y, pressed);
-    }
+
+  int x, y;
+  bool pressed;
+  readJoystick(x, y, pressed);
+  bool btnEdge = pressed && !prevBtn;
+  prevBtn = pressed;
+
+  JoyDir dir = JOY_NONE;
+  if (joyNeutral) {
+    if (y < 6500) { dir = JOY_UP; joyNeutral = false; }
+    else if (y > 19900) { dir = JOY_DOWN; joyNeutral = false; }
+  } else if (y >= 8000 && y <= 18400) {
+    joyNeutral = true;
   }
-  if (millis() - lastClock > 1000) {
-    lastClock = millis();
-    sceneDrawClock(&gfxAdapter, millis());
+  if (dir != JOY_NONE || btnEdge) {
+    gSlotGame.onJoystick(dir, btnEdge, now);
   }
-  // Periodic liveness check so a scanner that stops responding mid-session
-  // (as opposed to just "no tag present", which is the normal idle state) is
-  // detected and surfaced, not silently mistaken for an empty read.
-  if (millis() - lastHealth > 3000) {
-    lastHealth = millis();
+
+  // Periodic PN532 liveness check
+  if (now - lastHealth > 3000) {
+    lastHealth = now;
     bool ok = nfc.getFirmwareVersion() != 0;
     if (ok != sceneNfcOk) {
       sceneNfcOk = ok;
       Serial.println(ok ? "SCANNER_OK" : "SCANNER_FAIL");
-      if (!ok) setError("scanner not responding");
-      sceneDrawStatic(&gfxAdapter, millis());
-      sceneDrawUid(&gfxAdapter, lastUid.c_str());
     }
   }
 
-  if (sceneNfcOk) {
+  // Poll PN532 for NeoBand tap (~12 Hz, short 25ms timeout to keep animation smooth)
+  if (sceneNfcOk && now - lastNfcPoll >= 80) {
+    lastNfcPoll = now;
     uint8_t uid[7];
     uint8_t len = 0;
-    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 30)) {
-      lastSeen = millis();
+    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 25)) {
+      lastSeen = now;
       String s = hexStr(uid, len, true);
       if (s != lastUid) {
         lastUid = s;
-        handleTapCounter(uid, len);
-        dumpTag(uid, len);
-        sceneDrawUid(&gfxAdapter, s.c_str());
+        memcpy(gCurUid, uid, len);
+        gCurUidLen = len;
+        tagAdapter.setUid(uid, len);
+        BandInfo band;
+        if (readBandFromTag(&tagAdapter, uid, len, band)) {
+          Serial.printf("NEOBAND uid=%s name=%s corp=%d bank=%lu lucky=%lu\n",
+                        hexStr(uid, len).c_str(), band.name, (int)band.corp,
+                        (unsigned long)band.bankPoints, (unsigned long)band.luckySpins);
+          gSlotGame.onBandTapped(band, &tagAdapter, now);
+        }
         lastSeen = millis();
       }
-    } else if (lastUid != "-" && millis() - lastSeen > 1500) {
+    } else if (lastUid != "-" && now - lastSeen > 1500) {
       lastUid = "-";
     }
+  }
+
+  gSlotGame.tick(now, dt);
+  if (gFrameBuf) {
+    slotRenderFrame(gSlotGame.renderState(), gFrameBuf, now);
+    hwGfx->draw16bitRGBBitmap(0, 0, gFrameBuf, SLOT_W, SLOT_H);
   }
 }

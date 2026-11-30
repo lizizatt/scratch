@@ -5,6 +5,7 @@
 #define SLOT_H 480
 #define SLOT_REELS 3
 #define SLOT_STRIP_LEN 16
+#define SLOT_ICON_COUNT 5
 
 enum SlotIcon : uint8_t {
   ICON_HELIX = 0,
