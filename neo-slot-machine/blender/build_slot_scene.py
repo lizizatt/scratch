@@ -240,9 +240,22 @@ def add_pcb_backplane(mat_pcb, mat_copper, mat_ic, mat_led):
             hdr.data.materials.append(mat_ic)
 
 
+def make_black_holdout_material(name):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    emit.inputs["Strength"].default_value = 0.0
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
 def add_housing_and_camera():
-    mat_case = make_material("Cabinet_Matte", (0.015, 0.018, 0.024), metallic=0.3, roughness=0.75)
-    # Top, bottom, left, right cabinet walls framing the 3 drums
+    mat_case = make_black_holdout_material("Cabinet_PureBlack")
+    # Top, bottom, left, right cabinet walls framing the 3 drums in pure black
     walls = [
         ("Wall_Top", (0.0, 0.2, 1.72), (5.6, 3.2, 0.25)),
         ("Wall_Bot", (0.0, 0.2, -1.72), (5.6, 3.2, 0.25)),
