@@ -362,7 +362,7 @@ function bandCorpColor(band) {
   return (band && band.corp && CORP_COLORS[band.corp]) || "#ffffff";
 }
 function bandDisplayName(band) {
-  return band.name || "???!";
+  return (band.name || "???!").toUpperCase();
 }
 
 const canvas = document.getElementById("reels");
