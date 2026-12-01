@@ -89,8 +89,8 @@ def render_card_slot_tile(icon_name):
             px[x, y] = (r, g, b, 255)
 
     draw = ImageDraw.Draw(img, "RGBA")
-    # Crisp seam between adjacent cylinder faces
-    draw.rectangle([0, 0, TEX_W - 1, 0], fill=(255, 255, 255, 51))
+    # Subtle seam between adjacent cylinder faces (avoid bright horizontal glint)
+    draw.rectangle([0, 0, TEX_W - 1, 0], fill=(140, 155, 175, 28))
     draw.rectangle([0, TEX_H - 2, TEX_W - 1, TEX_H - 1], fill=(0, 0, 0, 224))
 
     # 2) Dark recessed groove + gold & blue-twined filigree border
@@ -372,7 +372,7 @@ def build_reel_luts():
                     u_7 = max(0, min(127, int(round(u * 127.0))))
                     u_rim = u_7 | (0x80 if hit_type == 1 else 0)
                     light_5 = max(0, min(31, int(round(light * 22.0))))  # 22 = 1.0x
-                    spec_3 = max(0, min(7, int(round(spec * 12.0))))
+                    spec_3 = max(0, min(7, int(round(spec * 7.0))))
                     light_spec = light_5 | (spec_3 << 5)
                     hits[(px, py)] = (theta_u16, u_rim, light_spec)
                     min_x = min(min_x, px)

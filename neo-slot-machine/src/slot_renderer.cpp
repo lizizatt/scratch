@@ -208,10 +208,11 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
   }
 
   // Jackpot / Secondary Jackpot double concentric shockwave rings + radial spark burst
+  // (row-span clipped & integer spark LUT so there is zero FPS drop on playback)
   if (st.winStrobe && st.winFlash > 0.06f) {
     float p = 1.0f - std::min(1.0f, st.winFlash / 1.85f);
-    int rad1 = 22 + (int)(p * 205.0f); // leading ring in 400x240 space
-    int rad2 = rad1 - 28;               // trailing echo ring
+    int rad1 = 22 + (int)(p * 205.0f);
+    int rad2 = rad1 - 28;
     int alpha1 = clamp255((int)(std::min(1.0f, st.winFlash * 1.1f) * 235.0f));
     int alpha2 = (alpha1 * 150) >> 8;
     int coreR = std::min(255, (int)st.winR + 60);
@@ -219,44 +220,33 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int coreB = std::min(255, (int)st.winB + 60);
     int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
 
-    // Brief initial impact flash wash
-    if (st.winFlash > 1.20f) {
-      int washA = clamp255((int)((st.winFlash - 1.20f) * 110.0f));
+    auto drawRingArc = [&](int rad, int halfThick, int r, int g, int b, int alpha) {
+      if (rad <= halfThick) return;
+      int rIn = rad - halfThick, rOut = rad + halfThick;
+      int rIn2 = rIn * rIn, rOut2 = rOut * rOut;
       for (int py = 0; py < bufH2; py++) {
-        for (int px = 0; px < 400; px++) {
-          blendPixel2x2(buf, bufH, px, py, st.winR, st.winG, st.winB, washA);
+        int dy = (yOff2 + py) - 120;
+        if (dy < -rOut || dy > rOut) continue;
+        int dy2 = dy * dy;
+        int xOut = (int)sqrtf((float)(rOut2 - dy2));
+        int xIn = (dy2 < rIn2) ? (int)sqrtf((float)(rIn2 - dy2)) : -1;
+        for (int dx = xIn + 1; dx <= xOut; dx++) {
+          if ((unsigned)(200 + dx) < 400u) blendPixel2x2(buf, bufH, 200 + dx, py, r, g, b, alpha);
+          if (dx > 0 && (unsigned)(200 - dx) < 400u) blendPixel2x2(buf, bufH, 200 - dx, py, r, g, b, alpha);
         }
       }
-    }
+    };
+    drawRingArc(rad1, 4, coreR, coreG, coreB, alpha1);
+    if (rad2 > 4) drawRingArc(rad2, 2, st.winR, st.winG, st.winB, alpha2);
 
-    // Concentric rings (only scan rows intersecting the outer ring)
-    int rOuterMax = rad1 + 5;
-    int r1Min2 = (rad1 - 5) * (rad1 - 5), r1Max2 = (rad1 + 5) * (rad1 + 5);
-    int r2Min2 = (rad2 > 3) ? (rad2 - 3) * (rad2 - 3) : 0;
-    int r2Max2 = (rad2 > 3) ? (rad2 + 3) * (rad2 + 3) : -1;
-    for (int py = 0; py < bufH2; py++) {
-      int dy = (yOff2 + py) - 120;
-      if (dy < -rOuterMax || dy > rOuterMax) continue;
-      int dy2 = dy * dy;
-      for (int px = 0; px < 400; px++) {
-        int dx = px - 200;
-        int d2 = dx * dx + dy2;
-        if (d2 >= r1Min2 && d2 <= r1Max2) {
-          blendPixel2x2(buf, bufH, px, py, coreR, coreG, coreB, alpha1);
-        } else if (d2 >= r2Min2 && d2 <= r2Max2) {
-          blendPixel2x2(buf, bufH, px, py, st.winR, st.winG, st.winB, alpha2);
-        }
-      }
-    }
-
-    // 14 radial starburst sparks expanding outward
-    static constexpr int N_SPARKS = 14;
-    for (int s = 0; s < N_SPARKS; s++) {
-      float ang = (s * 6.2831853f) / N_SPARKS + 0.18f;
-      int dist = 16 + (int)(p * (150.0f + (s % 3) * 28.0f));
-      int sx = 200 + (int)(cosf(ang) * dist);
-      int sy = 120 + (int)(sinf(ang) * dist * 0.72f) - yOff2;
-      if ((unsigned)sx < 398 && sy >= 1 && sy < bufH2 - 1) {
+    // 12 radial starburst sparks using precomputed Q8 unit vectors (zero trig!)
+    static const int16_t kSparkCos[12] = { 252, 202,  99, -30,-152,-234,-252,-202, -99,  30, 152, 234 };
+    static const int16_t kSparkSin[12] = {  46, 158, 236, 254, 206, 104, -46,-158,-236,-254,-206,-104 };
+    for (int s = 0; s < 12; s++) {
+      int dist = 16 + (int)(p * (145.0f + (s % 3) * 28.0f));
+      int sx = 200 + ((kSparkCos[s] * dist) >> 8);
+      int sy = 120 + (((kSparkSin[s] * dist * 184) >> 16)) - yOff2;
+      if ((unsigned)sx < 398u && sy >= 1 && sy < bufH2 - 1) {
         blendPixel2x2(buf, bufH, sx, sy, 255, 255, 255, alpha1);
         blendPixel2x2(buf, bufH, sx + 1, sy, coreR, coreG, coreB, alpha2);
         blendPixel2x2(buf, bufH, sx - 1, sy, coreR, coreG, coreB, alpha2);
