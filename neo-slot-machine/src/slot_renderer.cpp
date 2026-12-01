@@ -213,13 +213,13 @@ static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, 
 static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, int yOff) {
   if (st.showIdlePrompt) {
     const char *msg = "TAP NEOBAND TO LOGIN";
-    int tw = measureText(JB_BOLD_24, msg);
+    int tw = measureText(JB_BOLD_48, msg);
     int tx = (SLOT_W - tw) / 2;
-    int ty = (SLOT_H - JB_BOLD_24.lineH * 2) / 2 - (st.idleSubtext[0] ? 12 : 0);
-    drawText(buf, bufH, yOff, JB_BOLD_24, tx, ty, msg, 155, 216, 255, true);
+    int ty = (SLOT_H - JB_BOLD_48.lineH * 2) / 2 - (st.idleSubtext[0] ? 16 : 0);
+    drawText(buf, bufH, yOff, JB_BOLD_48, tx, ty, msg, 155, 216, 255, true);
     if (st.idleSubtext[0]) {
       int sw = measureText(JB_BOLD_16, st.idleSubtext);
-      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, ty + 32, st.idleSubtext, 255, 211, 77, true);
+      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, ty + JB_BOLD_48.lineH * 2 + 8, st.idleSubtext, 255, 211, 77, true);
     }
   }
 
@@ -243,6 +243,34 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int pw = measureText(JB_BOLD_16, potBuf) + 32;
     fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
     drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 23, potBuf, 255, 211, 77, false);
+
+    // Right-edge transparent overlay hints: ▲ CASH OUT (top) & SPIN ▼ (bottom)
+    auto drawArrow2x2 = [&](int cx, int tipY, int dirY, int r, int g, int b) {
+      int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
+      int cx2 = cx >> 1, tipY2 = tipY >> 1;
+      for (int row = 0; row < 6; row++) {
+        int py = tipY2 + row * dirY - yOff2;
+        if (py < 0 || py >= bufH2) continue;
+        for (int dx = -row; dx <= row; dx++) {
+          blendPixel2x2(buf, bufH, cx2 + dx + 1, py + 1, 0, 0, 0, 200);
+          blendPixel2x2(buf, bufH, cx2 + dx, py, r, g, b, 235);
+        }
+      }
+    };
+    auto drawVerticalLabel = [&](int cx, int startY, const char *txt, int r, int g, int b) {
+      int cy = startY;
+      for (const char *p = txt; *p; p++) {
+        if (*p == ' ') { cy += 10; continue; }
+        char ch[2] = {*p, 0};
+        int cw = measureText(JB_BOLD_16, ch);
+        drawText(buf, bufH, yOff, JB_BOLD_16, cx - cw / 2, cy, ch, r, g, b, true);
+        cy += 18;
+      }
+    };
+    drawArrow2x2(776, 70, 1, 255, 211, 77);
+    drawVerticalLabel(776, 88, "CASH OUT", 255, 211, 77);
+    drawVerticalLabel(776, 360, "SPIN", 155, 216, 255);
+    drawArrow2x2(776, 448, -1, 155, 216, 255);
   }
 
   if (st.showNotify && st.notifyText[0]) {

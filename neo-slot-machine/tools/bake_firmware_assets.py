@@ -633,6 +633,7 @@ def main():
 
     print("Baking JetBrains Mono bitmap fonts...")
     fonts = [
+        bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Bold.ttf", 24, "JB_BOLD_48"),
         bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Bold.ttf", 13, "JB_BOLD_24"),
         bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Bold.ttf", 9, "JB_BOLD_16"),
         bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Italic.ttf", 13, "JB_ITALIC_15"),
