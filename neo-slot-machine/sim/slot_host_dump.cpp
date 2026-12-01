@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     st.winFxProgress = 0.25f;
     st.winFxIcon = ICON_NEOTROPOLIS;
     st.winFxScaleQ8 = 255;
-    st.winFxMajor = true;
+    st.winFxFull = true;
     st.strip[0][0] = ICON_NEOTROPOLIS;
     st.strip[1][0] = ICON_NEOTROPOLIS;
     st.strip[2][0] = ICON_NEOTROPOLIS;

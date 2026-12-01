@@ -25,8 +25,8 @@ struct SlotRenderState {
   bool winStrobe;
   float winFxProgress; // 0.0..1.0 while 3B celebration plays, < 0 when idle
   uint8_t winFxIcon;   // winning SlotIcon (0..4)
-  uint8_t winFxScaleQ8;// 255=major, 214=secondary, 153=faction, 92=trivial
-  bool winFxMajor;     // true for major/secondary strobe
+  uint8_t winFxScaleQ8;// 255=major, 214=secondary, 192=faction, 165=nonfaction
+  bool winFxFull;      // true = ring + sweeping curtains + icon bloom; false = icon bloom only
   float luckyBlend;
   float heartbeatPhase;
 

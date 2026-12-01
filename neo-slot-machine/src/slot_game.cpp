@@ -63,6 +63,15 @@ static SlotIcon corpToIcon(SlotCorp c) {
   }
 }
 
+static SlotCorp iconToCorp(uint8_t icon) {
+  switch (icon) {
+    case ICON_HELIX:   return CORP_HELIX;
+    case ICON_REBOOT:  return CORP_REBOOT;
+    case ICON_ENDLINE: return CORP_ENDLINE;
+    default:           return CORP_NONE;
+  }
+}
+
 static uint32_t dameChecksum(uint32_t pts, uint32_t lucky) {
   return (pts ^ (lucky * 0x9E3779B9u) ^ 0x44414D45u);
 }
@@ -333,7 +342,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       rs_.winFxProgress = 0.0f;
       rs_.winFxIcon = m;
       rs_.winFxScaleQ8 = 255;
-      rs_.winFxMajor = true;
+      rs_.winFxFull = true;
       rs_.winR = 255; rs_.winG = 211; rs_.winB = 77;
       potPoints_ += 250;
       potLucky_ += 3;
@@ -345,7 +354,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       rs_.winFxProgress = 0.0f;
       rs_.winFxIcon = m;
       rs_.winFxScaleQ8 = 214;
-      rs_.winFxMajor = false;
+      rs_.winFxFull = true;
       rs_.winR = 224; rs_.winG = 228; rs_.winB = 235;
       potPoints_ += 50;
       potLucky_ += 1;
@@ -353,23 +362,17 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
     } else {
       bool ownCorp = (currentBand_.corp != CORP_NONE && (uint8_t)corpToIcon(currentBand_.corp) == m);
       uint32_t pts = ownCorp ? 25 : 10;
-      rs_.winFlash = ownCorp ? 0.95f : (spinUsedLucky_ ? 0.58f : 0.72f);
+      rs_.winFlash = ownCorp ? 0.95f : 0.65f;
       winFlashDecay_ = 0.85f;
       rs_.winStrobe = false;
       rs_.winFxProgress = 0.0f;
       rs_.winFxIcon = m;
-      rs_.winFxScaleQ8 = ownCorp ? 192 : 115;
-      rs_.winFxMajor = false;
-      if (ownCorp) {
-        uint16_t cc = corpColor565(currentBand_.corp);
-        rs_.winR = ((cc >> 8) & 0xF8); rs_.winR |= rs_.winR >> 5;
-        rs_.winG = ((cc >> 3) & 0xFC); rs_.winG |= rs_.winG >> 6;
-        rs_.winB = ((cc << 3) & 0xF8); rs_.winB |= rs_.winB >> 5;
-      } else if (spinUsedLucky_) {
-        rs_.winR = 255; rs_.winG = 195; rs_.winB = 65;
-      } else {
-        rs_.winR = 65; rs_.winG = 215; rs_.winB = 255;
-      }
+      rs_.winFxScaleQ8 = ownCorp ? 192 : 165;
+      rs_.winFxFull = ownCorp;
+      uint16_t cc = corpColor565(iconToCorp(m));
+      rs_.winR = ((cc >> 8) & 0xF8); rs_.winR |= rs_.winR >> 5;
+      rs_.winG = ((cc >> 3) & 0xFC); rs_.winG |= rs_.winG >> 6;
+      rs_.winB = ((cc << 3) & 0xF8); rs_.winB |= rs_.winB >> 5;
       potPoints_ += pts;
       char buf[16];
       snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);

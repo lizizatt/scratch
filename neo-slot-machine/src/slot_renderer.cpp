@@ -449,19 +449,21 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
   int fxMidPulse = 0, fxOutPulse = 0;
   if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
     float p = st.winFxProgress;
-    int fIdx = (int)(p * SLOT_FX_FRAMES);
-    if (fIdx < 0) fIdx = 0;
-    if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
-    fxArr = gFxFrames[fIdx];
-    fxCnt = SLOT_FX_COUNTS[fIdx];
-    const uint16_t startIdx = (uint16_t)((y3dBegin >> 1) * SLOT_FX_W);
-    int lo = 0, hi = fxCnt;
-    while (lo < hi) {
-      int mid = (lo + hi) >> 1;
-      if (fxArr[mid].idx160 < startIdx) lo = mid + 1;
-      else hi = mid;
+    if (st.winFxFull) {
+      int fIdx = (int)(p * SLOT_FX_FRAMES);
+      if (fIdx < 0) fIdx = 0;
+      if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
+      fxArr = gFxFrames[fIdx];
+      fxCnt = SLOT_FX_COUNTS[fIdx];
+      const uint16_t startIdx = (uint16_t)((y3dBegin >> 1) * SLOT_FX_W);
+      int lo = 0, hi = fxCnt;
+      while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (fxArr[mid].idx160 < startIdx) lo = mid + 1;
+        else hi = mid;
+      }
+      fxCursor = lo;
     }
-    fxCursor = lo;
 
     auto reelPulseQ8 = [&](float t0, float t1) -> int {
       float lp = (p - t0) / (t1 - t0);
@@ -469,10 +471,8 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       float s = sinf(lp * 3.1415926f);
       return (int)(s * st.winFxScaleQ8);
     };
-    if (st.winFxScaleQ8 > 100) {
-      fxMidPulse = reelPulseQ8(0.04f, 0.54f);
-      fxOutPulse = reelPulseQ8(0.28f, 0.84f);
-    }
+    fxMidPulse = reelPulseQ8(0.04f, 0.54f);
+    fxOutPulse = reelPulseQ8(0.28f, 0.84f);
   }
   const int fxScale = st.winFxScaleQ8 ? st.winFxScaleQ8 : 255;
   const int coreR = (int)st.winR + (((255 - (int)st.winR) * 90) >> 8);
@@ -577,33 +577,33 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
           }
         }
       }
+    }
 
-      // Center-then-outer winning icon bloom (44x28 centered at y=96, x=64/160/256)
-      if ((fxMidPulse > 0 || fxOutPulse > 0) && st.winFxIcon < SLOT_ICON_COUNT) {
-        const uint8_t *imask = gFxIcons[st.winFxIcon];
-        static constexpr int IY0 = (SLOT_3D_H - SLOT_FX_ICON_H) / 2;
-        for (int sy = 0; sy < curH; sy++) {
-          int iy = (y0 + sy) - IY0;
-          if ((unsigned)iy >= SLOT_FX_ICON_H) continue;
-          const uint8_t *mrow = imask + iy * SLOT_FX_ICON_W;
-          auto blitIcon = [&](int cx3d, int pulseQ8) {
-            if (pulseQ8 <= 4) return;
-            int ix0 = cx3d - SLOT_FX_ICON_W / 2;
-            uint16_t *dst = strip3D + sy * SLOT_3D_W + ix0;
-            for (int ix = 0; ix < SLOT_FX_ICON_W; ix++) {
-              int a = (mrow[ix] * pulseQ8) >> 8;
-              if (a < 8) continue;
-              int br, bg, bb;
-              unpack565(dst[ix], br, bg, bb);
-              dst[ix] = pack565(br + ((fxPalR[0] * a) >> 8),
-                                bg + ((fxPalG[0] * a) >> 8),
-                                bb + ((fxPalB[0] * a) >> 8));
-            }
-          };
-          blitIcon(160, fxMidPulse);
-          blitIcon(64, fxOutPulse);
-          blitIcon(256, fxOutPulse);
-        }
+    // Center-then-outer winning icon bloom (44x28 centered at y=96, x=64/160/256)
+    if ((fxMidPulse > 0 || fxOutPulse > 0) && st.winFxIcon < SLOT_ICON_COUNT) {
+      const uint8_t *imask = gFxIcons[st.winFxIcon];
+      static constexpr int IY0 = (SLOT_3D_H - SLOT_FX_ICON_H) / 2;
+      for (int sy = 0; sy < curH; sy++) {
+        int iy = (y0 + sy) - IY0;
+        if ((unsigned)iy >= SLOT_FX_ICON_H) continue;
+        const uint8_t *mrow = imask + iy * SLOT_FX_ICON_W;
+        auto blitIcon = [&](int cx3d, int pulseQ8) {
+          if (pulseQ8 <= 4) return;
+          int ix0 = cx3d - SLOT_FX_ICON_W / 2;
+          uint16_t *dst = strip3D + sy * SLOT_3D_W + ix0;
+          for (int ix = 0; ix < SLOT_FX_ICON_W; ix++) {
+            int a = (mrow[ix] * pulseQ8) >> 8;
+            if (a < 8) continue;
+            int br, bg, bb;
+            unpack565(dst[ix], br, bg, bb);
+            dst[ix] = pack565(br + ((fxPalR[0] * a) >> 8),
+                              bg + ((fxPalG[0] * a) >> 8),
+                              bb + ((fxPalB[0] * a) >> 8));
+          }
+        };
+        blitIcon(160, fxMidPulse);
+        blitIcon(64, fxOutPulse);
+        blitIcon(256, fxOutPulse);
       }
     }
 
