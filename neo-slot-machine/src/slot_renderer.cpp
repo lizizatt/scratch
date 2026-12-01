@@ -18,6 +18,11 @@ static const uint8_t *gTileIdxs[SLOT_ICON_COUNT] = {
 };
 static const ReelLutPixel *gReelLut[3] = { REEL_LUT_0, REEL_LUT_1, REEL_LUT_2 };
 static const ReelRowSpan *gReelSpans[3] = { REEL_SPANS_0, REEL_SPANS_1, REEL_SPANS_2 };
+static const FxSparsePixel *gFxFrames[SLOT_FX_FRAMES] = {
+  SLOT_FX_FRAME_0, SLOT_FX_FRAME_1, SLOT_FX_FRAME_2, SLOT_FX_FRAME_3,
+  SLOT_FX_FRAME_4, SLOT_FX_FRAME_5, SLOT_FX_FRAME_6, SLOT_FX_FRAME_7,
+  SLOT_FX_FRAME_8, SLOT_FX_FRAME_9, SLOT_FX_FRAME_10, SLOT_FX_FRAME_11,
+};
 
 void slotInitRendererCache() {
 #ifdef ESP32
@@ -47,6 +52,9 @@ void slotInitRendererCache() {
   gReelSpans[0] = (const ReelRowSpan *)psramCopy(REEL_SPANS_0, sizeof(REEL_SPANS_0));
   gReelSpans[1] = (const ReelRowSpan *)psramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
   gReelSpans[2] = (const ReelRowSpan *)psramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
+  for (int i = 0; i < SLOT_FX_FRAMES; i++) {
+    gFxFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_FRAMES_PTR[i], sizeof(FxSparsePixel) * SLOT_FX_FRAME_COUNTS[i]);
+  }
 #endif
 }
 
@@ -203,55 +211,6 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
         blendPixel2x2(buf, bufH, 1, py, 255, 200, 55, alpha);
         blendPixel2x2(buf, bufH, 398, py, 255, 200, 55, alpha);
         blendPixel2x2(buf, bufH, 399, py, 255, 200, 55, alpha);
-      }
-    }
-  }
-
-  // Jackpot / Secondary Jackpot double concentric shockwave rings + radial spark burst
-  // (row-span clipped & integer spark LUT so there is zero FPS drop on playback)
-  if (st.winStrobe && st.winFlash > 0.06f) {
-    float p = 1.0f - std::min(1.0f, st.winFlash / 1.85f);
-    int rad1 = 22 + (int)(p * 205.0f);
-    int rad2 = rad1 - 28;
-    int alpha1 = clamp255((int)(std::min(1.0f, st.winFlash * 1.1f) * 235.0f));
-    int alpha2 = (alpha1 * 150) >> 8;
-    int coreR = std::min(255, (int)st.winR + 60);
-    int coreG = std::min(255, (int)st.winG + 60);
-    int coreB = std::min(255, (int)st.winB + 60);
-    int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
-
-    auto drawRingArc = [&](int rad, int halfThick, int r, int g, int b, int alpha) {
-      if (rad <= halfThick) return;
-      int rIn = rad - halfThick, rOut = rad + halfThick;
-      int rIn2 = rIn * rIn, rOut2 = rOut * rOut;
-      for (int py = 0; py < bufH2; py++) {
-        int dy = (yOff2 + py) - 120;
-        if (dy < -rOut || dy > rOut) continue;
-        int dy2 = dy * dy;
-        int xOut = (int)sqrtf((float)(rOut2 - dy2));
-        int xIn = (dy2 < rIn2) ? (int)sqrtf((float)(rIn2 - dy2)) : -1;
-        for (int dx = xIn + 1; dx <= xOut; dx++) {
-          if ((unsigned)(200 + dx) < 400u) blendPixel2x2(buf, bufH, 200 + dx, py, r, g, b, alpha);
-          if (dx > 0 && (unsigned)(200 - dx) < 400u) blendPixel2x2(buf, bufH, 200 - dx, py, r, g, b, alpha);
-        }
-      }
-    };
-    drawRingArc(rad1, 4, coreR, coreG, coreB, alpha1);
-    if (rad2 > 4) drawRingArc(rad2, 2, st.winR, st.winG, st.winB, alpha2);
-
-    // 12 radial starburst sparks using precomputed Q8 unit vectors (zero trig!)
-    static const int16_t kSparkCos[12] = { 252, 202,  99, -30,-152,-234,-252,-202, -99,  30, 152, 234 };
-    static const int16_t kSparkSin[12] = {  46, 158, 236, 254, 206, 104, -46,-158,-236,-254,-206,-104 };
-    for (int s = 0; s < 12; s++) {
-      int dist = 16 + (int)(p * (145.0f + (s % 3) * 28.0f));
-      int sx = 200 + ((kSparkCos[s] * dist) >> 8);
-      int sy = 120 + (((kSparkSin[s] * dist * 184) >> 16)) - yOff2;
-      if ((unsigned)sx < 398u && sy >= 1 && sy < bufH2 - 1) {
-        blendPixel2x2(buf, bufH, sx, sy, 255, 255, 255, alpha1);
-        blendPixel2x2(buf, bufH, sx + 1, sy, coreR, coreG, coreB, alpha2);
-        blendPixel2x2(buf, bufH, sx - 1, sy, coreR, coreG, coreB, alpha2);
-        blendPixel2x2(buf, bufH, sx, sy + 1, coreR, coreG, coreB, alpha2);
-        blendPixel2x2(buf, bufH, sx, sy - 1, coreR, coreG, coreB, alpha2);
       }
     }
   }
@@ -435,6 +394,38 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       bg += (m * icG) >> 8;
       bb += (m * icB) >> 8;
       strip3D[i] = pack565(br, bg, bb);
+    }
+
+    // Pre-rendered Mock B Cyber-Lattice & Energy Pillars jackpot FX (sparse additive sprite sheet)
+    if (st.winStrobe && st.winFlash > 0.06f) {
+      float p = 1.0f - std::min(1.0f, st.winFlash / 1.85f);
+      int fIdx = (int)(p * SLOT_FX_FRAMES);
+      if (fIdx < 0) fIdx = 0;
+      if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
+      const FxSparsePixel *fr = gFxFrames[fIdx];
+      const int cnt = SLOT_FX_FRAME_COUNTS[fIdx];
+      const uint16_t idxMin = (uint16_t)(y0 * SLOT_3D_W);
+      const uint16_t idxMax = (uint16_t)((y0 + curH) * SLOT_3D_W);
+      int lo = 0, hi = cnt;
+      while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (fr[mid].idx3d < idxMin) lo = mid + 1;
+        else hi = mid;
+      }
+      const int palR[3] = { std::min(255, (int)st.winR + 60), (int)st.winR, 56 };
+      const int palG[3] = { std::min(255, (int)st.winG + 60), (int)st.winG, 182 };
+      const int palB[3] = { std::min(255, (int)st.winB + 60), (int)st.winB, 255 };
+      for (int k = lo; k < cnt && fr[k].idx3d < idxMax; k++) {
+        const FxSparsePixel &fp = fr[k];
+        int localIdx = fp.idx3d - idxMin;
+        int br, bg, bb;
+        unpack565(strip3D[localIdx], br, bg, bb);
+        int kd = fp.kind < 3 ? fp.kind : 0;
+        br += (palR[kd] * fp.val) >> 8;
+        bg += (palG[kd] * fp.val) >> 8;
+        bb += (palB[kd] * fp.val) >> 8;
+        strip3D[localIdx] = pack565(br, bg, bb);
+      }
     }
 
     // Fast 2.5x expand (2x2 3D -> 5x5 native 800x480) with 50/50 center blend

@@ -556,9 +556,12 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
       if (nextTicSec_[i] <= 0.0f) {
         nextTicSec_[i] = 2.4f + rand01() * 4.5f;
         float dir = (rand() & 1) ? 1.0f : -1.0f;
-        ticVel_[i] += dir * (0.28f + rand01() * 0.24f);
+        bool slowTic = (rand() % 3) == 0;
+        ticStiff_[i] = slowTic ? 13.0f : 32.0f;
+        ticDamp_[i]  = slowTic ? 5.0f  : 7.8f;
+        ticVel_[i] += dir * (slowTic ? (0.45f + rand01() * 0.35f) : (0.60f + rand01() * 0.45f));
       }
-      float acc = -36.0f * rs_.ticOffset[i] - 8.5f * ticVel_[i];
+      float acc = -ticStiff_[i] * rs_.ticOffset[i] - ticDamp_[i] * ticVel_[i];
       ticVel_[i] += acc * dt;
       rs_.ticOffset[i] += ticVel_[i] * dt;
       if (fabsf(rs_.ticOffset[i]) < 0.0002f && fabsf(ticVel_[i]) < 0.001f) {

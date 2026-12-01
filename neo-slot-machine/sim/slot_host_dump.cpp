@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     st.heartbeatPhase = 0.14f;
     st.winFlash = 1.2f;
     st.winR = 255; st.winG = 215; st.winB = 75;
-    st.winStrobe = false;
+    st.winStrobe = true;
     st.strip[0][0] = ICON_NEOTROPOLIS;
     st.strip[1][0] = ICON_NEOTROPOLIS;
     st.strip[2][0] = ICON_NEOTROPOLIS;

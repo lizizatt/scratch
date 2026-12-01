@@ -402,6 +402,8 @@ class Reel {
     this.targetPosition = null; // where we ease-out to, set when stopping
     this.ticOffset = 0;         // subtle mechanical nudge/recenter offset
     this.ticVelocity = 0;
+    this.ticStiff = 32.0;
+    this.ticDamp = 7.8;
     this.nextTicIn = 1.5 + Math.random() * 4.0;
     this.dirty = true;
   }
@@ -433,11 +435,12 @@ class Reel {
       if (this.nextTicIn <= 0) {
         this.nextTicIn = 2.4 + Math.random() * 4.5;
         const dir = Math.random() < 0.5 ? -1 : 1;
-        this.ticVelocity += dir * (0.28 + Math.random() * 0.24);
+        const slowTic = Math.random() < 0.34;
+        this.ticStiff = slowTic ? 13.0 : 32.0;
+        this.ticDamp = slowTic ? 5.0 : 7.8;
+        this.ticVelocity += dir * (slowTic ? (0.45 + Math.random() * 0.35) : (0.60 + Math.random() * 0.45));
       }
-      const stiffness = 36.0;
-      const damping = 8.5;
-      const acc = -stiffness * this.ticOffset - damping * this.ticVelocity;
+      const acc = -this.ticStiff * this.ticOffset - this.ticDamp * this.ticVelocity;
       this.ticVelocity += acc * dt;
       this.ticOffset += this.ticVelocity * dt;
       if (Math.abs(this.ticOffset) < 0.0002 && Math.abs(this.ticVelocity) < 0.001) {
