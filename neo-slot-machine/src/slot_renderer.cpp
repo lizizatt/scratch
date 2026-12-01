@@ -213,10 +213,10 @@ static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, 
     renderPass(sox, soy, 0, 0, 0, 210);
   }
   if (outline) {
-    renderPass(-1,  0, 255, 255, 255, 240);
-    renderPass( 1,  0, 255, 255, 255, 240);
-    renderPass( 0, -1, 255, 255, 255, 240);
-    renderPass( 0,  1, 255, 255, 255, 240);
+    renderPass(-1,  0, 12, 34, 66, 250);
+    renderPass( 1,  0, 12, 34, 66, 250);
+    renderPass( 0, -1, 12, 34, 66, 250);
+    renderPass( 0,  1, 12, 34, 66, 250);
   }
   renderPass(0, 0, r, g, b, 256);
 }
