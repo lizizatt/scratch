@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeoBand Slot Machine — Live Firmware Simulator</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px; background: #0a0d12; color: #e2e8f0;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex; flex-direction: column; align-items: center; min-height: 100vh;
+  }
+  .header {
+    width: 100%; max-width: 820px; display: flex; justify-content: space-between;
+    align-items: center; margin-bottom: 12px; gap: 10px; flex-wrap: wrap;
+  }
+  .header h1 { font-size: 17px; margin: 0; color: #9bd8ff; letter-spacing: 0.5px; }
+  .header a {
+    color: #ffd34d; text-decoration: none; font-size: 13px; font-weight: 600;
+    border: 1px solid #4a3a10; background: #1e1808; padding: 5px 11px; border-radius: 6px;
+  }
+  .header a:hover { background: #2d240c; }
+  .screen-wrap {
+    width: 100%; max-width: 800px; background: #000; border: 2px solid #232c3b;
+    border-radius: 10px; overflow: hidden; box-shadow: 0 14px 40px rgba(0,0,0,0.65);
+  }
+  canvas#screen {
+    display: block; width: 100%; height: auto; aspect-ratio: 800 / 480;
+    background: #000;
+  }
+  #status {
+    margin-top: 8px; font-size: 12px; color: #94a3b8;
+  }
+  .controls {
+    width: 100%; max-width: 800px; margin-top: 14px; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px;
+  }
+  .group {
+    background: #121822; border: 1px solid #243040; border-radius: 8px; padding: 10px;
+  }
+  .group-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
+    color: #7c93ad; margin-bottom: 8px; font-weight: 700;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: #1b2432; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 7px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; flex: 1 1 auto;
+  }
+  button:hover:not(:disabled) { background: #263347; border-color: #4b6180; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  button.active { background: #4a1919; border-color: #ef4444; color: #fecaca; }
+  button.joy-btn { background: #13253a; border-color: #2c5282; color: #9bd8ff; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>NEOBAND SLOT MACHINE — ESP32-S3 FIRMWARE (WASM)</h1>
+    <a href="mockup.html">Open WebGL Concept Mockup &rarr;</a>
+  </div>
+
+  <div class="screen-wrap">
+    <canvas id="screen" width="800" height="480"></canvas>
+  </div>
+  <div id="status">Loading firmware WebAssembly...</div>
+
+  <div class="controls">
+    <div class="group">
+      <div class="group-title">Simulated NeoBands</div>
+      <div class="row">
+        <button data-band="0">ALICE &middot; HELIX</button>
+        <button data-band="1">BRAM &middot; REBOOT</button>
+        <button data-band="2">CASS &middot; ENDLINE</button>
+        <button data-band="3">DRIFT &middot; NO FACTION</button>
+        <button data-band="4">??? UNKNOWN</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="group-title">Joystick (Keys: &uarr;/&darr; or W/S)</div>
+      <div class="row">
+        <button id="joyDownBtn" class="joy-btn">&#9660; SPIN</button>
+        <button id="joyUpBtn" class="joy-btn">&#9650; SIGN OUT</button>
+        <button id="forgotBtn" disabled>FORGOT TO TAP OUT?</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="group-title">Testing / Debug</div>
+      <div class="row">
+        <button id="writeFailBtn">WRITE FAIL: OFF</button>
+        <button id="wipeBtn">WIPE ALL BAND DATA</button>
+        <button id="luckyBtn" disabled>+1 LUCKY SPIN</button>
+        <button id="majorBtn" disabled>FORCE JACKPOT</button>
+        <button id="minorBtn" disabled>FORCE 2ND JACKPOT</button>
+      </div>
+    </div>
+  </div>
+
+<script src="slot_fw.js"></script>
+<script>
+const canvas = document.getElementById("screen");
+const ctx = canvas.getContext("2d");
+const imgData = ctx.createImageData(800, 480);
+const statusEl = document.getElementById("status");
+const forgotBtn = document.getElementById("forgotBtn");
+const luckyBtn = document.getElementById("luckyBtn");
+const majorBtn = document.getElementById("majorBtn");
+const minorBtn = document.getElementById("minorBtn");
+const writeFailBtn = document.getElementById("writeFailBtn");
+
+let writeFail = false;
+
+createSlotFwModule().then(mod => {
+  statusEl.textContent = "Running literal ESP32-S3 C++ firmware (slot_game.cpp + slot_renderer.cpp) in WebAssembly.";
+  const t0 = performance.now();
+  mod._wasm_init(0);
+
+  document.querySelectorAll("button[data-band]").forEach(btn => {
+    btn.onclick = () => mod._wasm_tap_band(parseInt(btn.dataset.band, 10));
+  });
+  document.getElementById("joyDownBtn").onclick = () => mod._wasm_joy(2, 0);
+  document.getElementById("joyUpBtn").onclick = () => mod._wasm_joy(1, 0);
+  forgotBtn.onclick = () => mod._wasm_forgot_tap_out();
+  document.getElementById("wipeBtn").onclick = () => mod._wasm_wipe_all();
+  luckyBtn.onclick = () => mod._wasm_grant_lucky();
+  majorBtn.onclick = () => mod._wasm_force_jackpot();
+  minorBtn.onclick = () => mod._wasm_force_secondary();
+  writeFailBtn.onclick = () => {
+    writeFail = !writeFail;
+    mod._wasm_write_fail(writeFail ? 1 : 0);
+    writeFailBtn.textContent = `WRITE FAIL: ${writeFail ? "ON" : "OFF"}`;
+    writeFailBtn.classList.toggle("active", writeFail);
+  };
+
+  window.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") { e.preventDefault(); mod._wasm_joy(2, 0); }
+    else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") { e.preventDefault(); mod._wasm_joy(1, 0); }
+    else if (e.key === " ") { e.preventDefault(); mod._wasm_joy(0, 1); }
+  });
+
+  let last = performance.now();
+  function frame(now) {
+    const dtMs = Math.max(1, Math.min(250, Math.round(now - last)));
+    last = now;
+    const nowMs = Math.round(now - t0);
+    mod._wasm_tick(nowMs, dtMs);
+    const ptr = mod._wasm_render(nowMs);
+    const bytes = new Uint8ClampedArray(mod.HEAPU8.buffer, ptr, 800 * 480 * 4);
+    imgData.data.set(bytes);
+    ctx.putImageData(imgData, 0, 0);
+
+    const st = mod._wasm_app_state(); // 0=IDLE, 1=LOGGED_IN, 2=LOGOUT_PENDING, 3=RECOVERY
+    const loggedIn = st === 1;
+    forgotBtn.disabled = st !== 2;
+    luckyBtn.disabled = !loggedIn;
+    majorBtn.disabled = !loggedIn;
+    minorBtn.disabled = !loggedIn;
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}).catch(err => {
+  statusEl.textContent = "Failed to load slot_fw.wasm: " + err;
+});
+</script>
+</body>
+</html>
