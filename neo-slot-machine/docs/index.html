@@ -12,29 +12,73 @@
     display: flex; flex-direction: column; align-items: center; min-height: 100vh;
   }
   .header {
-    width: 100%; max-width: 820px; display: flex; justify-content: space-between;
+    width: 100%; max-width: 960px; display: flex; justify-content: space-between;
     align-items: center; margin-bottom: 12px; gap: 10px; flex-wrap: wrap;
   }
   .header h1 { font-size: 17px; margin: 0; color: #9bd8ff; letter-spacing: 0.5px; }
-  .header a {
-    color: #ffd34d; text-decoration: none; font-size: 13px; font-weight: 600;
-    border: 1px solid #4a3a10; background: #1e1808; padding: 5px 11px; border-radius: 6px;
+  .stage {
+    width: 100%; max-width: 960px; display: flex; align-items: stretch;
+    gap: 16px; justify-content: center; flex-wrap: wrap;
   }
-  .header a:hover { background: #2d240c; }
   .screen-wrap {
-    width: 100%; max-width: 800px; background: #000; border: 2px solid #232c3b;
+    flex: 1 1 640px; max-width: 800px; background: #000; border: 2px solid #232c3b;
     border-radius: 10px; overflow: hidden; box-shadow: 0 14px 40px rgba(0,0,0,0.65);
   }
   canvas#screen {
     display: block; width: 100%; height: auto; aspect-ratio: 800 / 480;
     background: #000;
   }
+  .joy-panel {
+    width: 132px; background: #121822; border: 1px solid #243040; border-radius: 10px;
+    padding: 12px 10px; display: flex; flex-direction: column; align-items: center;
+    justify-content: space-between; user-select: none;
+  }
+  .joy-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
+    color: #7c93ad; font-weight: 700; text-align: center;
+  }
+  .joy-label {
+    font-size: 11px; font-weight: 700; color: #9bd8ff; letter-spacing: 0.4px;
+  }
+  .joy-track {
+    position: relative; width: 64px; height: 260px; margin: 8px 0;
+    background: linear-gradient(180deg, #0b131e 0%, #070a0f 50%, #0b131e 100%);
+    border: 1px solid #2a394d; border-radius: 32px;
+    box-shadow: inset 0 0 16px rgba(0,0,0,0.85);
+    touch-action: none; cursor: grab;
+  }
+  .joy-track:active { cursor: grabbing; }
+  .joy-slot {
+    position: absolute; left: 50%; top: 24px; bottom: 24px; width: 6px;
+    transform: translateX(-50%); background: #040609; border-radius: 3px;
+    border: 1px solid #1e2a38;
+  }
+  .joy-center-mark {
+    position: absolute; left: 10px; right: 10px; top: 50%; height: 1px;
+    background: rgba(155, 216, 255, 0.25); pointer-events: none;
+  }
+  .joy-knob {
+    position: absolute; left: 50%; top: 50%; width: 46px; height: 46px;
+    transform: translate(-50%, -50%); border-radius: 50%;
+    background: radial-gradient(circle at 35% 32%, #74c9ff 0%, #1d6ca8 55%, #0e3252 100%);
+    border: 2px solid #9bd8ff;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.75), 0 0 14px rgba(72, 196, 255, 0.35);
+    pointer-events: none;
+  }
+  .joy-knob.active-up {
+    border-color: #ffd34d;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.75), 0 0 18px rgba(255, 211, 77, 0.65);
+  }
+  .joy-knob.active-down {
+    border-color: #38f2ff;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.75), 0 0 18px rgba(56, 242, 255, 0.75);
+  }
   #status {
     margin-top: 8px; font-size: 12px; color: #94a3b8;
   }
   .controls {
-    width: 100%; max-width: 800px; margin-top: 14px; display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px;
+    width: 100%; max-width: 960px; margin-top: 14px; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;
   }
   .group {
     background: #121822; border: 1px solid #243040; border-radius: 8px; padding: 10px;
@@ -58,11 +102,22 @@
 <body>
   <div class="header">
     <h1>NEOBAND SLOT MACHINE — ESP32-S3 FIRMWARE (WASM)</h1>
-    <a href="mockup.html">Open WebGL Concept Mockup &rarr;</a>
   </div>
 
-  <div class="screen-wrap">
-    <canvas id="screen" width="800" height="480"></canvas>
+  <div class="stage">
+    <div class="screen-wrap">
+      <canvas id="screen" width="800" height="480"></canvas>
+    </div>
+    <div class="joy-panel">
+      <div class="joy-title">Joystick<br>(Up / Down)</div>
+      <div class="joy-label">&#9650; SIGN OUT</div>
+      <div class="joy-track" id="joyTrack" title="Click and drag Up or Down (or use W/S / Arrow keys)">
+        <div class="joy-slot"></div>
+        <div class="joy-center-mark"></div>
+        <div class="joy-knob" id="joyKnob"></div>
+      </div>
+      <div class="joy-label">&#9660; SPIN</div>
+    </div>
   </div>
   <div id="status">Loading firmware WebAssembly...</div>
 
@@ -78,11 +133,10 @@
       </div>
     </div>
     <div class="group">
-      <div class="group-title">Joystick (Keys: &uarr;/&darr; or W/S)</div>
+      <div class="group-title">Quick Actions (Keys: &uarr;/&darr; or W/S)</div>
       <div class="row">
         <button id="joyDownBtn" class="joy-btn">&#9660; SPIN</button>
         <button id="joyUpBtn" class="joy-btn">&#9650; SIGN OUT</button>
-        <button id="forgotBtn" disabled>FORGOT TO TAP OUT?</button>
       </div>
     </div>
     <div class="group">
@@ -103,11 +157,12 @@ const canvas = document.getElementById("screen");
 const ctx = canvas.getContext("2d");
 const imgData = ctx.createImageData(800, 480);
 const statusEl = document.getElementById("status");
-const forgotBtn = document.getElementById("forgotBtn");
 const luckyBtn = document.getElementById("luckyBtn");
 const majorBtn = document.getElementById("majorBtn");
 const minorBtn = document.getElementById("minorBtn");
 const writeFailBtn = document.getElementById("writeFailBtn");
+const joyTrack = document.getElementById("joyTrack");
+const joyKnob = document.getElementById("joyKnob");
 
 let writeFail = false;
 
@@ -121,7 +176,6 @@ createSlotFwModule().then(mod => {
   });
   document.getElementById("joyDownBtn").onclick = () => mod._wasm_joy(2, 0);
   document.getElementById("joyUpBtn").onclick = () => mod._wasm_joy(1, 0);
-  forgotBtn.onclick = () => mod._wasm_forgot_tap_out();
   document.getElementById("wipeBtn").onclick = () => mod._wasm_wipe_all();
   luckyBtn.onclick = () => mod._wasm_grant_lucky();
   majorBtn.onclick = () => mod._wasm_force_jackpot();
@@ -133,10 +187,45 @@ createSlotFwModule().then(mod => {
     writeFailBtn.classList.toggle("active", writeFail);
   };
 
+  // Click-and-draggable vertical-only joystick with deadzone hysteresis
+  let dragging = false;
+  let joyNeutral = true;
+  const MAX_TRAVEL = 95;
+  function updateDrag(clientY) {
+    const rect = joyTrack.getBoundingClientRect();
+    const cy = rect.top + rect.height / 2;
+    const dy = Math.max(-MAX_TRAVEL, Math.min(MAX_TRAVEL, clientY - cy));
+    const norm = dy / MAX_TRAVEL;
+    joyKnob.style.top = `calc(50% + ${dy}px)`;
+    joyKnob.classList.toggle("active-up", norm < -0.5);
+    joyKnob.classList.toggle("active-down", norm > 0.5);
+    if (joyNeutral) {
+      if (norm < -0.5) { joyNeutral = false; mod._wasm_joy(1, 0); }
+      else if (norm > 0.5) { joyNeutral = false; mod._wasm_joy(2, 0); }
+    } else if (Math.abs(norm) < 0.28) {
+      joyNeutral = true;
+    }
+  }
+  function releaseDrag() {
+    dragging = false;
+    joyNeutral = true;
+    joyKnob.style.top = "50%";
+    joyKnob.classList.remove("active-up", "active-down");
+  }
+  joyTrack.addEventListener("pointerdown", e => {
+    dragging = true;
+    joyTrack.setPointerCapture(e.pointerId);
+    updateDrag(e.clientY);
+  });
+  joyTrack.addEventListener("pointermove", e => {
+    if (dragging) updateDrag(e.clientY);
+  });
+  joyTrack.addEventListener("pointerup", releaseDrag);
+  joyTrack.addEventListener("pointercancel", releaseDrag);
+
   window.addEventListener("keydown", e => {
     if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") { e.preventDefault(); mod._wasm_joy(2, 0); }
     else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") { e.preventDefault(); mod._wasm_joy(1, 0); }
-    else if (e.key === " ") { e.preventDefault(); mod._wasm_joy(0, 1); }
   });
 
   let last = performance.now();
@@ -152,7 +241,6 @@ createSlotFwModule().then(mod => {
 
     const st = mod._wasm_app_state(); // 0=IDLE, 1=LOGGED_IN, 2=LOGOUT_PENDING, 3=RECOVERY
     const loggedIn = st === 1;
-    forgotBtn.disabled = st !== 2;
     luckyBtn.disabled = !loggedIn;
     majorBtn.disabled = !loggedIn;
     minorBtn.disabled = !loggedIn;

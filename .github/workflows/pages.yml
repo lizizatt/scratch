@@ -7,7 +7,6 @@ on:
       - "neo-slot-machine/src/**"
       - "neo-slot-machine/sim/wasm_sim.cpp"
       - "neo-slot-machine/docs/**"
-      - "neo-slot-machine/mockups/slot_machine_mockup.html"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -39,13 +38,12 @@ jobs:
             neo-slot-machine/sim/wasm_sim.cpp \
             -s WASM=1 \
             -s ALLOW_MEMORY_GROWTH=1 \
-            -s EXPORTED_FUNCTIONS='["_wasm_init","_wasm_tick","_wasm_render","_wasm_tap_band","_wasm_joy","_wasm_forgot_tap_out","_wasm_write_fail","_wasm_wipe_all","_wasm_grant_lucky","_wasm_force_jackpot","_wasm_force_secondary","_wasm_app_state"]' \
+            -s EXPORTED_FUNCTIONS='["_wasm_init","_wasm_tick","_wasm_render","_wasm_tap_band","_wasm_joy","_wasm_write_fail","_wasm_wipe_all","_wasm_grant_lucky","_wasm_force_jackpot","_wasm_force_secondary","_wasm_app_state"]' \
             -s EXPORTED_RUNTIME_METHODS='["HEAPU8"]' \
             -s MODULARIZE=1 \
             -s EXPORT_NAME='createSlotFwModule' \
             -o site/slot_fw.js
           cp neo-slot-machine/docs/index.html site/index.html
-          cp neo-slot-machine/mockups/slot_machine_mockup.html site/mockup.html
 
       - uses: actions/upload-pages-artifact@v3
         with:

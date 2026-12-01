@@ -498,7 +498,7 @@ static void tapMockBand(MockBandEntry &e) {
 }
 
 // Lines from the PC: "J <x> <y> <btn>" for the virtual joystick,
-// plus web-demo test commands (TAP_BAND, FORGOT_TAP_OUT, WRITE_FAIL,
+// plus web-demo test commands (TAP_BAND, WRITE_FAIL,
 // WIPE_ALL_BANDS, GRANT_LUCKY, FORCE_JACKPOT, FORCE_SECONDARY).
 static void pollVirtualJoystick() {
   static String line;
@@ -530,9 +530,6 @@ static void pollVirtualJoystick() {
     } else if (line == "FORCE_SECONDARY") {
       gSlotGame.forceSpin(ICON_RESISTANCE, millis());
       Serial.println("FORCE_SECONDARY");
-    } else if (line == "FORGOT_TAP_OUT") {
-      gSlotGame.triggerForgotTapOut(millis());
-      Serial.println("FORGOT_TAP_OUT");
     } else if (line.startsWith("WRITE_FAIL")) {
       int v = 0;
       sscanf(line.c_str(), "WRITE_FAIL %d", &v);

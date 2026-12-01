@@ -445,9 +445,6 @@ joy_row.pack(fill="x", pady=(6, 2))
 tk.Button(joy_row, text="▼ SPIN", command=lambda: pulse_joy_y(1.0)).pack(side="left", expand=True, fill="x", padx=(0, 2))
 tk.Button(joy_row, text="▲ SIGN OUT", command=lambda: pulse_joy_y(-1.0)).pack(side="left", expand=True, fill="x", padx=(2, 0))
 
-tk.Button(slot_frame, text="FORGOT TO TAP OUT?",
-          command=lambda: send_cmd_bytes(b"FORGOT_TAP_OUT\n")).pack(pady=2, fill="x")
-
 write_fail_state = {"on": False}
 def toggle_write_fail():
     write_fail_state["on"] = not write_fail_state["on"]

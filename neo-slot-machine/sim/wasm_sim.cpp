@@ -107,10 +107,6 @@ WASM_EXPORT void wasm_joy(int dir, int btnEdge) {
   gGame.onJoystick(jd, btnEdge != 0, gLastNowMs);
 }
 
-WASM_EXPORT void wasm_forgot_tap_out() {
-  gGame.triggerForgotTapOut(gLastNowMs);
-}
-
 WASM_EXPORT void wasm_write_fail(int enabled) {
   gGame.setWriteFail(enabled != 0);
 }

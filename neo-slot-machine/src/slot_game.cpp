@@ -500,12 +500,6 @@ void SlotGame::forceSpin(SlotIcon icon, uint32_t nowMs) {
   performScoredSpin(&icon, nowMs);
 }
 
-void SlotGame::triggerForgotTapOut(uint32_t nowMs) {
-  if (appState_ != STATE_LOGOUT_PENDING || anySpinning_) return;
-  setAppState(STATE_RECOVERY_CHALLENGE, nowMs);
-  generateChallenge(false, nowMs);
-}
-
 void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
   float rawDt = dtMs / 1000.0f;
   if (rawDt > 0.25f) rawDt = 0.25f;

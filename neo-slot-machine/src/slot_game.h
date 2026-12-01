@@ -47,7 +47,6 @@ public:
   void grantLucky(uint32_t n);
   void forceSpin(SlotIcon icon, uint32_t nowMs);
   void setWriteFail(bool enabled) { simulateWriteFail_ = enabled; }
-  void triggerForgotTapOut(uint32_t nowMs);
 
   const SlotRenderState &renderState() const { return rs_; }
   SlotAppState appState() const { return appState_; }

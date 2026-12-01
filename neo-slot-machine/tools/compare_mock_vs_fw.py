@@ -33,12 +33,11 @@ def main():
         Image.open(BUILD_DIR / f"{name}.ppm").save(png_path)
         imgs[name] = "data:image/png;base64," + base64.b64encode(png_path.read_bytes()).decode("ascii")
 
-    mock_rel = "../../mockups/slot_machine_mockup.html"
     html = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Mockup vs Firmware RGB565 Side-by-Side</title>
+<title>Firmware RGB565 Render Snapshots</title>
 <style>
   body {{
     margin: 0; padding: 20px; background: #0c1016; color: #e2e8f0;
@@ -55,20 +54,16 @@ def main():
     padding: 12px;
   }}
   .card h2 {{ font-size: 14px; margin: 0 0 10px; color: #9bd8ff; }}
-  iframe, img {{
+  img {{
     display: block; width: 800px; height: 480px; border: 1px solid #222b38;
     border-radius: 6px; background: #000;
   }}
 </style>
 </head>
 <body>
-  <h1>NeoBand Slot Machine — WebGL Mockup vs. C++ RGB565 Firmware Renderer</h1>
-  <p>Left: live WebGL mockup (<code>mockups/slot_machine_mockup.html</code>). Right: literal <code>src/slot_renderer.cpp</code> 800&times;480 RGB565 framebuffer output.</p>
+  <h1>NeoBand Slot Machine — C++ RGB565 Firmware Renderer Snapshots</h1>
+  <p>Literal <code>src/slot_renderer.cpp</code> 800&times;480 RGB565 framebuffer output.</p>
   <div class="grid">
-    <div class="card">
-      <h2>Live WebGL Mockup (Interactive)</h2>
-      <iframe src="{mock_rel}" title="WebGL Mockup"></iframe>
-    </div>
     <div class="card">
       <h2>Firmware C++ RGB565 — Idle</h2>
       <img src="{imgs['fw_idle']}" alt="Firmware Idle">
