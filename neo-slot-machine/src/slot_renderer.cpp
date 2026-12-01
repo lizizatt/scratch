@@ -510,7 +510,7 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
           if (light5 == 0 && p.theta == 0 && p.u_rim == 0) continue;
 
           const uint16_t v_u16 = (uint16_t)(p.theta + rx);
-          const int spec = (ls >> 5) * 24;
+          const int spec = (ls >> 5) * 8;
           int r, g, b;
           if (p.u_rim & 0x80) {
             const int sinVal = SLOT_SIN_LUT[(v_u16 >> 8) & 255];
@@ -530,9 +530,12 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
             int tr, tg, tb;
             unpack565(tex, tr, tg, tb);
             const int mul = light5 * 23;
-            r = ((tr * mul) >> 9) + spec;
-            g = ((tg * mul) >> 9) + spec;
-            b = ((tb * mul) >> 9) + spec;
+            // Suppress specular on the dark piano-black well so it never forms a grey cloud
+            const int lum = tr + tg + tb;
+            const int s = (lum < 72) ? 0 : spec;
+            r = ((tr * mul) >> 9) + s;
+            g = ((tg * mul) >> 9) + s;
+            b = ((tb * mul) >> 9) + s;
           }
           dst[i] = pack565(r, g, b);
         }

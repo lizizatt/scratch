@@ -139,13 +139,13 @@ def render_card_slot_tile(icon_name):
     for y in range(wellY, wellY + wellH):
         r, g, b = multi_stop_grad(well_stops, (y - wellY) / wellH)
         for x in range(wellX, wellX + wellW):
-            # Subtle glossy diagonal sheen (kept faint so 256-color quantization stays smooth)
+            # Subtle glossy diagonal sheen
             st = ((x - wellX) / wellW + (y - wellY) / wellH) * 0.5
             alpha = 0.0
             if 0.42 <= st <= 0.50:
-                alpha = 0.015 + (st - 0.42) / 0.08 * 0.015
+                alpha = 0.035 + (st - 0.42) / 0.08 * 0.035
             elif 0.50 < st <= 0.58:
-                alpha = 0.030 - (st - 0.50) / 0.08 * 0.018
+                alpha = 0.07 - (st - 0.50) / 0.08 * 0.045
             if alpha > 0:
                 sr = int(r + (255 - r) * alpha)
                 sg = int(g + (255 - g) * alpha)
@@ -239,14 +239,14 @@ def render_card_slot_tile(icon_name):
                         ia,
                     )
 
-    # Tight self-emissive bloom behind the icon so icons feel illuminated without spilling a grey cloud
-    bloom = icon_img.filter(ImageFilter.GaussianBlur(2.5))
+    # Slight self-emissive bloom behind the icon so icons feel illuminated on the reels
+    bloom = icon_img.filter(ImageFilter.GaussianBlur(4.0))
     bp = bloom.load()
     for y in range(icon_h):
         for x in range(icon_w):
             r, g, b, a = bp[x, y]
             if a > 0:
-                bp[x, y] = (min(255, int(r * 1.25)), min(255, int(g * 1.25)), min(255, int(b * 1.25)), min(255, int(a * 0.35)))
+                bp[x, y] = (min(255, int(r * 1.25)), min(255, int(g * 1.25)), min(255, int(b * 1.25)), min(255, int(a * 0.55)))
     img.alpha_composite(bloom, (ix, iy))
     img.alpha_composite(icon_img, (ix, iy))
 
@@ -381,7 +381,7 @@ def build_reel_luts():
                     u_7 = max(0, min(127, int(round(u * 127.0))))
                     u_rim = u_7 | (0x80 if hit_type == 1 else 0)
                     light_5 = max(0, min(31, int(round(light * 22.0))))  # 22 = 1.0x
-                    spec_3 = max(0, min(7, int(round(spec * 7.0))))
+                    spec_3 = max(0, min(7, int(round(spec * 18.0))))
                     light_spec = light_5 | (spec_3 << 5)
                     hits[(px, py)] = (theta_u16, u_rim, light_spec)
                     min_x = min(min_x, px)
