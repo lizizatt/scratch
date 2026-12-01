@@ -362,19 +362,19 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     rotX_u16[rIdx] = (uint16_t)((int32_t)lroundf((st.position[rIdx] + st.ticOffset[rIdx] + 0.5f) * 4096.0f));
   }
 
-  // Render 3D scene at 266x160 in 4-line SRAM strips (4*3 = 12 native rows = 19.2 KB),
-  // expand 3x3 to 798x480 inside sStripOut, composite HUD in SRAM (zero flicker!), and burst-copy to fb.
+  // Render 3D scene at 320x192 in 4-line SRAM strips (4 * 2.5 = 10 native rows = 16 KB),
+  // expand 2.5x to exact 800x480 inside sStripOut, composite HUD in SRAM, and burst-copy to fb.
   static constexpr int STRIP_H = 4;
-  static constexpr int SCALE = 3;
+  static constexpr int OUT_STRIP_H = 10;
   static uint16_t sStrip3D0[STRIP_H * SLOT_3D_W];
   static uint16_t sStrip3D1[STRIP_H * SLOT_3D_W];
-  static uint16_t sStripOut0[(STRIP_H * SCALE) * SLOT_W];
-  static uint16_t sStripOut1[(STRIP_H * SCALE) * SLOT_W];
+  static uint16_t sStripOut0[OUT_STRIP_H * SLOT_W];
+  static uint16_t sStripOut1[OUT_STRIP_H * SLOT_W];
   uint16_t *strip3D = (yBegin == 0) ? sStrip3D0 : sStrip3D1;
   uint16_t *stripOut = (yBegin == 0) ? sStripOut0 : sStripOut1;
 
-  const int y3dBegin = yBegin / SCALE;
-  const int y3dEnd = yEndBand / SCALE;
+  const int y3dBegin = (yBegin * 2) / 5;
+  const int y3dEnd = (yEndBand * 2) / 5;
 
   for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, y3dEnd - y0);
@@ -447,27 +447,39 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Fast 3x3 expand into SRAM stripOut (798x480 + 2px black edge)
-    const int outH = curH * SCALE;
-    for (int sy = 0; sy < curH; sy++) {
-      const uint16_t *srow = strip3D + sy * SLOT_3D_W;
-      uint16_t *d0 = stripOut + (sy * 3 + 0) * SLOT_W;
-      uint16_t *d1 = stripOut + (sy * 3 + 1) * SLOT_W;
-      uint16_t *d2 = stripOut + (sy * 3 + 2) * SLOT_W;
-      for (int sx = 0; sx < SLOT_3D_W; sx++) {
-        uint16_t c = srow[sx];
-        int dx = sx * 3;
-        d0[dx] = d0[dx + 1] = d0[dx + 2] = c;
-        d1[dx] = d1[dx + 1] = d1[dx + 2] = c;
-        d2[dx] = d2[dx + 1] = d2[dx + 2] = c;
+    // Fast 2.5x expand (2x2 3D -> 5x5 native 800x480) with 50/50 center blend
+    auto avg565 = [](uint16_t a, uint16_t b) -> uint16_t {
+      return (uint16_t)((((uint32_t)a & 0xF7DEu) + ((uint32_t)b & 0xF7DEu)) >> 1);
+    };
+    const int outH = (curH * 5) / 2;
+    for (int py = 0; py < curH; py += 2) {
+      const uint16_t *s0 = strip3D + py * SLOT_3D_W;
+      const uint16_t *s1 = (py + 1 < curH) ? (s0 + SLOT_3D_W) : s0;
+      const int dyBase = (py * 5) / 2;
+      uint16_t *d0 = stripOut + (dyBase + 0) * SLOT_W;
+      uint16_t *d1 = stripOut + (dyBase + 1) * SLOT_W;
+      uint16_t *d2 = stripOut + (dyBase + 2) * SLOT_W;
+      uint16_t *d3 = stripOut + (dyBase + 3) * SLOT_W;
+      uint16_t *d4 = stripOut + (dyBase + 4) * SLOT_W;
+      for (int px = 0; px < SLOT_3D_W; px += 2) {
+        uint16_t a0 = s0[px], b0 = s0[px + 1];
+        uint16_t a1 = s1[px], b1 = s1[px + 1];
+        uint16_t m0 = avg565(a0, b0);
+        uint16_t m1 = avg565(a1, b1);
+        uint16_t ma = avg565(a0, a1);
+        uint16_t mb = avg565(b0, b1);
+        uint16_t mc = avg565(m0, m1);
+        int dx = (px * 5) / 2;
+        d0[dx] = a0; d0[dx + 1] = a0; d0[dx + 2] = m0; d0[dx + 3] = b0; d0[dx + 4] = b0;
+        d1[dx] = a0; d1[dx + 1] = a0; d1[dx + 2] = m0; d1[dx + 3] = b0; d1[dx + 4] = b0;
+        d2[dx] = ma; d2[dx + 1] = ma; d2[dx + 2] = mc; d2[dx + 3] = mb; d2[dx + 4] = mb;
+        d3[dx] = a1; d3[dx + 1] = a1; d3[dx + 2] = m1; d3[dx + 3] = b1; d3[dx + 4] = b1;
+        d4[dx] = a1; d4[dx + 1] = a1; d4[dx + 2] = m1; d4[dx + 3] = b1; d4[dx + 4] = b1;
       }
-      d0[798] = d0[799] = 0;
-      d1[798] = d1[799] = 0;
-      d2[798] = d2[799] = 0;
     }
 
     // Composite native 800x480 HUD inside SRAM BEFORE writing to fb (zero flicker!)
-    const int outY0 = y0 * SCALE;
+    const int outY0 = (y0 * 5) / 2;
     renderHudStrip(st, stripOut, outH, outY0);
     memcpy(fb + outY0 * SLOT_W, stripOut, sizeof(uint16_t) * outH * SLOT_W);
   }
