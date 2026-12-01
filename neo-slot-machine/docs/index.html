@@ -30,8 +30,8 @@
   }
   .joy-panel {
     width: 132px; background: #121822; border: 1px solid #243040; border-radius: 10px;
-    padding: 12px 10px; display: flex; flex-direction: column; align-items: center;
-    justify-content: space-between; user-select: none;
+    padding: 14px 10px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 16px; user-select: none;
   }
   .joy-title {
     font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
@@ -109,14 +109,12 @@
       <canvas id="screen" width="800" height="480"></canvas>
     </div>
     <div class="joy-panel">
-      <div class="joy-title">Joystick<br>(Up / Down)</div>
-      <div class="joy-label">&#9650; SIGN OUT</div>
+      <div class="joy-title">Joystick<br>(W / S or &uarr; / &darr;)</div>
       <div class="joy-track" id="joyTrack" title="Click and drag Up or Down (or use W/S / Arrow keys)">
         <div class="joy-slot"></div>
         <div class="joy-center-mark"></div>
         <div class="joy-knob" id="joyKnob"></div>
       </div>
-      <div class="joy-label">&#9660; SPIN</div>
     </div>
   </div>
   <div id="status">Loading firmware WebAssembly...</div>
@@ -130,13 +128,6 @@
         <button data-band="2">CASS &middot; ENDLINE</button>
         <button data-band="3">DRIFT &middot; NO FACTION</button>
         <button data-band="4">??? UNKNOWN</button>
-      </div>
-    </div>
-    <div class="group">
-      <div class="group-title">Quick Actions (Keys: &uarr;/&darr; or W/S)</div>
-      <div class="row">
-        <button id="joyDownBtn" class="joy-btn">&#9660; SPIN</button>
-        <button id="joyUpBtn" class="joy-btn">&#9650; SIGN OUT</button>
       </div>
     </div>
     <div class="group">
@@ -174,8 +165,6 @@ createSlotFwModule().then(mod => {
   document.querySelectorAll("button[data-band]").forEach(btn => {
     btn.onclick = () => mod._wasm_tap_band(parseInt(btn.dataset.band, 10));
   });
-  document.getElementById("joyDownBtn").onclick = () => mod._wasm_joy(2, 0);
-  document.getElementById("joyUpBtn").onclick = () => mod._wasm_joy(1, 0);
   document.getElementById("wipeBtn").onclick = () => mod._wasm_wipe_all();
   luckyBtn.onclick = () => mod._wasm_grant_lucky();
   majorBtn.onclick = () => mod._wasm_force_jackpot();
