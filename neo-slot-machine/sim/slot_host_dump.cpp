@@ -84,7 +84,9 @@ int main(int argc, char **argv) {
     st.winFlash = 1.2f;
     st.winR = 255; st.winG = 215; st.winB = 75;
     st.winStrobe = true;
-    st.winFxProgress = 0.45f;
+    st.winFxProgress = 0.25f;
+    st.winFxIcon = ICON_NEOTROPOLIS;
+    st.winFxScaleQ8 = 255;
     st.winFxMajor = true;
     st.strip[0][0] = ICON_NEOTROPOLIS;
     st.strip[1][0] = ICON_NEOTROPOLIS;

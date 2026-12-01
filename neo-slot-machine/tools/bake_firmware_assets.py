@@ -451,162 +451,90 @@ def write_u8_array(f, name, data, cols=20):
 
 def bake_jackpot_fx_frames():
     """
-    Pre-renders BOTH at exact 3D resolution (W3D x H3D = 320x192):
-      - Major (Mock B: Cyber-Lattice rings + confetti + twinkling soft noise;
-        twin gap pillars are drawn inline in SRAM to avoid sparse-list bloat)
-      - Secondary (Mock A: Supernova Plasma Burst)
-    as 24-frame sparse additive sprite sheets (~16 FPS, matching display rate).
-    kind: 0=core (white-tinted), 1=mid (gold/silver), 2=accent (Cherenkov blue)
+    Pre-renders 3B (Smooth Radial-Gradient Ring + Sweeping Light Curtains +
+    Center-then-Outer Reel Spotlights) as a 20-frame 160x96 sparse sprite sheet,
+    plus 5 44x28 Gaussian-bloomed icon masks (used for all 6 win conditions).
     """
-    N_FRAMES = 24
-    cx, cy = W3D // 2, H3D // 2
+    N_FRAMES = 20
+    FW, FH = W3D // 2, H3D // 2  # 160x96 (half-res soft bloom)
+    cx, cy = FW // 2, FH // 2
+    frames = []
 
-    def bake_mock_b():
-        frames = []
-        for f_idx in range(N_FRAMES):
-            p = (f_idx + 0.5) / N_FRAMES
-            fade = max(0.0, 1.0 - p * 0.82)
-            pix = {}
-            def put(x, y, val, kind):
-                if 0 <= x < W3D and 0 <= y < H3D and val >= 12:
-                    k = y * W3D + x
-                    prev = pix.get(k)
-                    if prev is None or val > prev[0]:
-                        pix[k] = (min(255, int(val)), kind)
+    for f_idx in range(N_FRAMES):
+        p = (f_idx + 0.5) / N_FRAMES
+        fade = max(0.0, 1.0 - p * 0.85)
+        r_ring = 6.0 + p * 78.0
+        ring_w = 8.0 + p * 5.0
+        cur_x0 = cx - p * 75.0
+        cur_x1 = cx + p * 75.0
+        cur_w = 14.0
 
-            # Octagonal expanding cyber ring (accent)
-            r_oct = 16.0 + p * (W3D * 0.52)
-            oct_fade = max(0.0, 1.0 - p) * 0.85
-            pts = [(cx + math.cos((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r_oct,
-                    cy + math.sin((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r_oct * 0.80) for k in range(9)]
-            for k in range(8):
-                x0, y0 = pts[k]
-                x1, y1 = pts[k + 1]
-                steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.4))
-                for s in range(steps + 1):
-                    t = s / steps
-                    put(int(round(x0 + (x1 - x0) * t)), int(round(y0 + (y1 - y0) * t)), 230 * oct_fade, 2)
+        # Reel spotlights: center first (0.04..0.54), then outer two together (0.28..0.84)
+        def reel_pulse(t0, t1):
+            lp = max(0.0, min(1.0, (p - t0) / (t1 - t0)))
+            return math.sin(lp * math.pi) if 0.0 < lp < 1.0 else 0.0
 
-            # Expanding bright circular core ring (Mock B1)
-            r_main = 12.0 + p * (W3D * 0.48)
-            main_fade = max(0.0, 1.0 - p) * 0.95
-            steps_m = max(48, int(r_main * 4.5))
-            for s in range(steps_m):
-                a = (s / steps_m) * math.pi * 2.0
-                px = int(round(cx + math.cos(a) * r_main))
-                py = int(round(cy + math.sin(a) * r_main))
-                put(px, py, 245 * main_fade, 0)
-                put(px + 1, py, 190 * main_fade, 0)
-                put(px, py + 1, 190 * main_fade, 0)
+        p_mid = reel_pulse(0.04, 0.54)
+        p_out = reel_pulse(0.28, 0.84)
+        r_mid = 13.0 + p_mid * 20.0
+        r_out = 13.0 + p_out * 20.0
+        rx_l, rx_m, rx_r = 32.0, 80.0, 128.0
 
-            # Counter-rotating segmented circular gyro arcs around center reel
-            r_g1 = 32.0 + p * 55.0
-            for seg in range(4):
-                a0 = p * 3.2 + seg * (math.pi * 0.5)
-                for s in range(20):
-                    a = a0 + (s / 19.0) * 0.75
-                    px = int(round(cx + math.cos(a) * r_g1))
-                    py = int(round(cy + math.sin(a) * r_g1))
-                    put(px, py, 230 * fade, 1)
-                    put(px + 1, py, 175 * fade, 1)
-            r_g2 = 22.0 + p * 38.0
-            for seg in range(3):
-                a0 = -p * 4.0 + seg * (math.pi * 2.0 / 3.0)
-                for s in range(18):
-                    a = a0 + (s / 17.0) * 0.90
-                    px = int(round(cx + math.cos(a) * r_g2))
-                    py = int(round(cy + math.sin(a) * r_g2))
-                    put(px, py, 225 * fade, 2)
+        fr = []
+        for y in range(FH):
+            dy = y - cy
+            dy2 = dy * dy
+            for x in range(FW):
+                # 1) Smooth radial-gradient growing ring
+                d = math.hypot(x - cx, dy)
+                ring_dist = abs(d - r_ring)
+                v_ring = 0.0
+                if ring_dist < ring_w:
+                    t = 1.0 - ring_dist / ring_w
+                    v_ring = (t * t) * max(0.0, 1.0 - p) * 235.0
 
-            # 28 crisp pixel confetti
-            for i in range(28):
-                ang = i * 1.97 + 0.2
-                d = 12.0 + p * (60.0 + (i % 4) * 30.0)
-                px = int(round(cx + math.cos(ang) * d))
-                py = int(round(cy + math.sin(ang) * d * 0.72))
-                ckind = 2 if (i % 3 == 0) else (0 if (i % 2 == 0) else 1)
-                cval = int(round(235 * fade))
-                put(px, py, cval, ckind)
-                put(px + 1, py, cval * 0.8, ckind)
+                # 2) Outward sweeping light curtains
+                v_cur = 0.0
+                for gcx in (cur_x0, cur_x1):
+                    cd = abs(x - gcx)
+                    if cd < cur_w:
+                        t = 1.0 - cd / cur_w
+                        v_cur = max(v_cur, (t * t) * fade * 175.0)
 
-            # 28 soft twinkling embers (like Mock A)
-            for i in range(28):
-                ang = i * 2.39996 + 0.5
-                dist = 16.0 + p * (50.0 + (i % 5) * 28.0)
-                px = int(round(cx + math.cos(ang) * dist))
-                py = int(round(cy + math.sin(ang) * dist * 0.72 + p * p * 14.0))
-                tw = 0.45 + 0.55 * math.sin(p * 26.0 + i)
-                ckind = 2 if (i % 4 == 0) else 0
-                cval = int(round(225 * fade * tw))
-                put(px, py, cval, ckind)
-                put(px + 1, py, cval * 0.55, ckind)
-                put(px, py + 1, cval * 0.55, ckind)
+                # 3) Center-then-outer reel spotlight blooms
+                v_spot = 0.0
+                if p_mid > 0.01:
+                    dm = math.hypot(x - rx_m, dy)
+                    if dm < r_mid:
+                        t = 1.0 - dm / r_mid
+                        v_spot = max(v_spot, (t * t) * p_mid * fade * 215.0)
+                if p_out > 0.01:
+                    for rx in (rx_l, rx_r):
+                        do = math.hypot(x - rx, dy)
+                        if do < r_out:
+                            t = 1.0 - do / r_out
+                            v_spot = max(v_spot, (t * t) * p_out * fade * 215.0)
 
-            frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
-        return frames
+                val = min(255, int(round(v_ring + v_cur + v_spot)))
+                if val >= 10:
+                    kind = 0 if (v_ring > 110 or v_spot > 120) else 1
+                    fr.append((y * FW + x, val, kind))
+        frames.append(fr)
 
-    def bake_mock_a():
-        frames = []
-        for f_idx in range(N_FRAMES):
-            p = (f_idx + 0.5) / N_FRAMES
-            fade = max(0.0, 1.0 - p * 0.85)
-            pix = {}
-            def put(x, y, val, kind):
-                if 0 <= x < W3D and 0 <= y < H3D and val >= 12:
-                    k = y * W3D + x
-                    prev = pix.get(k)
-                    if prev is None or val > prev[0]:
-                        pix[k] = (min(255, int(val)), kind)
+    # 5 44x28 Gaussian-bloomed icon masks for center/outer icon flash
+    IW, IH = 44, 28
+    icon_masks = []
+    for name in ICON_NAMES:
+        im = Image.open(ROOT / "assets" / "icons" / f"{name}.png").convert("RGBA").resize((IW, IH), Image.Resampling.LANCZOS)
+        alpha = im.split()[3]
+        glow = alpha.filter(ImageFilter.GaussianBlur(1.4))
+        ap = alpha.load()
+        gp = glow.load()
+        mask = [min(255, int(ap[x, y] * 0.75 + gp[x, y] * 0.65)) for y in range(IH) for x in range(IW)]
+        icon_masks.append(mask)
 
-            # 16 tapered plasma streaks
-            for i in range(16):
-                ang = (i / 16.0) * math.pi * 2.0 + 0.08
-                length = 18.0 + p * 115.0 * (0.7 + 0.3 * ((i * 7) % 3) / 2.0)
-                r0 = 10.0 + p * 35.0
-                steps = max(1, int((length - r0) * 1.2))
-                kind = 0 if (i % 2 == 0) else 1
-                sval = int(round(230 * fade * (0.9 if i % 2 == 0 else 0.65)))
-                for s in range(steps + 1):
-                    r = r0 + (length - r0) * (s / steps)
-                    px = int(round(cx + math.cos(ang) * r))
-                    py = int(round(cy + math.sin(ang) * r * 0.78))
-                    put(px, py, sval, kind)
-
-            # Triple staggered elliptical rings
-            for delay, kind, thick in ((0.0, 0, 1), (0.14, 1, 1), (0.28, 2, 1)):
-                lp = p - delay
-                if lp <= 0.0:
-                    continue
-                r = 10.0 + lp * (W3D * 0.54)
-                rfade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
-                steps = max(48, int(r * 4.0))
-                for s in range(steps):
-                    a = (s / steps) * math.pi * 2.0
-                    px = int(round(cx + math.cos(a) * r))
-                    py = int(round(cy + math.sin(a) * r * 0.84))
-                    put(px, py, 235 * rfade, kind)
-                    if kind == 0:
-                        put(px + 1, py, 180 * rfade, kind)
-
-            # 24 twinkling embers
-            for i in range(24):
-                ang = i * 2.39996
-                dist = 14.0 + p * (55.0 + (i % 5) * 28.0)
-                px = int(round(cx + math.cos(ang) * dist))
-                py = int(round(cy + math.sin(ang) * dist * 0.72 + p * p * 18.0))
-                tw = 0.5 + 0.5 * math.sin(p * 24.0 + i)
-                ckind = 2 if (i % 4 == 0) else 0
-                cval = int(round(235 * fade * tw))
-                put(px, py, cval, ckind)
-                put(px + 1, py, cval * 0.6, ckind)
-
-            frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
-        return frames
-
-    major = bake_mock_b()
-    sec = bake_mock_a()
-    print(f"Baked {N_FRAMES} Major FX ({sum(len(f) for f in major)} px) + {N_FRAMES} Secondary FX ({sum(len(f) for f in sec)} px)")
-    return major, sec
+    print(f"Baked {N_FRAMES} 3B frames ({sum(len(f) for f in frames)} sparse px) + 5 {IW}x{IH} icon bloom masks")
+    return frames, icon_masks
 
 
 def main():
@@ -639,8 +567,8 @@ def main():
         bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Italic.ttf", 13, "JB_ITALIC_15"),
     ]
 
-    print("Baking Mock B (Primary) + Mock A (Secondary) jackpot FX frames...")
-    fx_major, fx_sec = bake_jackpot_fx_frames()
+    print("Baking 3B (Smooth Gradient Ring + Sweeping Curtains + Icon Blooms)...")
+    fx_frames, fx_icon_masks = bake_jackpot_fx_frames()
 
     print(f"Writing {OUT_PATH}...")
     with open(OUT_PATH, "w", encoding="utf-8", newline="\n") as f:
@@ -723,22 +651,29 @@ def main():
             f.write(f"static const BitmapFont {name} = {{{line_h}, {name}_GLYPHS, {name}_BITMAP}};\n\n")
 
         f.write("struct FxSparsePixel {\n")
-        f.write("  uint16_t idx3d;\n")
+        f.write("  uint16_t idx160;\n")
         f.write("  uint8_t val;\n")
         f.write("  uint8_t kind;\n")
         f.write("};\n\n")
-        f.write(f"#define SLOT_FX_FRAMES {len(fx_major)}\n")
-        for prefix, fset in (("SLOT_FX_MAJOR", fx_major), ("SLOT_FX_SEC", fx_sec)):
-            for f_idx, fr in enumerate(fset):
-                f.write(f"static const FxSparsePixel {prefix}_FRAME_{f_idx}[{len(fr)}] = {{\n")
-                for i in range(0, len(fr), 8):
-                    chunk = ", ".join(f"{{{idx},{val},{kind}}}" for (idx, val, kind) in fr[i : i + 8])
-                    f.write(f"  {chunk},\n")
-                f.write("};\n\n")
-            f.write(f"static const FxSparsePixel * const {prefix}_PTRS[SLOT_FX_FRAMES] = {{\n")
-            f.write("  " + ", ".join(f"{prefix}_FRAME_{i}" for i in range(len(fset))) + "\n};\n")
-            f.write(f"static const uint16_t {prefix}_COUNTS[SLOT_FX_FRAMES] = {{\n")
-            f.write("  " + ", ".join(str(len(fr)) for fr in fset) + "\n};\n\n")
+        f.write(f"#define SLOT_FX_W {W3D // 2}\n")
+        f.write(f"#define SLOT_FX_H {H3D // 2}\n")
+        f.write(f"#define SLOT_FX_FRAMES {len(fx_frames)}\n")
+        f.write("#define SLOT_FX_ICON_W 44\n")
+        f.write("#define SLOT_FX_ICON_H 28\n")
+        for f_idx, fr in enumerate(fx_frames):
+            f.write(f"static const FxSparsePixel SLOT_FX_FRAME_{f_idx}[{len(fr)}] = {{\n")
+            for i in range(0, len(fr), 8):
+                chunk = ", ".join(f"{{{idx},{val},{kind}}}" for (idx, val, kind) in fr[i : i + 8])
+                f.write(f"  {chunk},\n")
+            f.write("};\n\n")
+        f.write("static const FxSparsePixel * const SLOT_FX_PTRS[SLOT_FX_FRAMES] = {\n")
+        f.write("  " + ", ".join(f"SLOT_FX_FRAME_{i}" for i in range(len(fx_frames))) + "\n};\n")
+        f.write("static const uint16_t SLOT_FX_COUNTS[SLOT_FX_FRAMES] = {\n")
+        f.write("  " + ", ".join(str(len(fr)) for fr in fx_frames) + "\n};\n\n")
+        for idx, mask in enumerate(fx_icon_masks):
+            write_u8_array(f, f"SLOT_FX_ICON_{idx}", mask)
+        f.write("static const uint8_t * const SLOT_FX_ICONS[SLOT_ICON_COUNT] = {\n")
+        f.write("  " + ", ".join(f"SLOT_FX_ICON_{i}" for i in range(len(fx_icon_masks))) + "\n};\n\n")
 
     print(f"Done! Header size: {OUT_PATH.stat().st_size / (1024 * 1024):.2f} MB")
 

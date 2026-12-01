@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Celebration FX Mocks — Bloom, Gradients &amp; Icons (320x192)</title>
+<title>Concept 3 + Light Curtain Explorations (All 6 Win Conditions)</title>
 <style>
   body {
     margin: 0; padding: 20px; background: #0a0d12; color: #e2e8f0;
@@ -27,40 +27,37 @@
 </style>
 </head>
 <body>
-  <h1>Celebration FX Mocks — Bloom, Gradients &amp; Icon Integration (320&times;192)</h1>
+  <h1>Concept 3 + Light Curtain — All 6 Win Conditions (320&times;192)</h1>
   <div class="bar">
-    <button data-tier="major" class="active">PRIMARY JACKPOT (250)</button>
-    <button data-tier="secondary">SECONDARY JACKPOT (50)</button>
-    <button data-tier="faction">FACTION MATCH (25)</button>
-    <button data-tier="trivial">TRIVIAL MATCH (10)</button>
-    <span style="width:12px"></span>
-    <button data-corp="helix" class="active">HELIX</button>
-    <button data-corp="reboot">REBOOT</button>
-    <button data-corp="endline">ENDLINE</button>
+    <button data-win="major" class="active">1. PRIMARY JACKPOT (250)</button>
+    <button data-win="secondary">2. SECONDARY JACKPOT (50)</button>
+    <button data-win="helix">3. FACTION: HELIX (25)</button>
+    <button data-win="reboot">4. FACTION: REBOOT (25)</button>
+    <button data-win="endline">5. FACTION: ENDLINE (25)</button>
+    <button data-win="trivial">6. TRIVIAL MATCH (10)</button>
     <button id="replayBtn">REPLAY</button>
   </div>
   <div class="grid">
     <div class="card">
-      <h2>Concept 1 — Bloom Lattice + Ghost Icon Echoes</h2>
-      <p>Soft multi-stop radial bloom + blurred glow pass behind the rings, with expanding holographic ghost silhouettes of the winning icon pulsing outward.</p>
+      <h2>3A — Twin Gap Curtains + 3-Reel Spotlight</h2>
+      <p>Vertical gradient light curtains in the 2 reel gaps, 3 synced radial spotlight blooms on the reels, center icon emblem pop, and feathered shockwave.</p>
       <canvas id="c1" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Concept 2 — Soft Light Curtains + Orbiting Mini-Icons</h2>
-      <p>Gradient light curtains blooming in the reel gaps with soft-haloed mini-icons drifting outward along orbital arcs + gradient shockwave.</p>
+      <h2>3B — Sweeping Curtain Wave + Triple Icon Bloom</h2>
+      <p>Light curtain sweeps outward from center across the 3 reels, blooming each winning icon in sequence (L &rarr; C &rarr; R) with a soft radial halo.</p>
       <canvas id="c2" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Concept 3 — 3-Reel Spotlight Bloom + Center Emblem</h2>
-      <p>Soft elliptical spotlight blooms on all 3 winning reels, a luminous icon emblem blooming in the center, and feathered gradient rings.</p>
+      <h2>3C — Cabinet Curtain Wash + Emblem Halo &amp; Embers</h2>
+      <p>Soft top-to-bottom + gap gradient curtain wash across the cabinet, luminous center icon emblem, feathered ring, and drifting soft embers.</p>
       <canvas id="c3" width="320" height="192"></canvas>
     </div>
   </div>
 
 <script>
 const W = 320, H = 192;
-let tier = "major";
-let corp = "helix";
+let winCond = "major";
 let tBurst = 0;
 
 const ICONS = {};
@@ -70,33 +67,23 @@ const ICONS = {};
   ICONS[name] = img;
 });
 
-document.querySelectorAll("button[data-tier]").forEach(b => {
+document.querySelectorAll("button[data-win]").forEach(b => {
   b.onclick = () => {
-    tier = b.dataset.tier;
-    document.querySelectorAll("button[data-tier]").forEach(x => x.classList.toggle("active", x === b));
-    tBurst = 0;
-  };
-});
-document.querySelectorAll("button[data-corp]").forEach(b => {
-  b.onclick = () => {
-    corp = b.dataset.corp;
-    document.querySelectorAll("button[data-corp]").forEach(x => x.classList.toggle("active", x === b));
+    winCond = b.dataset.win;
+    document.querySelectorAll("button[data-win]").forEach(x => x.classList.toggle("active", x === b));
     tBurst = 0;
   };
 });
 document.getElementById("replayBtn").onclick = () => { tBurst = 0; };
 
-function theme() {
-  const corpPal = {
-    helix:   { core: "#fff2b0", mid: "#ffba01", outer: "#9c5c00", accent: "#48c4ff" },
-    reboot:  { core: "#c8fff0", mid: "#02c294", outer: "#00664d", accent: "#48c4ff" },
-    endline: { core: "#ffc4c4", mid: "#ef3333", outer: "#7a0808", accent: "#ffba01" },
-  }[corp];
-  if (tier === "major")     return { icon: "neotropolis", scale: 1.00, core: "#fff8cc", mid: "#ffd34d", outer: "#c9740c", accent: "#38b6ff" };
-  if (tier === "secondary") return { icon: "resistance",  scale: 0.82, core: "#ffffff", mid: "#dce6f2", outer: "#627894", accent: "#70d6ff" };
-  if (tier === "faction")   return { icon: corp,          scale: 0.56, ...corpPal };
-  return                           { icon: corp,          scale: 0.34, core: "#cceeff", mid: "#48c4ff", outer: "#125288", accent: "#ffd34d" };
-}
+const WIN_THEMES = {
+  major:     { icon: "neotropolis", scale: 1.00, core: "#fff8cc", mid: "#ffd34d", accent: "#38b6ff", emblemScale: 0.90, rings: 2 },
+  secondary: { icon: "resistance",  scale: 0.84, core: "#ffffff", mid: "#dce6f2", accent: "#70d6ff", emblemScale: 0.65, rings: 2 },
+  helix:     { icon: "helix",       scale: 0.60, core: "#fff2b0", mid: "#ffba01", accent: "#48c4ff", emblemScale: 0.42, rings: 1 },
+  reboot:    { icon: "reboot",      scale: 0.60, core: "#c8fff0", mid: "#02c294", accent: "#48c4ff", emblemScale: 0.42, rings: 1 },
+  endline:   { icon: "endline",     scale: 0.60, core: "#ffc8c8", mid: "#ef3333", accent: "#ffba01", emblemScale: 0.42, rings: 1 },
+  trivial:   { icon: "helix",       scale: 0.36, core: "#d8f2ff", mid: "#48c4ff", accent: "#ffd34d", emblemScale: 0.18, rings: 1 },
+};
 
 function drawBackdrop(ctx, th) {
   ctx.fillStyle = "#06090e";
@@ -131,139 +118,179 @@ function softBloomDisc(ctx, x, y, r, colInner, colMid, alpha) {
   ctx.restore();
 }
 
-// Concept 1: Bloom Lattice + Ghost Icon Echoes
-function drawC1(ctx, p) {
-  const th = theme();
-  drawBackdrop(ctx, th);
-  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-
-  softBloomDisc(ctx, 160, 96, 45 + p * 125, th.core, th.mid, fade * 0.65);
-
-  const iconImg = ICONS[th.icon];
-  if (iconImg && iconImg.complete && iconImg.naturalWidth && tier !== "trivial") {
-    const s = 1.0 + p * (tier === "major" ? 2.2 : 1.5);
-    const iw = 68 * s, ih = 44 * s;
-    ctx.save();
-    ctx.filter = "blur(2px)";
-    ctx.globalAlpha = fade * (1 - p) * 0.85;
-    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
-    ctx.restore();
-  }
-
-  const rMain = 14 + p * (tier === "trivial" ? 95 : 155);
-  ctx.save();
-  ctx.shadowColor = th.mid;
-  ctx.shadowBlur = 12;
-  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.95);
-  ctx.strokeStyle = th.core;
-  ctx.lineWidth = tier === "major" ? 3 : 2;
-  ctx.beginPath();
-  ctx.arc(160, 96, rMain, 0, Math.PI * 2);
-  ctx.stroke();
-
-  if (tier === "major" || tier === "secondary") {
-    const rOct = 18 + p * 165;
-    ctx.strokeStyle = th.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let k = 0; k <= 8; k++) {
-      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
-      const x = 160 + Math.cos(a) * rOct, y = 96 + Math.sin(a) * rOct * 0.8;
-      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-  ctx.restore();
-}
-
-// Concept 2: Soft Light Curtains + Orbiting Mini-Icons
-function drawC2(ctx, p) {
-  const th = theme();
-  drawBackdrop(ctx, th);
-  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-
+function drawGapCurtains(ctx, p, th, fade) {
   [112, 208].forEach(gx => {
-    const pw = 12 + Math.sin(p * Math.PI) * 26 * th.scale;
+    const pw = 10 + Math.sin(p * Math.PI) * 24 * th.scale;
     const g = ctx.createLinearGradient(gx - pw, 0, gx + pw, 0);
     g.addColorStop(0, "rgba(0,0,0,0)");
     g.addColorStop(0.5, th.mid);
     g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = fade * 0.8;
+    ctx.save();
+    ctx.globalAlpha = fade * 0.78;
     ctx.fillStyle = g;
     ctx.fillRect(gx - pw, 0, pw * 2, H);
+    ctx.restore();
+  });
+}
+
+// 3A: Twin Gap Curtains + 3-Reel Spotlight
+function draw3A(ctx, p) {
+  const th = WIN_THEMES[winCond];
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
+  const pulse = Math.sin(p * Math.PI);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  drawGapCurtains(ctx, p, th, fade);
+  [64, 160, 256].forEach(rx => {
+    softBloomDisc(ctx, rx, 96, 30 + pulse * 36 * th.scale, th.core, th.mid, fade * 0.72);
   });
 
-  softBloomDisc(ctx, 160, 96, 35 + p * 95, th.core, th.mid, fade * 0.55);
-
   const iconImg = ICONS[th.icon];
-  const count = tier === "major" ? 6 : (tier === "secondary" ? 4 : (tier === "faction" ? 3 : 0));
-  if (iconImg && iconImg.complete && iconImg.naturalWidth && count > 0) {
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + p * 2.4;
-      const dist = 16 + p * 88;
-      const mx = 160 + Math.cos(a) * dist;
-      const my = 96 + Math.sin(a) * dist * 0.65;
-      softBloomDisc(ctx, mx, my, 18, th.core, th.mid, fade * 0.55);
-      ctx.globalAlpha = fade * 0.9;
-      ctx.drawImage(iconImg, mx - 11, my - 7, 22, 14);
-    }
+  if (iconImg && iconImg.complete && iconImg.naturalWidth && winCond !== "trivial") {
+    const s = 0.92 + pulse * th.emblemScale;
+    const iw = 68 * s, ih = 44 * s;
+    ctx.save();
+    ctx.shadowColor = th.core;
+    ctx.shadowBlur = 14;
+    ctx.globalAlpha = fade * 0.92;
+    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
+    ctx.restore();
   }
 
-  const r = 12 + p * 145;
+  for (let i = 0; i < th.rings; i++) {
+    const lp = p - i * 0.2;
+    if (lp <= 0) continue;
+    const r = 14 + lp * 155;
+    ctx.save();
+    ctx.shadowColor = th.mid;
+    ctx.shadowBlur = 12;
+    ctx.globalAlpha = Math.max(0, (1 - lp) * th.scale * (i === 0 ? 0.95 : 0.65));
+    ctx.strokeStyle = i === 0 ? th.core : th.accent;
+    ctx.lineWidth = i === 0 ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(160, 96, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// 3B: Sweeping Curtain Wave + Center-then-Outer Reel Flash + Smooth Gradient Ring
+function draw3B(ctx, p) {
+  const th = WIN_THEMES[winCond];
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  // Smooth radial-gradient growing ring (no hard stroke!)
+  const rRing = 12 + p * 155;
+  const ringW = 16 + p * 10;
+  const rIn = Math.max(0, rRing - ringW);
+  const rOut = rRing + ringW;
+  const rg = ctx.createRadialGradient(160, 96, rIn, 160, 96, rOut);
+  rg.addColorStop(0.0, "rgba(0,0,0,0)");
+  rg.addColorStop(0.45, th.mid);
+  rg.addColorStop(0.55, th.core);
+  rg.addColorStop(1.0, "rgba(0,0,0,0)");
+  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.9);
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outward sweeping curtain bands from center
+  [-1, 1].forEach(dir => {
+    const cx = 160 + dir * p * 150;
+    const cw = 28;
+    const g = ctx.createLinearGradient(cx - cw, 0, cx + cw, 0);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(0.5, th.mid);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.globalAlpha = fade * 0.72;
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - cw, 0, cw * 2, H);
+  });
+
+  // Middle reel flashes first (p=0.04..0.54), then outer two reels together (p=0.28..0.84)
+  const iconImg = ICONS[th.icon];
+  const flashReel = (rx, tStart, tEnd) => {
+    const lp = Math.max(0, Math.min(1, (p - tStart) / (tEnd - tStart)));
+    const pulse = Math.sin(lp * Math.PI);
+    if (pulse <= 0.01) return;
+    softBloomDisc(ctx, rx, 96, 26 + pulse * 40 * th.scale, th.core, th.mid, fade * pulse * 0.9);
+    if (iconImg && iconImg.complete && iconImg.naturalWidth && winCond !== "trivial") {
+      const s = 1.0 + pulse * (th.emblemScale * 0.55);
+      const iw = 68 * s, ih = 44 * s;
+      ctx.save();
+      ctx.shadowColor = th.core;
+      ctx.shadowBlur = 12;
+      ctx.globalAlpha = fade * pulse * 0.92;
+      ctx.drawImage(iconImg, rx - iw / 2, 96 - ih / 2, iw, ih);
+      ctx.restore();
+    }
+  };
+  flashReel(160, 0.04, 0.54);
+  flashReel(64,  0.28, 0.84);
+  flashReel(256, 0.28, 0.84);
+  ctx.restore();
+}
+
+// 3C: Cabinet Curtain Wash + Emblem Halo & Embers
+function draw3C(ctx, p) {
+  const th = WIN_THEMES[winCond];
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
+  const pulse = Math.sin(p * Math.PI);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  // Top/bottom vertical curtain wash + gap curtains
+  const vg = ctx.createLinearGradient(0, 0, 0, H);
+  vg.addColorStop(0.0, th.mid);
+  vg.addColorStop(0.35, "rgba(0,0,0,0)");
+  vg.addColorStop(0.65, "rgba(0,0,0,0)");
+  vg.addColorStop(1.0, th.mid);
+  ctx.globalAlpha = fade * 0.35;
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+  drawGapCurtains(ctx, p, th, fade);
+
+  [64, 160, 256].forEach(rx => {
+    softBloomDisc(ctx, rx, 96, 28 + pulse * 30 * th.scale, th.core, th.mid, fade * 0.65);
+  });
+
+  const iconImg = ICONS[th.icon];
+  if (iconImg && iconImg.complete && iconImg.naturalWidth && winCond !== "trivial") {
+    const s = 0.9 + pulse * th.emblemScale;
+    const iw = 68 * s, ih = 44 * s;
+    ctx.save();
+    ctx.shadowColor = th.core;
+    ctx.shadowBlur = 16;
+    ctx.globalAlpha = fade * 0.92;
+    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
+    ctx.restore();
+  }
+
+  // Soft embers
+  const nEmbers = winCond === "trivial" ? 10 : 20;
+  for (let i = 0; i < nEmbers; i++) {
+    const ang = i * 2.39996;
+    const dist = 16 + p * (48 + (i % 5) * 26);
+    const ex = 160 + Math.cos(ang) * dist;
+    const ey = 96 + Math.sin(ang) * dist * 0.72;
+    softBloomDisc(ctx, ex, ey, 6, th.core, th.mid, fade * (0.5 + 0.5 * Math.sin(p * 24 + i)));
+  }
+
+  const r = 14 + p * 155;
   ctx.shadowColor = th.mid;
-  ctx.shadowBlur = 10;
-  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.85);
+  ctx.shadowBlur = 12;
+  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.92);
   ctx.strokeStyle = th.core;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(160, 96, r, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.restore();
-}
-
-// Concept 3: 3-Reel Spotlight Bloom + Center Emblem
-function drawC3(ctx, p) {
-  const th = theme();
-  drawBackdrop(ctx, th);
-  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-
-  const pulse = Math.sin(p * Math.PI);
-  [64, 160, 256].forEach(rx => {
-    softBloomDisc(ctx, rx, 96, 34 + pulse * 34, th.core, th.mid, fade * 0.72);
-  });
-
-  const iconImg = ICONS[th.icon];
-  if (iconImg && iconImg.complete && iconImg.naturalWidth) {
-    const s = 0.9 + pulse * (tier === "major" ? 0.85 : (tier === "secondary" ? 0.6 : 0.35));
-    const iw = 68 * s, ih = 44 * s;
-    ctx.save();
-    ctx.shadowColor = th.core;
-    ctx.shadowBlur = 14;
-    ctx.globalAlpha = fade * 0.9;
-    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
-    ctx.restore();
-  }
-
-  [0, 0.2].forEach((d, idx) => {
-    const lp = p - d;
-    if (lp <= 0) return;
-    const r = 14 + lp * 155;
-    ctx.shadowColor = th.mid;
-    ctx.shadowBlur = 12;
-    ctx.globalAlpha = Math.max(0, (1 - lp) * th.scale * (idx === 0 ? 0.95 : 0.65));
-    ctx.strokeStyle = idx === 0 ? th.core : th.accent;
-    ctx.lineWidth = idx === 0 ? 3 : 2;
-    ctx.beginPath();
-    ctx.arc(160, 96, r, 0, Math.PI * 2);
-    ctx.stroke();
-  });
   ctx.restore();
 }
 
@@ -275,9 +302,9 @@ function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   tBurst = (tBurst + dt * 0.72) % 1.0;
-  drawC1(c1, tBurst);
-  drawC2(c2, tBurst);
-  drawC3(c3, tBurst);
+  draw3A(c1, tBurst);
+  draw3B(c2, tBurst);
+  draw3C(c3, tBurst);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

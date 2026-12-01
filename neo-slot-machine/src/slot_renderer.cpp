@@ -18,21 +18,15 @@ static const uint8_t *gTileIdxs[SLOT_ICON_COUNT] = {
 };
 static const ReelLutPixel *gReelLut[3] = { REEL_LUT_0, REEL_LUT_1, REEL_LUT_2 };
 static const ReelRowSpan *gReelSpans[3] = { REEL_SPANS_0, REEL_SPANS_1, REEL_SPANS_2 };
-static const FxSparsePixel *gFxMajorFrames[SLOT_FX_FRAMES] = {
-  SLOT_FX_MAJOR_FRAME_0, SLOT_FX_MAJOR_FRAME_1, SLOT_FX_MAJOR_FRAME_2, SLOT_FX_MAJOR_FRAME_3,
-  SLOT_FX_MAJOR_FRAME_4, SLOT_FX_MAJOR_FRAME_5, SLOT_FX_MAJOR_FRAME_6, SLOT_FX_MAJOR_FRAME_7,
-  SLOT_FX_MAJOR_FRAME_8, SLOT_FX_MAJOR_FRAME_9, SLOT_FX_MAJOR_FRAME_10, SLOT_FX_MAJOR_FRAME_11,
-  SLOT_FX_MAJOR_FRAME_12, SLOT_FX_MAJOR_FRAME_13, SLOT_FX_MAJOR_FRAME_14, SLOT_FX_MAJOR_FRAME_15,
-  SLOT_FX_MAJOR_FRAME_16, SLOT_FX_MAJOR_FRAME_17, SLOT_FX_MAJOR_FRAME_18, SLOT_FX_MAJOR_FRAME_19,
-  SLOT_FX_MAJOR_FRAME_20, SLOT_FX_MAJOR_FRAME_21, SLOT_FX_MAJOR_FRAME_22, SLOT_FX_MAJOR_FRAME_23,
+static const FxSparsePixel *gFxFrames[SLOT_FX_FRAMES] = {
+  SLOT_FX_FRAME_0, SLOT_FX_FRAME_1, SLOT_FX_FRAME_2, SLOT_FX_FRAME_3,
+  SLOT_FX_FRAME_4, SLOT_FX_FRAME_5, SLOT_FX_FRAME_6, SLOT_FX_FRAME_7,
+  SLOT_FX_FRAME_8, SLOT_FX_FRAME_9, SLOT_FX_FRAME_10, SLOT_FX_FRAME_11,
+  SLOT_FX_FRAME_12, SLOT_FX_FRAME_13, SLOT_FX_FRAME_14, SLOT_FX_FRAME_15,
+  SLOT_FX_FRAME_16, SLOT_FX_FRAME_17, SLOT_FX_FRAME_18, SLOT_FX_FRAME_19,
 };
-static const FxSparsePixel *gFxSecFrames[SLOT_FX_FRAMES] = {
-  SLOT_FX_SEC_FRAME_0, SLOT_FX_SEC_FRAME_1, SLOT_FX_SEC_FRAME_2, SLOT_FX_SEC_FRAME_3,
-  SLOT_FX_SEC_FRAME_4, SLOT_FX_SEC_FRAME_5, SLOT_FX_SEC_FRAME_6, SLOT_FX_SEC_FRAME_7,
-  SLOT_FX_SEC_FRAME_8, SLOT_FX_SEC_FRAME_9, SLOT_FX_SEC_FRAME_10, SLOT_FX_SEC_FRAME_11,
-  SLOT_FX_SEC_FRAME_12, SLOT_FX_SEC_FRAME_13, SLOT_FX_SEC_FRAME_14, SLOT_FX_SEC_FRAME_15,
-  SLOT_FX_SEC_FRAME_16, SLOT_FX_SEC_FRAME_17, SLOT_FX_SEC_FRAME_18, SLOT_FX_SEC_FRAME_19,
-  SLOT_FX_SEC_FRAME_20, SLOT_FX_SEC_FRAME_21, SLOT_FX_SEC_FRAME_22, SLOT_FX_SEC_FRAME_23,
+static const uint8_t *gFxIcons[SLOT_ICON_COUNT] = {
+  SLOT_FX_ICON_0, SLOT_FX_ICON_1, SLOT_FX_ICON_2, SLOT_FX_ICON_3, SLOT_FX_ICON_4
 };
 
 void slotInitRendererCache() {
@@ -64,8 +58,10 @@ void slotInitRendererCache() {
   gReelSpans[1] = (const ReelRowSpan *)psramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
   gReelSpans[2] = (const ReelRowSpan *)psramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
   for (int i = 0; i < SLOT_FX_FRAMES; i++) {
-    gFxMajorFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_MAJOR_PTRS[i], sizeof(FxSparsePixel) * SLOT_FX_MAJOR_COUNTS[i]);
-    gFxSecFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_SEC_PTRS[i], sizeof(FxSparsePixel) * SLOT_FX_SEC_COUNTS[i]);
+    gFxFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_PTRS[i], sizeof(FxSparsePixel) * SLOT_FX_COUNTS[i]);
+  }
+  for (int i = 0; i < SLOT_ICON_COUNT; i++) {
+    gFxIcons[i] = (const uint8_t *)sramCopy(SLOT_FX_ICONS[i], SLOT_FX_ICON_W * SLOT_FX_ICON_H);
   }
 #endif
 }
@@ -447,27 +443,41 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
   const int y3dBegin = (yBegin * 2) / 5;
   const int y3dEnd = (yEndBand * 2) / 5;
 
-  // Locate starting FX pixel once per band (instead of binary-searching per strip)
+  // Locate starting 160x96 3B FX pixel once per band
   const FxSparsePixel *fxArr = nullptr;
   int fxCnt = 0, fxCursor = 0;
+  int fxMidPulse = 0, fxOutPulse = 0;
   if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
-    int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
+    float p = st.winFxProgress;
+    int fIdx = (int)(p * SLOT_FX_FRAMES);
     if (fIdx < 0) fIdx = 0;
     if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
-    fxArr = st.winFxMajor ? gFxMajorFrames[fIdx] : gFxSecFrames[fIdx];
-    fxCnt = st.winFxMajor ? SLOT_FX_MAJOR_COUNTS[fIdx] : SLOT_FX_SEC_COUNTS[fIdx];
-    const uint16_t startIdx = (uint16_t)(y3dBegin * SLOT_3D_W);
+    fxArr = gFxFrames[fIdx];
+    fxCnt = SLOT_FX_COUNTS[fIdx];
+    const uint16_t startIdx = (uint16_t)((y3dBegin >> 1) * SLOT_FX_W);
     int lo = 0, hi = fxCnt;
     while (lo < hi) {
       int mid = (lo + hi) >> 1;
-      if (fxArr[mid].idx3d < startIdx) lo = mid + 1;
+      if (fxArr[mid].idx160 < startIdx) lo = mid + 1;
       else hi = mid;
     }
     fxCursor = lo;
+
+    auto reelPulseQ8 = [&](float t0, float t1) -> int {
+      float lp = (p - t0) / (t1 - t0);
+      if (lp <= 0.0f || lp >= 1.0f) return 0;
+      float s = sinf(lp * 3.1415926f);
+      return (int)(s * st.winFxScaleQ8);
+    };
+    if (st.winFxScaleQ8 > 100) {
+      fxMidPulse = reelPulseQ8(0.04f, 0.54f);
+      fxOutPulse = reelPulseQ8(0.28f, 0.84f);
+    }
   }
-  const int fxPalR[3] = { std::min(255, (int)st.winR + 60), (int)st.winR, 56 };
-  const int fxPalG[3] = { std::min(255, (int)st.winG + 60), (int)st.winG, 182 };
-  const int fxPalB[3] = { std::min(255, (int)st.winB + 60), (int)st.winB, 255 };
+  const int fxScale = st.winFxScaleQ8 ? st.winFxScaleQ8 : 255;
+  const int fxPalR[2] = { (std::min(255, (int)st.winR + 60) * fxScale) >> 8, ((int)st.winR * fxScale) >> 8 };
+  const int fxPalG[2] = { (std::min(255, (int)st.winG + 60) * fxScale) >> 8, ((int)st.winG * fxScale) >> 8 };
+  const int fxPalB[2] = { (std::min(255, (int)st.winB + 60) * fxScale) >> 8, ((int)st.winB * fxScale) >> 8 };
 
   for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, y3dEnd - y0);
@@ -540,20 +550,57 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Pre-rendered jackpot FX: Mock B1 (Primary) or Mock A (Secondary), linear cursor
+    // Pre-rendered 3B celebration FX (160x96 smooth gradient ring + sweeping curtains + reel spotlights)
     if (fxArr) {
-      const uint16_t idxMin = (uint16_t)(y0 * SLOT_3D_W);
-      const uint16_t idxMax = (uint16_t)((y0 + curH) * SLOT_3D_W);
-      while (fxCursor < fxCnt && fxArr[fxCursor].idx3d < idxMax) {
+      const int fyMax = (y0 + curH + 1) >> 1;
+      const uint16_t idxMax = (uint16_t)(fyMax * SLOT_FX_W);
+      while (fxCursor < fxCnt && fxArr[fxCursor].idx160 < idxMax) {
         const FxSparsePixel &fp = fxArr[fxCursor++];
-        int localIdx = fp.idx3d - idxMin;
-        int br, bg, bb;
-        unpack565(strip3D[localIdx], br, bg, bb);
-        int kd = fp.kind < 3 ? fp.kind : 0;
-        br += (fxPalR[kd] * fp.val) >> 8;
-        bg += (fxPalG[kd] * fp.val) >> 8;
-        bb += (fxPalB[kd] * fp.val) >> 8;
-        strip3D[localIdx] = pack565(br, bg, bb);
+        int fy = fp.idx160 / SLOT_FX_W;
+        int fx = fp.idx160 - fy * SLOT_FX_W;
+        int kd = fp.kind & 1;
+        int ar = (fxPalR[kd] * fp.val) >> 8;
+        int ag = (fxPalG[kd] * fp.val) >> 8;
+        int ab = (fxPalB[kd] * fp.val) >> 8;
+        int y3a = fy * 2, x3a = fx * 2;
+        for (int oy = 0; oy < 2; oy++) {
+          int sy = (y3a + oy) - y0;
+          if ((unsigned)sy >= (unsigned)curH) continue;
+          int base = sy * SLOT_3D_W + x3a;
+          for (int ox = 0; ox < 2; ox++) {
+            int br, bg, bb;
+            unpack565(strip3D[base + ox], br, bg, bb);
+            strip3D[base + ox] = pack565(br + ar, bg + ag, bb + ab);
+          }
+        }
+      }
+
+      // Center-then-outer winning icon bloom (44x28 centered at y=96, x=64/160/256)
+      if ((fxMidPulse > 0 || fxOutPulse > 0) && st.winFxIcon < SLOT_ICON_COUNT) {
+        const uint8_t *imask = gFxIcons[st.winFxIcon];
+        static constexpr int IY0 = (SLOT_3D_H - SLOT_FX_ICON_H) / 2;
+        for (int sy = 0; sy < curH; sy++) {
+          int iy = (y0 + sy) - IY0;
+          if ((unsigned)iy >= SLOT_FX_ICON_H) continue;
+          const uint8_t *mrow = imask + iy * SLOT_FX_ICON_W;
+          auto blitIcon = [&](int cx3d, int pulseQ8) {
+            if (pulseQ8 <= 4) return;
+            int ix0 = cx3d - SLOT_FX_ICON_W / 2;
+            uint16_t *dst = strip3D + sy * SLOT_3D_W + ix0;
+            for (int ix = 0; ix < SLOT_FX_ICON_W; ix++) {
+              int a = (mrow[ix] * pulseQ8) >> 8;
+              if (a < 8) continue;
+              int br, bg, bb;
+              unpack565(dst[ix], br, bg, bb);
+              dst[ix] = pack565(br + ((fxPalR[0] * a) >> 8),
+                                bg + ((fxPalG[0] * a) >> 8),
+                                bb + ((fxPalB[0] * a) >> 8));
+            }
+          };
+          blitIcon(160, fxMidPulse);
+          blitIcon(64, fxOutPulse);
+          blitIcon(256, fxOutPulse);
+        }
       }
     }
 

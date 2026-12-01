@@ -331,6 +331,8 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       winFlashDecay_ = 0.52f;
       rs_.winStrobe = true;
       rs_.winFxProgress = 0.0f;
+      rs_.winFxIcon = m;
+      rs_.winFxScaleQ8 = 255;
       rs_.winFxMajor = true;
       rs_.winR = 255; rs_.winG = 211; rs_.winB = 77;
       potPoints_ += 250;
@@ -341,6 +343,8 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       winFlashDecay_ = 0.52f;
       rs_.winStrobe = true;
       rs_.winFxProgress = 0.0f;
+      rs_.winFxIcon = m;
+      rs_.winFxScaleQ8 = 214;
       rs_.winFxMajor = false;
       rs_.winR = 224; rs_.winG = 228; rs_.winB = 235;
       potPoints_ += 50;
@@ -352,8 +356,20 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       rs_.winFlash = spinUsedLucky_ ? 0.58f : 0.72f;
       winFlashDecay_ = 0.95f;
       rs_.winStrobe = false;
-      if (spinUsedLucky_) { rs_.winR = 255; rs_.winG = 195; rs_.winB = 65; }
-      else { rs_.winR = 65; rs_.winG = 215; rs_.winB = 255; }
+      rs_.winFxProgress = 0.0f;
+      rs_.winFxIcon = m;
+      rs_.winFxScaleQ8 = ownCorp ? 153 : 92;
+      rs_.winFxMajor = false;
+      if (ownCorp) {
+        uint16_t cc = corpColor565(currentBand_.corp);
+        rs_.winR = ((cc >> 8) & 0xF8); rs_.winR |= rs_.winR >> 5;
+        rs_.winG = ((cc >> 3) & 0xFC); rs_.winG |= rs_.winG >> 6;
+        rs_.winB = ((cc << 3) & 0xF8); rs_.winB |= rs_.winB >> 5;
+      } else if (spinUsedLucky_) {
+        rs_.winR = 255; rs_.winG = 195; rs_.winB = 65;
+      } else {
+        rs_.winR = 65; rs_.winG = 215; rs_.winB = 255;
+      }
       potPoints_ += pts;
       char buf[16];
       snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
