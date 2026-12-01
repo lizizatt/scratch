@@ -2,20 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Jackpot Splash Mocks (Pre-renderable 320x192 -> 800x480)</title>
+<title>Celebration FX Mocks — Bloom, Gradients &amp; Icons (320x192)</title>
 <style>
   body {
     margin: 0; padding: 20px; background: #0a0d12; color: #e2e8f0;
     font-family: system-ui, -apple-system, sans-serif;
   }
   h1 { font-size: 18px; margin: 0 0 6px; }
-  .bar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
   button {
     background: #1b2432; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px;
-    padding: 7px 14px; font-weight: 600; cursor: pointer;
+    padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
   }
   button.active { background: #3b2d0a; border-color: #ffd34d; color: #ffd34d; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(500px, 1fr)); gap: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
   .card { background: #111722; border: 1px solid #263142; border-radius: 10px; padding: 12px; }
   .card h2 { font-size: 15px; margin: 0 0 4px; color: #9bd8ff; }
   .card p { font-size: 12px; color: #94a3b8; margin: 0 0 10px; }
@@ -27,248 +27,257 @@
 </style>
 </head>
 <body>
-  <h1>Primary Jackpot Splash Mocks — Mock B + Circular Elements (320&times;192)</h1>
+  <h1>Celebration FX Mocks — Bloom, Gradients &amp; Icon Integration (320&times;192)</h1>
   <div class="bar">
-    <button id="tierMajor" class="active">PRIMARY JACKPOT (GOLD)</button>
-    <button id="tierSec">SECONDARY JACKPOT (SILVER)</button>
-    <button id="replayBtn">REPLAY BURST</button>
-    <span style="font-size:12px;color:#94a3b8;">Three circular-enhanced evolutions of Mock B (zero-lag sparse 24-frame sprite sheets at 320&times;192).</span>
+    <button data-tier="major" class="active">PRIMARY JACKPOT (250)</button>
+    <button data-tier="secondary">SECONDARY JACKPOT (50)</button>
+    <button data-tier="faction">FACTION MATCH (25)</button>
+    <button data-tier="trivial">TRIVIAL MATCH (10)</button>
+    <span style="width:12px"></span>
+    <button data-corp="helix" class="active">HELIX</button>
+    <button data-corp="reboot">REBOOT</button>
+    <button data-corp="endline">ENDLINE</button>
+    <button id="replayBtn">REPLAY</button>
   </div>
   <div class="grid">
     <div class="card">
-      <h2>Mock B1 — Orbital Halo &amp; Gyro Rings</h2>
-      <p>Adds a bright circular core ring + counter-rotating segmented circular gyro arcs around the center reel, layered with Mock B's octagon, gap pillars, and soft embers.</p>
-      <canvas id="cA" width="320" height="192"></canvas>
+      <h2>Concept 1 — Bloom Lattice + Ghost Icon Echoes</h2>
+      <p>Soft multi-stop radial bloom + blurred glow pass behind the rings, with expanding holographic ghost silhouettes of the winning icon pulsing outward.</p>
+      <canvas id="c1" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Mock B2 — Ripple Cascade &amp; Bokeh Orbs</h2>
-      <p>Adds 3 concentric circular shockwave ripples, a crisp horizontal gold lens-flare streak, and circular bokeh orbs drifting out alongside the octagon and gap pillars.</p>
-      <canvas id="cB" width="320" height="192"></canvas>
+      <h2>Concept 2 — Soft Light Curtains + Orbiting Mini-Icons</h2>
+      <p>Gradient light curtains blooming in the reel gaps with soft-haloed mini-icons drifting outward along orbital arcs + gradient shockwave.</p>
+      <canvas id="c2" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Mock B3 — Dial Crown &amp; Dual Wavefront</h2>
-      <p>Adds a sweeping circular crown ring with 12 radial circular pips, paired circular + octagonal dual wavefronts, and rising soft embers.</p>
-      <canvas id="cC" width="320" height="192"></canvas>
+      <h2>Concept 3 — 3-Reel Spotlight Bloom + Center Emblem</h2>
+      <p>Soft elliptical spotlight blooms on all 3 winning reels, a luminous icon emblem blooming in the center, and feathered gradient rings.</p>
+      <canvas id="c3" width="320" height="192"></canvas>
     </div>
   </div>
 
 <script>
 const W = 320, H = 192;
-let isMajor = true;
+let tier = "major";
+let corp = "helix";
 let tBurst = 0;
 
-document.getElementById("tierMajor").onclick = () => {
-  isMajor = true;
-  document.getElementById("tierMajor").classList.add("active");
-  document.getElementById("tierSec").classList.remove("active");
-  tBurst = 0;
-};
-document.getElementById("tierSec").onclick = () => {
-  isMajor = false;
-  document.getElementById("tierSec").classList.add("active");
-  document.getElementById("tierMajor").classList.remove("active");
-  tBurst = 0;
-};
+const ICONS = {};
+["neotropolis", "resistance", "helix", "reboot", "endline"].forEach(name => {
+  const img = new Image();
+  img.src = `../assets/icons/${name}.png`;
+  ICONS[name] = img;
+});
+
+document.querySelectorAll("button[data-tier]").forEach(b => {
+  b.onclick = () => {
+    tier = b.dataset.tier;
+    document.querySelectorAll("button[data-tier]").forEach(x => x.classList.toggle("active", x === b));
+    tBurst = 0;
+  };
+});
+document.querySelectorAll("button[data-corp]").forEach(b => {
+  b.onclick = () => {
+    corp = b.dataset.corp;
+    document.querySelectorAll("button[data-corp]").forEach(x => x.classList.toggle("active", x === b));
+    tBurst = 0;
+  };
+});
 document.getElementById("replayBtn").onclick = () => { tBurst = 0; };
 
-function pal() {
-  return isMajor
-    ? { core: "#fff8cc", mid: "#ffd34d", outer: "#e08b14", accent: "#38b6ff" }
-    : { core: "#ffffff", mid: "#dce6f2", outer: "#7a8ea6", accent: "#70d6ff" };
+function theme() {
+  const corpPal = {
+    helix:   { core: "#fff2b0", mid: "#ffba01", outer: "#9c5c00", accent: "#48c4ff" },
+    reboot:  { core: "#c8fff0", mid: "#02c294", outer: "#00664d", accent: "#48c4ff" },
+    endline: { core: "#ffc4c4", mid: "#ef3333", outer: "#7a0808", accent: "#ffba01" },
+  }[corp];
+  if (tier === "major")     return { icon: "neotropolis", scale: 1.00, core: "#fff8cc", mid: "#ffd34d", outer: "#c9740c", accent: "#38b6ff" };
+  if (tier === "secondary") return { icon: "resistance",  scale: 0.82, core: "#ffffff", mid: "#dce6f2", outer: "#627894", accent: "#70d6ff" };
+  if (tier === "faction")   return { icon: corp,          scale: 0.56, ...corpPal };
+  return                           { icon: corp,          scale: 0.34, core: "#cceeff", mid: "#48c4ff", outer: "#125288", accent: "#ffd34d" };
 }
 
-function drawBackdrop(ctx) {
+function drawBackdrop(ctx, th) {
   ctx.fillStyle = "#06090e";
   ctx.fillRect(0, 0, W, H);
-  // Subtle reel silhouettes so you can judge contrast over the reels
-  ctx.strokeStyle = "#1b2432";
-  ctx.lineWidth = 1;
+  const iconImg = ICONS[th.icon];
   [18, 114, 210].forEach(x => {
     ctx.fillStyle = "#0b1018";
     ctx.fillRect(x, 12, 92, 168);
+    ctx.strokeStyle = "#1b2432";
     ctx.strokeRect(x, 12, 92, 168);
-    ctx.strokeStyle = "#263244";
-    ctx.strokeRect(x + 4, 68, 84, 56);
+    ctx.fillStyle = "#05080c";
+    ctx.fillRect(x + 6, 70, 80, 52);
+    if (iconImg && iconImg.complete && iconImg.naturalWidth) {
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.drawImage(iconImg, x + 12, 74, 68, 44);
+      ctx.restore();
+    }
   });
 }
 
-// Shared Mock B base: twin slim gap pillars + octagonal cyber ring + confetti + soft embers
-function drawMockBBase(ctx, p, c, fade) {
-  [112, 208].forEach(gx => {
-    const pw = Math.round(3 + Math.sin(p * Math.PI) * 6);
-    const grad = ctx.createLinearGradient(gx - pw, 0, gx + pw, 0);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(0.5, c.mid);
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = fade * 0.78;
-    ctx.fillStyle = grad;
-    ctx.fillRect(gx - pw, 0, pw * 2, H);
-  });
-
-  // Octagonal cyber ring
-  const rOct = 16 + p * 165;
-  ctx.globalAlpha = Math.max(0, (1 - p) * 0.85);
-  ctx.strokeStyle = c.accent;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (let k = 0; k <= 8; k++) {
-    const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
-    const x = 160 + Math.cos(a) * rOct;
-    const y = 96 + Math.sin(a) * rOct * 0.8;
-    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-
-  // Confetti + soft twinkling embers
-  for (let i = 0; i < 24; i++) {
-    const ang = (i * 1.97) + 0.2;
-    const d = 12 + p * (60 + (i % 4) * 30);
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = i % 3 === 0 ? c.accent : (i % 2 === 0 ? c.core : c.mid);
-    ctx.fillRect(Math.round(160 + Math.cos(ang) * d), Math.round(96 + Math.sin(ang) * d * 0.72), 2, 2);
-  }
-  for (let i = 0; i < 24; i++) {
-    const ang = i * 2.39996 + 0.5;
-    const dist = 16 + p * (50 + (i % 5) * 28);
-    ctx.globalAlpha = fade * (0.45 + 0.55 * Math.sin(p * 26 + i));
-    ctx.fillStyle = i % 4 === 0 ? c.accent : c.core;
-    ctx.fillRect(Math.round(160 + Math.cos(ang) * dist), Math.round(96 + Math.sin(ang) * dist * 0.72 + p * p * 14), 2, 2);
-  }
+function softBloomDisc(ctx, x, y, r, colInner, colMid, alpha) {
+  if (r <= 1 || alpha <= 0.01) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0.0, colInner);
+  g.addColorStop(0.45, colMid);
+  g.addColorStop(1.0, "rgba(0,0,0,0)");
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  ctx.restore();
 }
 
-// Mock B1: Orbital Halo & Gyro Rings
-function drawMockA(ctx, p) {
-  drawBackdrop(ctx);
-  const c = pal();
-  const fade = Math.max(0, 1 - p * 0.82);
+// Concept 1: Bloom Lattice + Ghost Icon Echoes
+function drawC1(ctx, p) {
+  const th = theme();
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  drawMockBBase(ctx, p, c, fade);
 
-  // Expanding bright circular core ring
-  const rMain = 12 + p * 155;
-  ctx.globalAlpha = Math.max(0, (1 - p) * 0.95);
-  ctx.strokeStyle = c.core;
-  ctx.lineWidth = 3;
+  softBloomDisc(ctx, 160, 96, 45 + p * 125, th.core, th.mid, fade * 0.65);
+
+  const iconImg = ICONS[th.icon];
+  if (iconImg && iconImg.complete && iconImg.naturalWidth && tier !== "trivial") {
+    const s = 1.0 + p * (tier === "major" ? 2.2 : 1.5);
+    const iw = 68 * s, ih = 44 * s;
+    ctx.save();
+    ctx.filter = "blur(2px)";
+    ctx.globalAlpha = fade * (1 - p) * 0.85;
+    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
+    ctx.restore();
+  }
+
+  const rMain = 14 + p * (tier === "trivial" ? 95 : 155);
+  ctx.save();
+  ctx.shadowColor = th.mid;
+  ctx.shadowBlur = 12;
+  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.95);
+  ctx.strokeStyle = th.core;
+  ctx.lineWidth = tier === "major" ? 3 : 2;
   ctx.beginPath();
   ctx.arc(160, 96, rMain, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Counter-rotating segmented gyro arcs around center reel
-  const rGyro = 32 + p * 55;
-  ctx.globalAlpha = fade * 0.9;
-  ctx.strokeStyle = c.mid;
-  ctx.lineWidth = 2;
-  for (let s = 0; s < 4; s++) {
-    const a0 = p * 3.2 + (s * Math.PI) / 2;
+  if (tier === "major" || tier === "secondary") {
+    const rOct = 18 + p * 165;
+    ctx.strokeStyle = th.accent;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(160, 96, rGyro, a0, a0 + 0.75);
-    ctx.stroke();
-  }
-  const rGyro2 = 22 + p * 38;
-  ctx.strokeStyle = c.accent;
-  for (let s = 0; s < 3; s++) {
-    const a0 = -p * 4.0 + (s * Math.PI * 2) / 3;
-    ctx.beginPath();
-    ctx.arc(160, 96, rGyro2, a0, a0 + 0.9);
+    for (let k = 0; k <= 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+      const x = 160 + Math.cos(a) * rOct, y = 96 + Math.sin(a) * rOct * 0.8;
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
     ctx.stroke();
   }
   ctx.restore();
+  ctx.restore();
 }
 
-// Mock B2: Ripple Cascade & Bokeh Orbs
-function drawMockB(ctx, p) {
-  drawBackdrop(ctx);
-  const c = pal();
-  const fade = Math.max(0, 1 - p * 0.82);
+// Concept 2: Soft Light Curtains + Orbiting Mini-Icons
+function drawC2(ctx, p) {
+  const th = theme();
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  drawMockBBase(ctx, p, c, fade);
 
-  // 3 concentric circular shockwave ripples
-  [0, 0.14, 0.28].forEach((d, idx) => {
-    const lp = Math.max(0, p - d);
+  [112, 208].forEach(gx => {
+    const pw = 12 + Math.sin(p * Math.PI) * 26 * th.scale;
+    const g = ctx.createLinearGradient(gx - pw, 0, gx + pw, 0);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(0.5, th.mid);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.globalAlpha = fade * 0.8;
+    ctx.fillStyle = g;
+    ctx.fillRect(gx - pw, 0, pw * 2, H);
+  });
+
+  softBloomDisc(ctx, 160, 96, 35 + p * 95, th.core, th.mid, fade * 0.55);
+
+  const iconImg = ICONS[th.icon];
+  const count = tier === "major" ? 6 : (tier === "secondary" ? 4 : (tier === "faction" ? 3 : 0));
+  if (iconImg && iconImg.complete && iconImg.naturalWidth && count > 0) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + p * 2.4;
+      const dist = 16 + p * 88;
+      const mx = 160 + Math.cos(a) * dist;
+      const my = 96 + Math.sin(a) * dist * 0.65;
+      softBloomDisc(ctx, mx, my, 18, th.core, th.mid, fade * 0.55);
+      ctx.globalAlpha = fade * 0.9;
+      ctx.drawImage(iconImg, mx - 11, my - 7, 22, 14);
+    }
+  }
+
+  const r = 12 + p * 145;
+  ctx.shadowColor = th.mid;
+  ctx.shadowBlur = 10;
+  ctx.globalAlpha = Math.max(0, (1 - p) * th.scale * 0.85);
+  ctx.strokeStyle = th.core;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(160, 96, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Concept 3: 3-Reel Spotlight Bloom + Center Emblem
+function drawC3(ctx, p) {
+  const th = theme();
+  drawBackdrop(ctx, th);
+  const fade = Math.max(0, 1 - p * 0.85) * th.scale;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  const pulse = Math.sin(p * Math.PI);
+  [64, 160, 256].forEach(rx => {
+    softBloomDisc(ctx, rx, 96, 34 + pulse * 34, th.core, th.mid, fade * 0.72);
+  });
+
+  const iconImg = ICONS[th.icon];
+  if (iconImg && iconImg.complete && iconImg.naturalWidth) {
+    const s = 0.9 + pulse * (tier === "major" ? 0.85 : (tier === "secondary" ? 0.6 : 0.35));
+    const iw = 68 * s, ih = 44 * s;
+    ctx.save();
+    ctx.shadowColor = th.core;
+    ctx.shadowBlur = 14;
+    ctx.globalAlpha = fade * 0.9;
+    ctx.drawImage(iconImg, 160 - iw / 2, 96 - ih / 2, iw, ih);
+    ctx.restore();
+  }
+
+  [0, 0.2].forEach((d, idx) => {
+    const lp = p - d;
     if (lp <= 0) return;
-    const r = 10 + lp * 165;
-    ctx.globalAlpha = Math.max(0, (1 - lp) * (0.95 - idx * 0.22));
-    ctx.strokeStyle = idx === 0 ? c.core : c.mid;
+    const r = 14 + lp * 155;
+    ctx.shadowColor = th.mid;
+    ctx.shadowBlur = 12;
+    ctx.globalAlpha = Math.max(0, (1 - lp) * th.scale * (idx === 0 ? 0.95 : 0.65));
+    ctx.strokeStyle = idx === 0 ? th.core : th.accent;
     ctx.lineWidth = idx === 0 ? 3 : 2;
     ctx.beginPath();
     ctx.arc(160, 96, r, 0, Math.PI * 2);
     ctx.stroke();
   });
-
-  // Horizontal anamorphic lens-flare streak
-  const fw = 40 + Math.sin(p * Math.PI) * 120;
-  ctx.globalAlpha = fade * 0.85;
-  ctx.fillStyle = c.core;
-  ctx.fillRect(Math.round(160 - fw), 95, Math.round(fw * 2), 2);
-
-  // Circular bokeh orbs drifting outward
-  for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2 + 0.25;
-    const dist = 18 + p * (75 + (i % 3) * 28);
-    const ox = Math.round(160 + Math.cos(ang) * dist);
-    const oy = Math.round(96 + Math.sin(ang) * dist * 0.72);
-    ctx.globalAlpha = fade * 0.7;
-    ctx.strokeStyle = i % 2 === 0 ? c.core : c.mid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(ox, oy, 3 + (i % 3), 0, Math.PI * 2);
-    ctx.stroke();
-  }
   ctx.restore();
 }
 
-// Mock B3: Dial Crown & Dual Wavefront
-function drawMockC(ctx, p) {
-  drawBackdrop(ctx);
-  const c = pal();
-  const fade = Math.max(0, 1 - p * 0.82);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  drawMockBBase(ctx, p, c, fade);
-
-  // Paired circular wavefront inside/outside the octagon
-  const rCirc = 14 + p * 150;
-  ctx.globalAlpha = Math.max(0, (1 - p) * 0.95);
-  ctx.strokeStyle = c.core;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(160, 96, rCirc, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Crown ring with 12 circular tick pips
-  const rCrown = 28 + p * 90;
-  ctx.globalAlpha = fade * 0.85;
-  ctx.strokeStyle = c.mid;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(160, 96, rCrown, 0, Math.PI * 2);
-  ctx.stroke();
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + p * 0.8;
-    const px = 160 + Math.cos(a) * (rCrown + 6);
-    const py = 96 + Math.sin(a) * (rCrown + 6);
-    ctx.fillStyle = i % 2 === 0 ? c.core : c.accent;
-    ctx.beginPath();
-    ctx.arc(px, py, 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-const ctxA = document.getElementById("cA").getContext("2d");
-const ctxB = document.getElementById("cB").getContext("2d");
-const ctxC = document.getElementById("cC").getContext("2d");
+const c1 = document.getElementById("c1").getContext("2d");
+const c2 = document.getElementById("c2").getContext("2d");
+const c3 = document.getElementById("c3").getContext("2d");
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  tBurst = (tBurst + dt * 0.65) % 1.0;
-  drawMockA(ctxA, tBurst);
-  drawMockB(ctxB, tBurst);
-  drawMockC(ctxC, tBurst);
+  tBurst = (tBurst + dt * 0.72) % 1.0;
+  drawC1(c1, tBurst);
+  drawC2(c2, tBurst);
+  drawC3(c3, tBurst);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

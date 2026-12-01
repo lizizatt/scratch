@@ -73,9 +73,10 @@ private:
 
   // Living micro-tics
   float ticVel_[SLOT_REELS] = {0, 0, 0};
-  float ticStiff_[SLOT_REELS] = {34.0f, 34.0f, 34.0f};
-  float ticDamp_[SLOT_REELS] = {8.0f, 8.0f, 8.0f};
+  float ticStiff_[SLOT_REELS] = {32.0f, 32.0f, 32.0f};
+  float ticDamp_[SLOT_REELS] = {7.8f, 7.8f, 7.8f};
   float nextTicSec_[SLOT_REELS] = {1.5f, 3.0f, 4.5f};
+  uint32_t ticHoldUntilMs_ = 0;
 
   // Spin sequencing
   bool anySpinning_ = false;

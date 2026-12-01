@@ -260,6 +260,8 @@ void SlotGame::cancelDecorativeSpin() {
     reelHasTarget_[i] = true;
     reelTarget_[i] = roundf(rs_.position[i]);
     reelStoppedEvt_[i] = true;
+    rs_.ticOffset[i] = 0.0f;
+    ticVel_[i] = 0.0f;
   }
 }
 
@@ -313,6 +315,8 @@ void SlotGame::performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs) {
 
 void SlotGame::resolveScoredSpin(uint32_t nowMs) {
   anySpinning_ = false;
+  ticHoldUntilMs_ = nowMs + 500;
+  nextIdleSpinAtMs_ = nowMs + 30000;
   if (spinUsedLucky_ && potLucky_ > 0) {
     potLucky_ -= 1;
   } else if (spinUsedLucky_ && currentBand_.luckySpins > 0) {
@@ -561,7 +565,7 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
         if (k > 1.0f) k = 1.0f;
         rs_.position[i] += diff * k;
       }
-    } else {
+    } else if (!anySpinning_ && (int32_t)(nowMs - ticHoldUntilMs_) >= 0) {
       nextTicSec_[i] -= dt;
       if (nextTicSec_[i] <= 0.0f) {
         nextTicSec_[i] = 2.4f + rand01() * 4.5f;
@@ -578,6 +582,9 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
         rs_.ticOffset[i] = 0.0f;
         ticVel_[i] = 0.0f;
       }
+    } else {
+      rs_.ticOffset[i] = 0.0f;
+      ticVel_[i] = 0.0f;
     }
   }
 
@@ -585,6 +592,8 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     if (decorativeSpin_) {
       decorativeSpin_ = false;
       anySpinning_ = false;
+      ticHoldUntilMs_ = nowMs + 500;
+      nextIdleSpinAtMs_ = nowMs + 30000;
     } else {
       resolveScoredSpin(nowMs);
     }
