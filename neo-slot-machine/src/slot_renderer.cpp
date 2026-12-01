@@ -234,15 +234,15 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int w3 = measureText(JB_BOLD_16, luckyBuf);
     int boxW = std::max({w1, w2, w3, 140}) + 28;
     fillRoundRectBlend(buf, bufH, yOff, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
-    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 22, st.playerName, nr, ng, nb, false);
-    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 43, bankBuf, 232, 236, 244, false);
-    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 63, luckyBuf, 255, 211, 77, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 18, st.playerName, nr, ng, nb, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 39, bankBuf, 232, 236, 244, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, 28, 59, luckyBuf, 255, 211, 77, false);
 
     char potBuf[32];
     snprintf(potBuf, sizeof(potBuf), "POT: %d", (int)st.potPoints);
     int pw = measureText(JB_BOLD_16, potBuf) + 32;
     fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
-    drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 23, potBuf, 255, 211, 77, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 19, potBuf, 255, 211, 77, false);
 
     // Right-edge transparent overlay hints: ▲ CASH OUT (top) & SPIN ▼ (bottom)
     auto drawArrow2x2 = [&](int cx, int tipY, int dirY, int r, int g, int b) {
@@ -268,7 +268,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
       }
     };
     drawArrow2x2(776, 70, 1, 255, 211, 77);
-    drawVerticalLabel(776, 88, "CASH OUT", 255, 211, 77);
+    drawVerticalLabel(776, 88, "CA$H OUT", 255, 211, 77);
     drawVerticalLabel(776, 360, "SPIN", 155, 216, 255);
     drawArrow2x2(776, 448, -1, 155, 216, 255);
   }
@@ -284,7 +284,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int nr, ng, nb;
     unpack565(st.notifyColor565, nr, ng, nb);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 14, 8, 11, 16, 234, 110, 160, 210, 120);
-    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2, st.notifyText, nr, ng, nb, false);
+    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2 - 4, st.notifyText, nr, ng, nb, false);
   }
 
   if (st.showLoot && st.lootMain[0]) {
@@ -295,9 +295,9 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int bx = (SLOT_W - bw) / 2;
     int by = SLOT_H - bh - 26;
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
-    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 9, st.lootMain, 255, 224, 102, true);
+    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 5, st.lootMain, 255, 224, 102, true);
     if (st.lootSub[0]) {
-      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, by + 39, st.lootSub, 255, 236, 168, false);
+      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, by + 35, st.lootSub, 255, 236, 168, false);
     }
   }
 }
