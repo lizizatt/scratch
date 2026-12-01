@@ -139,13 +139,13 @@ def render_card_slot_tile(icon_name):
     for y in range(wellY, wellY + wellH):
         r, g, b = multi_stop_grad(well_stops, (y - wellY) / wellH)
         for x in range(wellX, wellX + wellW):
-            # Subtle glossy diagonal sheen
+            # Subtle glossy diagonal sheen (kept faint so 256-color quantization stays smooth)
             st = ((x - wellX) / wellW + (y - wellY) / wellH) * 0.5
             alpha = 0.0
             if 0.42 <= st <= 0.50:
-                alpha = 0.035 + (st - 0.42) / 0.08 * 0.035
+                alpha = 0.015 + (st - 0.42) / 0.08 * 0.015
             elif 0.50 < st <= 0.58:
-                alpha = 0.07 - (st - 0.50) / 0.08 * 0.045
+                alpha = 0.030 - (st - 0.50) / 0.08 * 0.018
             if alpha > 0:
                 sr = int(r + (255 - r) * alpha)
                 sg = int(g + (255 - g) * alpha)
@@ -239,14 +239,14 @@ def render_card_slot_tile(icon_name):
                         ia,
                     )
 
-    # Slight self-emissive bloom behind the icon so icons feel illuminated on the reels
-    bloom = icon_img.filter(ImageFilter.GaussianBlur(4.0))
+    # Tight self-emissive bloom behind the icon so icons feel illuminated without spilling a grey cloud
+    bloom = icon_img.filter(ImageFilter.GaussianBlur(2.5))
     bp = bloom.load()
     for y in range(icon_h):
         for x in range(icon_w):
             r, g, b, a = bp[x, y]
             if a > 0:
-                bp[x, y] = (min(255, int(r * 1.25)), min(255, int(g * 1.25)), min(255, int(b * 1.25)), min(255, int(a * 0.55)))
+                bp[x, y] = (min(255, int(r * 1.25)), min(255, int(g * 1.25)), min(255, int(b * 1.25)), min(255, int(a * 0.35)))
     img.alpha_composite(bloom, (ix, iy))
     img.alpha_composite(icon_img, (ix, iy))
 
