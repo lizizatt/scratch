@@ -169,6 +169,21 @@ bool writeBandBalance(ITag *tag, uint32_t points, uint32_t luckySpins) {
   return tag->writeBlock(BLK_DAME_STATE, blk);
 }
 
+static uint8_t weightedNonMatchIcon(bool lucky) {
+  int r = rand() % 100;
+  if (lucky) {
+    // Plentiful jackpot/subjackpot presence while in lucky mode
+    if (r < 18) return ICON_NEOTROPOLIS;
+    if (r < 42) return ICON_RESISTANCE;
+  } else {
+    // Rare jackpot/subjackpot presence in regular mode (~85% corp, ~10% silver, ~5% gold)
+    if (r < 5)  return ICON_NEOTROPOLIS;
+    if (r < 15) return ICON_RESISTANCE;
+  }
+  static const uint8_t corps[3] = { ICON_HELIX, ICON_REBOOT, ICON_ENDLINE };
+  return corps[rand() % 3];
+}
+
 static float rand01() {
   return (float)(rand() & 0x7FFF) / 32768.0f;
 }
@@ -314,9 +329,9 @@ void SlotGame::performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs) {
       uint8_t c = corps[rand() % 3];
       chosenStop_[0] = chosenStop_[1] = chosenStop_[2] = c;
     } else {
-      for (int i = 0; i < SLOT_REELS; i++) chosenStop_[i] = (uint8_t)(rand() % SLOT_ICON_COUNT);
+      for (int i = 0; i < SLOT_REELS; i++) chosenStop_[i] = weightedNonMatchIcon(spinUsedLucky_);
       if (chosenStop_[0] == chosenStop_[1] && chosenStop_[1] == chosenStop_[2]) {
-        chosenStop_[2] = (chosenStop_[2] + 1) % SLOT_ICON_COUNT;
+        chosenStop_[2] = (chosenStop_[2] + 1) % 3; // break accidental 3-of-a-kind with a corp icon
       }
     }
   }
