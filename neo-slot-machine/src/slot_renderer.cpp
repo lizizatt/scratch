@@ -169,10 +169,45 @@ static int measureText(const BitmapFont &font, const char *text) {
   int w = 0;
   for (const char *p = text; *p; p++) {
     unsigned char ch = (unsigned char)*p;
+    if (ch == 1 || ch == 2 || ch == 3) { w += 18; continue; } // arrow / check glyph
     if (ch < 32 || ch > 126) ch = '?';
     w += font.glyphs[ch - 32].adv * 2; // 2x2 block scale
   }
   return w;
+}
+
+static void drawSpecialGlyph2x2(uint16_t *buf, int bufH, int yOff2, int cx2, int y2, uint8_t code,
+                                int r, int g, int b, int alpha256) {
+  int bufH2 = (bufH + 1) >> 1;
+  int a = (255 * alpha256) >> 8;
+  auto put = [&](int gx, int gy) {
+    int py = gy - yOff2;
+    if (py >= 0 && py < bufH2) blendPixel2x2(buf, bufH, gx, py, r, g, b, a);
+  };
+  if (code == 1) { // Up arrow ↑ (9x11 in 2x2 space)
+    for (int row = 0; row < 4; row++) {
+      for (int dx = -row; dx <= row; dx++) put(cx2 + 4 + dx, y2 + 1 + row);
+    }
+    for (int row = 4; row < 10; row++) {
+      put(cx2 + 3, y2 + 1 + row);
+      put(cx2 + 4, y2 + 1 + row);
+      put(cx2 + 5, y2 + 1 + row);
+    }
+  } else if (code == 2) { // Down arrow ↓ (9x11 in 2x2 space)
+    for (int row = 0; row < 6; row++) {
+      put(cx2 + 3, y2 + 1 + row);
+      put(cx2 + 4, y2 + 1 + row);
+      put(cx2 + 5, y2 + 1 + row);
+    }
+    for (int row = 0; row < 4; row++) {
+      int w = 3 - row;
+      for (int dx = -w; dx <= w; dx++) put(cx2 + 4 + dx, y2 + 7 + row);
+    }
+  } else if (code == 3) { // Checkmark ✓
+    put(cx2 + 1, y2 + 6); put(cx2 + 2, y2 + 7); put(cx2 + 3, y2 + 8);
+    put(cx2 + 4, y2 + 7); put(cx2 + 5, y2 + 6); put(cx2 + 6, y2 + 5);
+    put(cx2 + 7, y2 + 4);
+  }
 }
 
 static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, int x, int y, const char *text,
@@ -187,6 +222,11 @@ static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, 
     int curX = cx2 + ox;
     for (const char *p = text; *p; p++) {
       unsigned char ch = (unsigned char)*p;
+      if (ch == 1 || ch == 2 || ch == 3) {
+        drawSpecialGlyph2x2(buf, bufH, yOff2, curX, y2 + oy, ch, pr, pg, pb, alphaMul256);
+        curX += 9;
+        continue;
+      }
       if (ch < 32 || ch > 126) ch = '?';
       const BitmapGlyph &gl = font.glyphs[ch - 32];
       const uint8_t *src = font.bitmap + gl.offset;
@@ -299,10 +339,33 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
 
   if (st.showNotify && st.notifyText[0]) {
     const BitmapFont &nf = st.notifyItalic ? JB_ITALIC_15 : JB_BOLD_24;
-    int tw = measureText(nf, st.notifyText);
-    int bw = tw + 64;
+    // Split on '\n' so multi-line prompts center each line cleanly
+    const char *lines[4] = {nullptr, nullptr, nullptr, nullptr};
+    int lens[4] = {0, 0, 0, 0};
+    int nLines = 0;
+    const char *cur = st.notifyText;
+    while (*cur && nLines < 4) {
+      const char *nl = strchr(cur, '\n');
+      lines[nLines] = cur;
+      lens[nLines] = nl ? (int)(nl - cur) : (int)strlen(cur);
+      nLines++;
+      if (!nl) break;
+      cur = nl + 1;
+    }
+    int maxTw = 0;
+    int lineW[4] = {0, 0, 0, 0};
+    char tmpLine[128];
+    for (int i = 0; i < nLines; i++) {
+      int clen = std::min(lens[i], (int)sizeof(tmpLine) - 1);
+      memcpy(tmpLine, lines[i], clen);
+      tmpLine[clen] = 0;
+      lineW[i] = measureText(nf, tmpLine);
+      if (lineW[i] > maxTw) maxTw = lineW[i];
+    }
+    int lineStep = nf.lineH * 2 + 4;
+    int bw = maxTw + 64;
     if (bw > SLOT_W - 40) bw = SLOT_W - 40;
-    int bh = 64;
+    int bh = (nLines == 1) ? 64 : (26 + nLines * lineStep);
     int bx = (SLOT_W - bw) / 2;
     int by = 104;
     int nr, ng, nb;
@@ -310,7 +373,13 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     // Top-center notification: drop shadow points down (+4) toward screen center
     fillRoundRectBlend(buf, bufH, yOff, bx, by + 4, bw, bh, 14, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 14, 8, 11, 16, 234, 110, 160, 210, 120);
-    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2 - 2, st.notifyText, nr, ng, nb, false);
+    int startY = (nLines == 1) ? (by + (bh - nf.lineH * 2) / 2 - 2) : (by + 14);
+    for (int i = 0; i < nLines; i++) {
+      int clen = std::min(lens[i], (int)sizeof(tmpLine) - 1);
+      memcpy(tmpLine, lines[i], clen);
+      tmpLine[clen] = 0;
+      drawText(buf, bufH, yOff, nf, (SLOT_W - lineW[i]) / 2, startY + i * lineStep, tmpLine, nr, ng, nb, false);
+    }
   }
 
   if (st.showLoot && st.lootMain[0]) {

@@ -369,18 +369,24 @@ void SlotGame::generateChallenge(bool wrongBand, uint32_t nowMs, bool afterWrong
 }
 
 void SlotGame::renderChallenge(uint32_t nowMs, bool afterWrongInput) {
-  char glyphs[64] = {0};
+  char glyphs[32] = {0};
   size_t pos = 0;
-  for (int i = 0; i < CHALLENGE_LEN && pos + 6 < sizeof(glyphs); i++) {
-    const char *sym = (challengeSeq_[i] == JOY_UP) ? "^" : "v";
-    if (i < challengeProg_) pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "OK ");
-    else if (i == challengeProg_) pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "[%s] ", sym);
-    else pos += snprintf(glyphs + pos, sizeof(glyphs) - pos, "%s ", sym);
+  for (int i = 0; i < CHALLENGE_LEN && pos + 4 < sizeof(glyphs); i++) {
+    // \x01 = up arrow, \x02 = down arrow, \x03 = checkmark (rendered in slot_renderer.cpp)
+    char sym = (challengeSeq_[i] == JOY_UP) ? '\x01' : '\x02';
+    char outCh = (i < challengeProg_) ? '\x03' : sym;
+    if (i > 0) glyphs[pos++] = ' ';
+    glyphs[pos++] = outCh;
   }
+  glyphs[pos] = 0;
   char msg[128];
-  const char *prefix = afterWrongInput ? "Wrong input! New:"
-                      : (challengeWrongBand_ ? "Wrong NeoBand! Match:" : "UNATTENDED - match:");
-  snprintf(msg, sizeof(msg), "%s  %s", prefix, glyphs);
+  if (afterWrongInput) {
+    snprintf(msg, sizeof(msg), "Wrong input! You're not %s!\nEnter combination to claim:\n%s",
+             currentBand_.name, glyphs);
+  } else {
+    snprintf(msg, sizeof(msg), "You're not %s!\nEnter combination to claim:\n%s",
+             currentBand_.name, glyphs);
+  }
   showNotify(msg, false, make565(255, 224, 130), true, nowMs);
 }
 
