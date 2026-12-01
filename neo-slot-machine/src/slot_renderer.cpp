@@ -176,38 +176,49 @@ static int measureText(const BitmapFont &font, const char *text) {
 }
 
 static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, int x, int y, const char *text,
-                     int r, int g, int b, bool shadow = true) {
-  if (y + font.lineH * 2 + 6 <= yOff || y - 6 >= yOff + bufH) return;
+                     int r, int g, int b, bool shadow = true, int shDx = 1, int shDy = 1, bool outline = false) {
+  if (y + font.lineH * 2 + 10 <= yOff || y - 10 >= yOff + bufH) return;
   int cx2 = x >> 1;
   int y2 = y >> 1;
   int yOff2 = yOff >> 1;
   int bufH2 = (bufH + 1) >> 1;
-  for (const char *p = text; *p; p++) {
-    unsigned char ch = (unsigned char)*p;
-    if (ch < 32 || ch > 126) ch = '?';
-    const BitmapGlyph &gl = font.glyphs[ch - 32];
-    const uint8_t *src = font.bitmap + gl.offset;
-    int gx0 = cx2 + gl.xoff;
-    int gy0 = y2 + gl.yoff - yOff2;
-    for (int yy = 0; yy < gl.h; yy++) {
-      int py = gy0 + yy;
-      if (py + 1 < 0 || py >= bufH2) { src += (gl.w + 1) >> 1; continue; }
-      for (int xx = 0; xx < gl.w; xx += 2) {
-        uint8_t packed = *src++;
-        int a0 = (packed >> 4) * 17;
-        int a1 = (packed & 0x0F) * 17;
-        if (a0 > 0) {
-          if (shadow) blendPixel2x2(buf, bufH, gx0 + xx + 1, py + 1, 0, 0, 0, (a0 * 210) >> 8);
-          blendPixel2x2(buf, bufH, gx0 + xx, py, r, g, b, a0);
-        }
-        if (xx + 1 < gl.w && a1 > 0) {
-          if (shadow) blendPixel2x2(buf, bufH, gx0 + xx + 2, py + 1, 0, 0, 0, (a1 * 210) >> 8);
-          blendPixel2x2(buf, bufH, gx0 + xx + 1, py, r, g, b, a1);
+
+  auto renderPass = [&](int ox, int oy, int pr, int pg, int pb, int alphaMul256) {
+    int curX = cx2 + ox;
+    for (const char *p = text; *p; p++) {
+      unsigned char ch = (unsigned char)*p;
+      if (ch < 32 || ch > 126) ch = '?';
+      const BitmapGlyph &gl = font.glyphs[ch - 32];
+      const uint8_t *src = font.bitmap + gl.offset;
+      int gx0 = curX + gl.xoff;
+      int gy0 = y2 + oy + gl.yoff - yOff2;
+      for (int yy = 0; yy < gl.h; yy++) {
+        int py = gy0 + yy;
+        if (py < 0 || py >= bufH2) { src += (gl.w + 1) >> 1; continue; }
+        for (int xx = 0; xx < gl.w; xx += 2) {
+          uint8_t packed = *src++;
+          int a0 = ((packed >> 4) * 17 * alphaMul256) >> 8;
+          int a1 = ((packed & 0x0F) * 17 * alphaMul256) >> 8;
+          if (a0 > 0) blendPixel2x2(buf, bufH, gx0 + xx, py, pr, pg, pb, a0);
+          if (xx + 1 < gl.w && a1 > 0) blendPixel2x2(buf, bufH, gx0 + xx + 1, py, pr, pg, pb, a1);
         }
       }
+      curX += gl.adv;
     }
-    cx2 += gl.adv;
+  };
+
+  if (shadow) {
+    int sox = outline ? shDx * 2 : shDx;
+    int soy = outline ? shDy * 2 : shDy;
+    renderPass(sox, soy, 0, 0, 0, 210);
   }
+  if (outline) {
+    renderPass(-1,  0, 255, 255, 255, 240);
+    renderPass( 1,  0, 255, 255, 255, 240);
+    renderPass( 0, -1, 255, 255, 255, 240);
+    renderPass( 0,  1, 255, 255, 255, 240);
+  }
+  renderPass(0, 0, r, g, b, 256);
 }
 
 static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, int yOff) {
@@ -216,10 +227,10 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int tw = measureText(JB_BOLD_48, msg);
     int tx = (SLOT_W - tw) / 2;
     int ty = (SLOT_H - JB_BOLD_48.lineH * 2) / 2 - (st.idleSubtext[0] ? 16 : 0);
-    drawText(buf, bufH, yOff, JB_BOLD_48, tx, ty, msg, 155, 216, 255, true);
+    drawText(buf, bufH, yOff, JB_BOLD_48, tx, ty, msg, 155, 216, 255, true, 0, 1, true);
     if (st.idleSubtext[0]) {
       int sw = measureText(JB_BOLD_16, st.idleSubtext);
-      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, ty + JB_BOLD_48.lineH * 2 + 8, st.idleSubtext, 255, 211, 77, true);
+      drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, ty + JB_BOLD_48.lineH * 2 + 8, st.idleSubtext, 255, 211, 77, true, 0, -1, false);
     }
   }
 
@@ -233,6 +244,8 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int w2 = measureText(JB_BOLD_16, bankBuf);
     int w3 = measureText(JB_BOLD_16, luckyBuf);
     int boxW = std::max({w1, w2, w3, 140}) + 28;
+    // Top-left box: drop shadow points right & down (+4, +4) toward screen center
+    fillRoundRectBlend(buf, bufH, yOff, 18, 18, boxW, 74, 10, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
     drawText(buf, bufH, yOff, JB_BOLD_16, 28, 18, st.playerName, nr, ng, nb, false);
     drawText(buf, bufH, yOff, JB_BOLD_16, 28, 39, bankBuf, 232, 236, 244, false);
@@ -241,36 +254,47 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     char potBuf[32];
     snprintf(potBuf, sizeof(potBuf), "POT: %d", (int)st.potPoints);
     int pw = measureText(JB_BOLD_16, potBuf) + 32;
+    // Top-right box: drop shadow points left & down (-4, +4) toward screen center
+    fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 18, 18, pw, 36, 10, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
     drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 19, potBuf, 255, 211, 77, false);
 
-    // Right-edge transparent overlay hints: ▲ CASH OUT (top) & SPIN ▼ (bottom)
-    auto drawArrow2x2 = [&](int cx, int tipY, int dirY, int r, int g, int b) {
+    // Right-edge transparent overlay hints: ▲ CA$H OUT (top) & SPIN ▼ (bottom)
+    // Drop shadow points left & toward vertical center
+    auto drawArrow2x2 = [&](int cx, int tipY, int dirY, int shX, int shY, int r, int g, int b) {
       int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
       int cx2 = cx >> 1, tipY2 = tipY >> 1;
+      // Pass 1: drop shadow (drawn first so it never overwrites the arrow fill)
+      for (int row = 0; row < 6; row++) {
+        int py = tipY2 + row * dirY - yOff2 + shY;
+        if (py < 0 || py >= bufH2) continue;
+        for (int dx = -row; dx <= row; dx++) {
+          blendPixel2x2(buf, bufH, cx2 + dx + shX, py, 0, 0, 0, 200);
+        }
+      }
+      // Pass 2: crisp arrow fill
       for (int row = 0; row < 6; row++) {
         int py = tipY2 + row * dirY - yOff2;
         if (py < 0 || py >= bufH2) continue;
         for (int dx = -row; dx <= row; dx++) {
-          blendPixel2x2(buf, bufH, cx2 + dx + 1, py + 1, 0, 0, 0, 200);
-          blendPixel2x2(buf, bufH, cx2 + dx, py, r, g, b, 235);
+          blendPixel2x2(buf, bufH, cx2 + dx, py, r, g, b, 240);
         }
       }
     };
-    auto drawVerticalLabel = [&](int cx, int startY, const char *txt, int r, int g, int b) {
+    auto drawVerticalLabel = [&](int cx, int startY, const char *txt, int shX, int shY, int r, int g, int b) {
       int cy = startY;
       for (const char *p = txt; *p; p++) {
         if (*p == ' ') { cy += 10; continue; }
         char ch[2] = {*p, 0};
         int cw = measureText(JB_BOLD_16, ch);
-        drawText(buf, bufH, yOff, JB_BOLD_16, cx - cw / 2, cy, ch, r, g, b, true);
+        drawText(buf, bufH, yOff, JB_BOLD_16, cx - cw / 2, cy, ch, r, g, b, true, shX, shY, false);
         cy += 18;
       }
     };
-    drawArrow2x2(776, 70, 1, 255, 211, 77);
-    drawVerticalLabel(776, 88, "CA$H OUT", 255, 211, 77);
-    drawVerticalLabel(776, 360, "SPIN", 155, 216, 255);
-    drawArrow2x2(776, 448, -1, 155, 216, 255);
+    drawArrow2x2(776, 70, 1, -1, 1, 255, 211, 77);
+    drawVerticalLabel(776, 88, "CA$H OUT", -1, 1, 255, 211, 77);
+    drawVerticalLabel(776, 360, "SPIN", -1, -1, 155, 216, 255);
+    drawArrow2x2(776, 448, -1, -1, -1, 155, 216, 255);
   }
 
   if (st.showNotify && st.notifyText[0]) {
@@ -283,6 +307,8 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int by = 104;
     int nr, ng, nb;
     unpack565(st.notifyColor565, nr, ng, nb);
+    // Top-center notification: drop shadow points down (+4) toward screen center
+    fillRoundRectBlend(buf, bufH, yOff, bx, by + 4, bw, bh, 14, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 14, 8, 11, 16, 234, 110, 160, 210, 120);
     drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2 - 4, st.notifyText, nr, ng, nb, false);
   }
@@ -294,8 +320,10 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     int bh = st.lootSub[0] ? 64 : 44;
     int bx = (SLOT_W - bw) / 2;
     int by = SLOT_H - bh - 26;
+    // Bottom-center loot toast: drop shadow points up (-4) toward screen center
+    fillRoundRectBlend(buf, bufH, yOff, bx, by - 4, bw, bh, 12, 0, 0, 0, 150);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
-    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 5, st.lootMain, 255, 224, 102, true);
+    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 5, st.lootMain, 255, 224, 102, true, 0, -1, false);
     if (st.lootSub[0]) {
       drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, by + 35, st.lootSub, 255, 236, 168, false);
     }
