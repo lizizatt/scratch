@@ -4,6 +4,8 @@ import {
   chordPitchClasses,
   FRET_POSITION_RATIOS,
   fretWidthRatios,
+  INSTRUMENT_DEFINITIONS,
+  MAX_FRET_COUNT,
   scalePitchClasses,
   stepFretStart,
 } from "../../src/music/fretboard";
@@ -29,12 +31,54 @@ describe("fretboard model", () => {
     expect(buildFretboard(0, "major", "major").some((note) => note.role === "scale-tone")).toBe(true);
   });
 
+  it("supports every instrument tuning and requested octave range", () => {
+    const piano = buildFretboard(0, "major", undefined, INSTRUMENT_DEFINITIONS.piano.maxFretCount, INSTRUMENT_DEFINITIONS.piano.tuningMidi);
+    expect(piano).toHaveLength(37);
+    expect(piano[0]).toMatchObject({ stringIndex: 0, fret: 0, noteName: "C3" });
+    expect(piano[36]).toMatchObject({ stringIndex: 0, fret: 36, noteName: "C6" });
+
+    const bass = buildFretboard(0, "major", undefined, INSTRUMENT_DEFINITIONS.bass.maxFretCount, INSTRUMENT_DEFINITIONS.bass.tuningMidi);
+    expect(bass).toHaveLength(4 * 25);
+    expect(bass[0]).toMatchObject({ stringIndex: 0, fret: 0, noteName: "E1" });
+    expect(bass[87]).toMatchObject({ stringIndex: 3, fret: 12, noteName: "G3" });
+
+    const ukulele = buildFretboard(0, "major", undefined, INSTRUMENT_DEFINITIONS.ukulele.maxFretCount, INSTRUMENT_DEFINITIONS.ukulele.tuningMidi);
+    expect(ukulele).toHaveLength(4 * 25);
+    expect(ukulele[0]).toMatchObject({ stringIndex: 0, fret: 0, noteName: "G4" });
+    expect(ukulele[87]).toMatchObject({ stringIndex: 3, fret: 12, noteName: "A5" });
+
+    const cello = buildFretboard(0, "major", undefined, INSTRUMENT_DEFINITIONS.cello.maxFretCount, INSTRUMENT_DEFINITIONS.cello.tuningMidi);
+    expect(cello).toHaveLength(4 * 25);
+    expect(cello[0]).toMatchObject({ stringIndex: 0, fret: 0, noteName: "C2" });
+    expect(cello[75]).toMatchObject({ stringIndex: 3, fret: 0, noteName: "A3" });
+    expect(cello[87]).toMatchObject({ stringIndex: 3, fret: 12, noteName: "A4" });
+  });
+
+  it("gives every fretted instrument the shared full-range display profile", () => {
+    for (const mode of ["guitar", "bass", "ukulele", "cello"] as const) {
+      const instrument = INSTRUMENT_DEFINITIONS[mode];
+      expect(instrument.minPosition).toBe(0);
+      expect(instrument.maxFretCount).toBe(MAX_FRET_COUNT);
+      expect(instrument.visibleFretCounts).toEqual([6, 8, 12, 16, MAX_FRET_COUNT + 1]);
+    }
+  });
+
+  it("gives piano one, two, and three octave views with a two-octave default", () => {
+    const piano = INSTRUMENT_DEFINITIONS.piano;
+    expect(piano.minPosition).toBe(0);
+    expect(piano.maxFretCount).toBe(36);
+    expect(piano.visibleFretCounts).toEqual([13, 25, 37]);
+    expect(piano.defaultZoomIndex).toBe(1);
+  });
+
   it("builds and navigates bounded fretboard segments", () => {
     expect(buildFretboard(0, "major", undefined, 24)).toHaveLength(6 * 25);
     expect(stepFretStart(1, 12, 1)).toBe(2);
     expect(stepFretStart(13, 12, -1)).toBe(12);
     expect(stepFretStart(13, 12, 1)).toBe(13);
     expect(clampFretStart(20, 8)).toBe(17);
+    expect(clampFretStart(4, 13, 12, 0)).toBe(0);
+    expect(stepFretStart(0, 13, 1, 12, 0)).toBe(0);
   });
 
   it("spaces frets by equal-tempered scale-length positions", () => {

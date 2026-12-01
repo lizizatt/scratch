@@ -9,17 +9,20 @@ import {
   type MicrophoneAnalysisSnapshot,
 } from "./audio/microphone-analysis";
 import {
-  MAX_FRET_COUNT,
+  INSTRUMENT_DEFINITIONS,
   ROOT_NAMES,
   buildFretboard,
   clampFretStart,
   fretWidthRatios,
   stepFretStart,
   type FretNote,
+  type InstrumentDefinition,
+  type InstrumentMode,
 } from "./music/fretboard";
 import { chordLabel, detectedChordMarkers, retainLastChord } from "./music/timeline";
 import type { ChordEstimate, ChordQuality } from "./analysis/types";
 import { emptyHeatmap, logarithmicOpacity, updateHeatmap } from "./analysis/heatmap";
+import { PIANO_MAX_MIDI, PIANO_MIN_MIDI, type PianoFrame } from "./analysis/piano";
 
 const QUALITY_LABELS: Readonly<Record<ChordQuality, string>> = {
   major: "Major",
@@ -31,10 +34,13 @@ const QUALITY_LABELS: Readonly<Record<ChordQuality, string>> = {
   suspended4: "Suspended 4",
 };
 
-const STRING_NAMES = ["E", "A", "D", "G", "B", "E"];
 const MARKER_SETTLE_SECONDS = 0.05;
+const PIANO_HISTORY_SECONDS = 10;
+const PIANO_CURSOR_RATIO = 0.8;
+const PIANO_VIEW_SECONDS = PIANO_HISTORY_SECONDS / PIANO_CURSOR_RATIO;
 const FFT_WINDOWS_MILLISECONDS = [21, 43, 85, 171] as const;
-const VISIBLE_FRET_COUNTS = [6, 8, 12, 16, 24] as const;
+const INSTRUMENT_MODE_ORDER: readonly InstrumentMode[] = ["guitar", "piano", "bass", "ukulele", "cello"];
+const PIANO_BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 
 type AppStatus =
   | { readonly kind: "idle" }
@@ -43,6 +49,7 @@ type AppStatus =
   | { readonly kind: "error"; readonly message: string };
 
 type InputMode = "file" | "microphone";
+type PianoViewMode = "keyboard" | "sheet";
 
 export function App() {
   const [status, setStatus] = useState<AppStatus>({ kind: "idle" });
@@ -59,10 +66,16 @@ export function App() {
   const [accumulationSeconds, setAccumulationSeconds] = useState(0.2);
   const [fadeSeconds, setFadeSeconds] = useState(0.2);
   const [logResponse, setLogResponse] = useState(0.1);
+  const [noteFontSize, setNoteFontSize] = useState(7);
   const [heatmapStrengths, setHeatmapStrengths] = useState(emptyHeatmap);
+  const [pianoFrames, setPianoFrames] = useState<readonly PianoFrame[]>([]);
+  const [pianoViewMode, setPianoViewMode] = useState<PianoViewMode>("keyboard");
   const [lowestNote, setLowestNote] = useState<string>();
-  const [fretStart, setFretStart] = useState(1);
-  const [zoomIndex, setZoomIndex] = useState(4);
+  const [fretStart, setFretStart] = useState(INSTRUMENT_DEFINITIONS.guitar.minPosition);
+  const [instrumentMode, setInstrumentMode] = useState<InstrumentMode>("guitar");
+  const [zoomIndex, setZoomIndex] = useState(
+    INSTRUMENT_DEFINITIONS.guitar.defaultZoomIndex,
+  );
   const [compactLandscape, setCompactLandscape] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileUrlRef = useRef<string | undefined>(undefined);
@@ -82,10 +95,14 @@ export function App() {
     ? microphoneEstimate
     : fileEstimate;
   const fretboardEstimate = latchedEstimate ?? currentEstimate;
-  const visibleFretCount = VISIBLE_FRET_COUNTS[zoomIndex] ?? VISIBLE_FRET_COUNTS[2];
+  const instrument = INSTRUMENT_DEFINITIONS[instrumentMode];
+  const visibleFretCounts = instrument.visibleFretCounts;
+  const maxFretCount = instrument.maxFretCount;
+  const minPosition = instrument.minPosition;
+  const visibleFretCount = visibleFretCounts[zoomIndex] ?? visibleFretCounts[visibleFretCounts.length - 1] ?? 12;
   const fretEnd = fretStart + visibleFretCount - 1;
-  const displayedFretStart = compactLandscape ? 1 : fretStart;
-  const displayedFretCount = compactLandscape ? MAX_FRET_COUNT : visibleFretCount;
+  const displayedFretStart = compactLandscape ? minPosition : fretStart;
+  const displayedFretCount = compactLandscape ? maxFretCount - minPosition + 1 : visibleFretCount;
   const fretboard = useMemo(() => {
     const rootPitchClass = fretboardEstimate?.state === "chord"
       ? fretboardEstimate.rootPitchClass
@@ -93,14 +110,22 @@ export function App() {
     const quality = fretboardEstimate?.state === "chord"
       ? fretboardEstimate.quality
       : "major";
-    return buildFretboard(rootPitchClass, quality, undefined, MAX_FRET_COUNT);
-  }, [fretboardEstimate]);
+    return buildFretboard(rootPitchClass, quality, undefined, maxFretCount, instrument.tuningMidi);
+  }, [fretboardEstimate, instrument, maxFretCount]);
   const displayedStrengths = inputMode === "microphone"
     ? heatmapStrengths
     : currentEstimate?.chroma ?? emptyHeatmap();
   const chordMarkers = useMemo(
     () => detectedChordMarkers(result?.estimates ?? []),
     [result],
+  );
+  const currentPianoFrame = useMemo(
+    () => pianoFrameAtTime(pianoFrames, selectedTime),
+    [pianoFrames, selectedTime],
+  );
+  const visiblePianoFrames = useMemo(
+    () => pianoFrames.filter((frame) => frame.timestampSeconds >= (currentPianoFrame?.timestampSeconds ?? selectedTime) - 10),
+    [currentPianoFrame, pianoFrames, selectedTime],
   );
 
   useEffect(() => {
@@ -163,6 +188,7 @@ export function App() {
     }
     setFileName(file.name);
     setResult(undefined);
+    setPianoFrames([]);
     setSelectedTime(0);
     setLatchedEstimate(undefined);
     setStatus({ kind: "analyzing", progress: { phase: "decoding", fraction: 0 } });
@@ -176,6 +202,7 @@ export function App() {
         return;
       }
       setResult(nextResult);
+      setPianoFrames(nextResult.pianoFrames);
       setSelectedTime(detectedChordMarkers(nextResult.estimates)[0]?.timestampSeconds ?? 0);
       setStatus({ kind: "ready" });
     } catch (error) {
@@ -199,6 +226,7 @@ export function App() {
     setMicrophoneEstimate(undefined);
     setLatchedEstimate(undefined);
     setHeatmapStrengths(emptyHeatmap());
+    setPianoFrames([]);
     setLowestNote(undefined);
     heatmapTimestampRef.current = undefined;
     if (nextMode === "file") {
@@ -225,6 +253,10 @@ export function App() {
       }
       if (snapshot.heatmapFrame !== undefined) {
         const frame = snapshot.heatmapFrame;
+        setPianoFrames((current) => [
+          ...current.filter((item) => item.timestampSeconds >= frame.timestampSeconds - PIANO_HISTORY_SECONDS),
+          { timestampSeconds: frame.timestampSeconds, notes: frame.pianoNotes },
+        ]);
         setLowestNote(frame.lowestNote);
         const previousTimestamp = heatmapTimestampRef.current;
         const elapsedSeconds = previousTimestamp === undefined
@@ -267,17 +299,19 @@ export function App() {
       current,
       visibleFretCount,
       direction,
+      maxFretCount,
+      minPosition,
     ));
   }
 
   function handleZoom(direction: -1 | 1) {
     const nextZoomIndex = Math.max(
       0,
-      Math.min(VISIBLE_FRET_COUNTS.length - 1, zoomIndex + direction),
+      Math.min(visibleFretCounts.length - 1, zoomIndex + direction),
     );
-    const nextVisibleFretCount = VISIBLE_FRET_COUNTS[nextZoomIndex] ?? visibleFretCount;
+    const nextVisibleFretCount = visibleFretCounts[nextZoomIndex] ?? visibleFretCount;
     setZoomIndex(nextZoomIndex);
-    setFretStart((current) => clampFretStart(current, nextVisibleFretCount));
+    setFretStart((current) => clampFretStart(current, nextVisibleFretCount, maxFretCount, minPosition));
   }
 
   function seekTo(time: number) {
@@ -308,6 +342,11 @@ export function App() {
       audio.pause();
     }
   }
+
+  useEffect(() => {
+    setZoomIndex(INSTRUMENT_DEFINITIONS[instrumentMode].defaultZoomIndex);
+    setFretStart(INSTRUMENT_DEFINITIONS[instrumentMode].minPosition);
+  }, [instrumentMode]);
 
   return (
     <main className={compactLandscape ? "app-shell landscape-view" : "app-shell"}>
@@ -382,8 +421,9 @@ export function App() {
           <strong>{currentEstimate?.state === "chord" ? chordLabel(currentEstimate.rootPitchClass, currentEstimate.quality) : "--"} / {lowestNote ?? "--"}</strong>
         </div>
         <div className="fretboard-header">
-          <h2 id="fretboard-title">Fretboard · standard tuning · frets {fretStart}–{fretEnd}</h2>
+          <h2 id="fretboard-title">{instrument.label} · {instrument.mode === "piano" ? "keys" : "frets"} {fretStart}–{fretEnd}</h2>
           <div className="fretboard-controls">
+            <label className="instrument-picker"><span>Display</span><select aria-label="Instrument display mode" value={instrumentMode} onChange={(event) => setInstrumentMode(event.target.value as InstrumentMode)}>{INSTRUMENT_MODE_ORDER.map((mode) => <option key={mode} value={mode}>{INSTRUMENT_DEFINITIONS[mode].label}</option>)}</select></label>
             <button
               type="button"
               className={latchedEstimate === undefined ? "latch-button" : "latch-button latch-active"}
@@ -398,6 +438,7 @@ export function App() {
                 <label><span>Accumulation <output>{accumulationSeconds.toFixed(1)} s</output></span><input aria-label="Accumulation time" type="range" min="0.1" max="5" step="0.1" value={accumulationSeconds} onChange={(event) => setAccumulationSeconds(Number(event.target.value))} /></label>
                 <label><span>Fade <output>{fadeSeconds.toFixed(1)} s</output></span><input aria-label="Fade time" type="range" min="0.1" max="10" step="0.1" value={fadeSeconds} onChange={(event) => setFadeSeconds(Number(event.target.value))} /></label>
                 <label><span>Log response <output>{logResponse.toFixed(1)}</output></span><input aria-label="Log response" type="range" min="0.1" max="1" step="0.1" value={logResponse} onChange={(event) => setLogResponse(Number(event.target.value))} /></label>
+                <label><span>Note font size <output>{noteFontSize}px</output></span><input aria-label="Note font size" type="range" min="5" max="16" step="1" value={noteFontSize} onChange={(event) => setNoteFontSize(Number(event.target.value))} /></label>
               </div>
             </details>
           </div>
@@ -406,17 +447,17 @@ export function App() {
           <div className="legend"><span><i className="legend-heat" /> FFT energy</span><span><i className="legend-root" /> Root outline</span><span><i className="legend-chord" /> Chord outline</span></div>
           <div className="fretboard-navigation">
             <div role="group" aria-label="Fretboard segment controls">
-              <button type="button" aria-label="Previous fret" disabled={fretStart === 1} onClick={() => handleFretStep(-1)}>←</button>
-              <output>{fretStart}–{fretEnd} / {MAX_FRET_COUNT}</output>
-              <button type="button" aria-label="Next fret" disabled={fretEnd === MAX_FRET_COUNT} onClick={() => handleFretStep(1)}>→</button>
+              <button type="button" aria-label="Previous fret" disabled={fretStart === minPosition} onClick={() => handleFretStep(-1)}>←</button>
+              <output>{fretStart}–{fretEnd} / {maxFretCount}</output>
+              <button type="button" aria-label="Next fret" disabled={fretEnd === maxFretCount} onClick={() => handleFretStep(1)}>→</button>
             </div>
             <div role="group" aria-label="Fretboard zoom controls">
-              <button type="button" aria-label="Zoom out" disabled={zoomIndex === VISIBLE_FRET_COUNTS.length - 1} onClick={() => handleZoom(1)}>−</button>
+              <button type="button" aria-label="Zoom out" disabled={zoomIndex === visibleFretCounts.length - 1} onClick={() => handleZoom(1)}>−</button>
               <button type="button" aria-label="Zoom in" disabled={zoomIndex === 0} onClick={() => handleZoom(-1)}>+</button>
             </div>
           </div>
         </div>
-        <div className="fretboard-scroll"><Fretboard notes={fretboard} hasChord={fretboardEstimate?.state === "chord"} heatmapStrengths={displayedStrengths} logResponse={logResponse} startFret={displayedFretStart} visibleFretCount={displayedFretCount} /></div>
+        {compactLandscape && instrument.mode === "piano" ? <PianoLandscape frames={visiblePianoFrames} currentFrame={currentPianoFrame} viewMode={pianoViewMode} onViewModeChange={setPianoViewMode} /> : <div className="fretboard-scroll"><Fretboard instrument={instrument} notes={fretboard} hasChord={fretboardEstimate?.state === "chord"} heatmapStrengths={displayedStrengths} logResponse={logResponse} noteFontSize={noteFontSize} startFret={displayedFretStart} visibleFretCount={displayedFretCount} /></div>}
       </section>
       </>}
     </main>
@@ -424,41 +465,124 @@ export function App() {
 }
 
 function Fretboard({
+  instrument,
   notes,
   hasChord,
   heatmapStrengths,
   logResponse,
+  noteFontSize,
   startFret,
   visibleFretCount,
 }: {
+  instrument: InstrumentDefinition;
   notes: readonly FretNote[];
   hasChord: boolean;
   heatmapStrengths: readonly number[];
   logResponse: number;
+  noteFontSize: number;
   startFret: number;
   visibleFretCount: number;
 }) {
-  const stringIndexes = Array.from({ length: 6 }, (_, index) => 5 - index);
+  if (instrument.mode === "piano") {
+    return (
+      <PianoKeyboard
+        instrument={instrument}
+        notes={notes}
+        hasChord={hasChord}
+        heatmapStrengths={heatmapStrengths}
+        logResponse={logResponse}
+        noteFontSize={noteFontSize}
+        startFret={startFret}
+        visibleFretCount={visibleFretCount}
+      />
+    );
+  }
+
+  const stringIndexes = Array.from({ length: instrument.stringNames.length }, (_, index) => instrument.stringNames.length - 1 - index);
   const endFret = startFret + visibleFretCount - 1;
   const fretColumns = fretWidthRatios(startFret, visibleFretCount)
     .map((width) => `${width}fr`)
     .join(" ");
+  const fretMarkerFrets = instrument.mode === "guitar" || instrument.mode === "bass" || instrument.mode === "ukulele"
+    ? [3, 5, 7, 9, 12, 15, 17, 19, 21]
+    : [];
+  const fretMarkers = fretMarkerFrets.flatMap((fret) => {
+    const column = fret - startFret + 1;
+    if (column < 1 || column > visibleFretCount) {
+      return [];
+    }
+    return [{ fret, column }];
+  });
   const boardStyle = {
     "--visible-frets": visibleFretCount,
     "--fret-columns": fretColumns,
+    "--note-font-size": `${noteFontSize}px`,
   } as CSSProperties;
-  return <div className="fretboard" style={boardStyle} aria-label="Guitar fretboard visualization">
+  const ariaLabel = `${instrument.label} fretboard visualization`;
+
+  return <div className={startFret === 0 ? "fretboard open-string-board" : "fretboard"} style={boardStyle} aria-label={ariaLabel}>
     <div className="fret-labels"><span className="string-label">STRING</span>{Array.from({ length: visibleFretCount }, (_, index) => <span key={startFret + index}>{startFret + index}</span>)}</div>
+    <div className="fret-markers" aria-hidden="true">{fretMarkers.map(({ fret, column }) => <span className={fret === 12 ? "fret-marker fret-marker-double" : "fret-marker"} data-fret-marker={fret} key={fret} style={{ gridColumn: column }} />)}</div>
     {stringIndexes.map((stringIndex) => <div className="fret-row" data-string-index={stringIndex} key={stringIndex}>
-      <span className="string-label">{STRING_NAMES[stringIndex]}</span>
+      <span className="string-label">{instrument.stringNames[stringIndex]}</span>
       {notes.filter((note) => note.stringIndex === stringIndex && note.fret >= startFret && note.fret <= endFret).map((note) => {
         const strength = heatmapStrengths[note.pitchClass] ?? 0;
         const opacity = logarithmicOpacity(strength, logResponse);
         const style = { "--heat-strength": opacity } as CSSProperties;
         const role = hasChord ? note.role : "none";
-        return <span className={`fret-cell role-${role}`} data-strength={strength.toFixed(3)} data-opacity={opacity.toFixed(3)} key={`${note.stringIndex}-${note.fret}`} title={`${note.noteName} · ${role}`}><span style={style}>{note.noteName.replace(/[0-9]/g, "")}</span></span>;
+        return <span className={`fret-cell role-${role}`} data-fret={note.fret} data-strength={strength.toFixed(3)} data-opacity={opacity.toFixed(3)} key={`${note.stringIndex}-${note.fret}`} title={`${note.noteName} · ${role}`}><span style={style}>{note.noteName.replace(/[0-9]/g, "")}</span></span>;
       })}
     </div>)}
+  </div>;
+}
+
+function PianoKeyboard({
+  instrument,
+  notes,
+  hasChord,
+  heatmapStrengths,
+  logResponse,
+  noteFontSize,
+  startFret,
+  visibleFretCount,
+}: {
+  instrument: InstrumentDefinition;
+  notes: readonly FretNote[];
+  hasChord: boolean;
+  heatmapStrengths: readonly number[];
+  logResponse: number;
+  noteFontSize: number;
+  startFret: number;
+  visibleFretCount: number;
+}) {
+  const endFret = startFret + visibleFretCount - 1;
+  const visibleNotes = notes.filter((note) => note.stringIndex === 0 && note.fret >= startFret && note.fret <= endFret);
+  const fretColumns = Array.from({ length: visibleFretCount }, () => "1fr").join(" ");
+  const whiteNotes = visibleNotes.filter((note) => !PIANO_BLACK_KEYS.has(note.pitchClass));
+  const pianoKeyStyle = { "--piano-key-count": whiteNotes.length } as CSSProperties;
+  const boardStyle = {
+    "--visible-frets": visibleFretCount,
+    "--fret-columns": fretColumns,
+    "--note-font-size": `${noteFontSize}px`,
+    ...pianoKeyStyle,
+  } as CSSProperties;
+
+  return <div className="fretboard piano-board" style={boardStyle} aria-label={`${instrument.label} keyboard visualization`}>
+    <div className="fret-row piano-row" data-string-index="0">
+      <div className="piano-keys">
+        {visibleNotes.map((note) => {
+        const strength = heatmapStrengths[note.pitchClass] ?? 0;
+        const opacity = logarithmicOpacity(strength, logResponse);
+        const role = hasChord ? note.role : "none";
+        const keyClass = PIANO_BLACK_KEYS.has(note.pitchClass)
+          ? "piano-black"
+          : "piano-white";
+        const style = { "--heat-strength": opacity } as CSSProperties;
+        const keyPosition = whiteNotes.filter((whiteNote) => whiteNote.fret < note.fret).length;
+        return <span className={`fret-cell piano-key ${keyClass} role-${role}`} data-fret={note.fret} data-strength={strength.toFixed(3)} data-opacity={opacity.toFixed(3)} key={`${note.stringIndex}-${note.fret}`} style={{ ...style, "--piano-key-position": keyPosition } as CSSProperties} title={`${note.noteName} · ${role}`}><span>{note.noteName}</span></span>;
+        })}
+      </div>
+    </div>
   </div>;
 }
 
@@ -476,9 +600,120 @@ function estimateAtTime(estimates: readonly ChordEstimate[], time: number): Chor
   return selected;
 }
 
+function pianoFrameAtTime(frames: readonly PianoFrame[], time: number): PianoFrame | undefined {
+  let selected: PianoFrame | undefined;
+  for (const frame of frames) {
+    if (frame.timestampSeconds > time) {
+      break;
+    }
+    selected = frame;
+  }
+  return selected ?? frames[0];
+}
+
+function PianoLandscape({
+  frames,
+  currentFrame,
+  viewMode,
+  onViewModeChange,
+}: {
+  frames: readonly PianoFrame[];
+  currentFrame: PianoFrame | undefined;
+  viewMode: PianoViewMode;
+  onViewModeChange: (mode: PianoViewMode) => void;
+}) {
+  return <div className="piano-landscape" aria-label="Six octave piano visualization">
+    <div className="piano-mode-switch" role="group" aria-label="Piano visualization mode">
+      <button type="button" className={viewMode === "keyboard" ? "mode-active" : ""} aria-pressed={viewMode === "keyboard"} onClick={() => onViewModeChange("keyboard")}>Keyboard</button>
+      <button type="button" className={viewMode === "sheet" ? "mode-active" : ""} aria-pressed={viewMode === "sheet"} onClick={() => onViewModeChange("sheet")}>Sheet music</button>
+    </div>
+    {viewMode === "keyboard"
+      ? <PianoLandscapeKeyboard currentFrame={currentFrame} frames={frames} />
+      : <PianoSheetMusic currentFrame={currentFrame} frames={frames} />}
+  </div>;
+}
+
+function PianoLandscapeKeyboard({
+  currentFrame,
+  frames,
+}: {
+  currentFrame: PianoFrame | undefined;
+  frames: readonly PianoFrame[];
+}) {
+  const currentStrengths = new Map((currentFrame?.notes ?? []).map((note) => [note.midi, note.strength]));
+  const whiteKeys = Array.from({ length: PIANO_MAX_MIDI - PIANO_MIN_MIDI + 1 }, (_, index) => PIANO_MIN_MIDI + index)
+    .filter((midi) => !isPianoBlackKey(midi));
+  return <div className="piano-landscape-content">
+    <div className="piano-landscape-keyboard" style={{ "--piano-key-count": whiteKeys.length } as CSSProperties} aria-label="Six octave keyboard from C2 to B7">
+      {Array.from({ length: PIANO_MAX_MIDI - PIANO_MIN_MIDI + 1 }, (_, index) => PIANO_MIN_MIDI + index).map((midi) => {
+        const strength = currentStrengths.get(midi) ?? 0;
+        const black = isPianoBlackKey(midi);
+        const position = whiteKeys.filter((whiteMidi) => whiteMidi < midi).length;
+        return <span className={`landscape-piano-key ${black ? "black" : "white"}`} data-midi={midi} data-strength={strength.toFixed(3)} key={midi} style={{ "--piano-key-position": position, "--piano-strength": strength } as CSSProperties}><span>{midi % 12 === 0 ? `C${Math.floor(midi / 12) - 1}` : ""}</span></span>;
+      })}
+    </div>
+    <PianoRoll frames={frames} currentTime={currentFrame?.timestampSeconds ?? 0} />
+  </div>;
+}
+
+function PianoRoll({ frames, currentTime }: { frames: readonly PianoFrame[]; currentTime: number }) {
+  const windowStart = currentTime - PIANO_HISTORY_SECONDS;
+  return <div className="piano-roll" aria-label="Ten second piano spectrum history">
+    <svg viewBox="0 0 1000 320" preserveAspectRatio="none" role="img" aria-label="Piano spectrum history">
+      <line className="piano-roll-cursor" x1="800" x2="800" y1="0" y2="320" />
+      {frames.map((frame) => {
+        const x = ((frame.timestampSeconds - windowStart) / PIANO_VIEW_SECONDS) * 1000;
+        if (x < 0 || x > 1000) {
+          return null;
+        }
+        return frame.notes.filter((note) => note.strength >= 0.14).map((note) => <rect className="piano-roll-note" height="3" width="3" x={x - 1.5} y={310 - (note.midi - PIANO_MIN_MIDI) * 4.25} opacity={Math.min(1, note.strength)} key={`${frame.timestampSeconds}-${note.midi}`} />);
+      })}
+    </svg>
+    <div className="piano-roll-labels"><span>C2</span><span>B7</span><span>10 second history</span></div>
+  </div>;
+}
+
+function PianoSheetMusic({ frames, currentFrame }: { frames: readonly PianoFrame[]; currentFrame: PianoFrame | undefined }) {
+  const currentTime = currentFrame?.timestampSeconds ?? 0;
+  const windowStart = currentTime - PIANO_HISTORY_SECONDS;
+  return <div className="piano-sheet" aria-label="Real-time piano sheet music">
+    <svg viewBox="0 0 1000 360" preserveAspectRatio="none" role="img" aria-label="Unquantized ten second piano sheet music">
+      <text className="staff-label" x="12" y="104">TREBLE</text>
+      <text className="staff-label" x="12" y="264">BASS</text>
+      {[88, 100, 112, 124, 136, 248, 260, 272, 284, 296].map((y) => <line className="staff-line" x1="80" x2="1000" y1={y} y2={y} key={y} />)}
+      <line className="sheet-cursor" x1="800" x2="800" y1="50" y2="330" />
+      {frames.map((frame) => {
+        const x = ((frame.timestampSeconds - windowStart) / PIANO_VIEW_SECONDS) * 1000;
+        if (x < 80 || x > 1000) {
+          return null;
+        }
+        return frame.notes.filter((note) => note.strength >= 0.28).map((note) => {
+          const y = midiToStaffY(note.midi);
+          return <ellipse className="sheet-note" cx={x} cy={y} rx="6" ry="4" opacity={Math.min(1, note.strength)} key={`${frame.timestampSeconds}-${note.midi}`} />;
+        });
+      })}
+    </svg>
+    <div className="piano-sheet-label">10 second window · live timing</div>
+  </div>;
+}
+
+function isPianoBlackKey(midi: number): boolean {
+  return PIANO_BLACK_KEYS.has(midi % 12);
+}
+
+function midiToStaffY(midi: number): number {
+  const pitchClass = ((midi % 12) + 12) % 12;
+  const letter = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pitchClass] ?? 0;
+  const diatonicPosition = (Math.floor(midi / 12) - 1) * 7 + letter;
+  const trebleBase = 4 * 7 + 2;
+  const bassBase = 2 * 7 + 4;
+  return midi >= 60
+    ? 136 - (diatonicPosition - trebleBase) * 6
+    : 296 - (diatonicPosition - bassBase) * 6;
+}
+
 function formatTime(seconds: number): string {
   const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
   const remainder = Math.floor(seconds % 60).toString().padStart(2, "0");
   return `${minutes}:${remainder}`;
 }
-
