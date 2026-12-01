@@ -74,12 +74,23 @@ int main() {
   assert(bramTag.writeCalls == 0);
   assert(game.renderState().potPoints == 250);
 
-  // 5) Sign out (JOY_UP -> LOGOUT_PENDING), then tap Alice's band -> writes DAME once
+  // 5) Cash out (JOY_UP -> LOGOUT_PENDING), pull down (JOY_DOWN) cancels back to LOGGED_IN
   game.onJoystick(JOY_UP, false, 4800);
   assert(game.appState() == STATE_LOGOUT_PENDING);
+  assert(game.renderState().showNotify);
+  assert(strcmp(game.renderState().notifyText, "Tap your NeoBand to cash out") == 0);
   assert(aliceTag.writeCalls == 0);
 
-  game.onBandTapped(alice, &aliceTag, 4900);
+  game.onJoystick(JOY_DOWN, false, 4850);
+  assert(game.appState() == STATE_LOGGED_IN);
+  assert(!game.renderState().showNotify);
+  assert(aliceTag.writeCalls == 0);
+
+  // 6) Cash out again and tap Alice's band -> writes DAME once
+  game.onJoystick(JOY_UP, false, 4900);
+  assert(game.appState() == STATE_LOGOUT_PENDING);
+
+  game.onBandTapped(alice, &aliceTag, 4950);
   assert(game.appState() == STATE_IDLE);
   assert(aliceTag.writeCalls == 1);
   assert(aliceTag.lastWriteBlock == 252);

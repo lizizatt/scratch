@@ -442,13 +442,18 @@ void SlotGame::onJoystick(JoyDir dir, bool btnPressedEdge, uint32_t nowMs) {
     return;
   }
   if (dir == JOY_DOWN) {
-    if (appState_ == STATE_IDLE) performDecorativeSpin(nowMs);
-    else if (appState_ == STATE_LOGGED_IN) performScoredSpin(nullptr, nowMs);
+    if (appState_ == STATE_IDLE) {
+      performDecorativeSpin(nowMs);
+    } else if (appState_ == STATE_LOGGED_IN) {
+      performScoredSpin(nullptr, nowMs);
+    } else if (appState_ == STATE_LOGOUT_PENDING) {
+      rs_.showNotify = false;
+      notifyPersistent_ = false;
+      setAppState(STATE_LOGGED_IN, nowMs);
+    }
   } else if (dir == JOY_UP && appState_ == STATE_LOGGED_IN) {
     setAppState(STATE_LOGOUT_PENDING, nowMs);
-    char msg[96];
-    snprintf(msg, sizeof(msg), "Tap your NeoBand to save, %s", currentBand_.name);
-    showNotify(msg, false, make565(255, 224, 130), true, nowMs);
+    showNotify("Tap your NeoBand to cash out", false, make565(255, 224, 130), true, nowMs);
   }
 }
 
