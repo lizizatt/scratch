@@ -507,8 +507,9 @@ void SlotGame::triggerForgotTapOut(uint32_t nowMs) {
 }
 
 void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
-  float dt = dtMs / 1000.0f;
-  if (dt > 0.05f) dt = 0.05f;
+  float rawDt = dtMs / 1000.0f;
+  if (rawDt > 0.25f) rawDt = 0.25f;
+  float dt = (rawDt > 0.05f) ? 0.05f : rawDt;
 
   // Idle attract scheduler
   if (appState_ == STATE_IDLE && !anySpinning_ && (int32_t)(nowMs - nextIdleSpinAtMs_) >= 0) {
@@ -584,23 +585,23 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     }
   }
 
-  // Heartbeat + lucky blend + win flash decay + uniform-speed jackpot FX progress
+  // Heartbeat + lucky blend + win flash decay + real-time jackpot FX progress (1.15s)
   if (rs_.winFxProgress >= 0.0f) {
-    rs_.winFxProgress += dt / 1.5f;
+    rs_.winFxProgress += rawDt / 1.15f;
     if (rs_.winFxProgress >= 1.0f) rs_.winFxProgress = -1.0f;
   }
   if (rs_.winFlash > 0.0f) {
-    rs_.winFlash = fmaxf(0.0f, rs_.winFlash - dt * winFlashDecay_);
+    rs_.winFlash = fmaxf(0.0f, rs_.winFlash - rawDt * winFlashDecay_);
   }
   bool luckyActive = (appState_ == STATE_LOGGED_IN) && hasBand_ && ((currentBand_.luckySpins + potLucky_) > 0);
   float targetLucky = luckyActive ? 1.0f : 0.0f;
   float rate = (targetLucky > rs_.luckyBlend) ? 8.0f : 1.8f;
-  float k = dt * rate;
+  float k = rawDt * rate;
   if (k > 1.0f) k = 1.0f;
   rs_.luckyBlend += (targetLucky - rs_.luckyBlend) * k;
 
   float hbHz = 0.52f + 0.56f * rs_.luckyBlend;
-  rs_.heartbeatPhase = fmodf(rs_.heartbeatPhase + dt * hbHz, 1.0f);
+  rs_.heartbeatPhase = fmodf(rs_.heartbeatPhase + rawDt * hbHz, 1.0f);
 
   if (rs_.showNotify && !notifyPersistent_ && (int32_t)(nowMs - notifyUntilMs_) >= 0) {
     rs_.showNotify = false;

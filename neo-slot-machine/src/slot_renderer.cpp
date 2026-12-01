@@ -321,6 +321,28 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
   const int y3dBegin = (yBegin * 2) / 5;
   const int y3dEnd = (yEndBand * 2) / 5;
 
+  // Locate starting FX pixel once per band (instead of binary-searching per strip)
+  const FxSparsePixel *fxArr = nullptr;
+  int fxCnt = 0, fxCursor = 0;
+  if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
+    int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
+    if (fIdx < 0) fIdx = 0;
+    if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
+    fxArr = st.winFxMajor ? gFxMajorFrames[fIdx] : gFxSecFrames[fIdx];
+    fxCnt = st.winFxMajor ? SLOT_FX_MAJOR_COUNTS[fIdx] : SLOT_FX_SEC_COUNTS[fIdx];
+    const uint16_t startIdx = (uint16_t)(y3dBegin * SLOT_3D_W);
+    int lo = 0, hi = fxCnt;
+    while (lo < hi) {
+      int mid = (lo + hi) >> 1;
+      if (fxArr[mid].idx3d < startIdx) lo = mid + 1;
+      else hi = mid;
+    }
+    fxCursor = lo;
+  }
+  const int fxPalR[3] = { std::min(255, (int)st.winR + 60), (int)st.winR, 56 };
+  const int fxPalG[3] = { std::min(255, (int)st.winG + 60), (int)st.winG, 182 };
+  const int fxPalB[3] = { std::min(255, (int)st.winB + 60), (int)st.winB, 255 };
+
   for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, y3dEnd - y0);
     memcpy(strip3D, gInternalsBg + y0 * SLOT_3D_W, sizeof(uint16_t) * curH * SLOT_3D_W);
@@ -392,33 +414,19 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Pre-rendered jackpot FX: Mock B1 (Primary) or Mock A (Secondary), identical sparse-only speed
-    if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
-      int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
-      if (fIdx < 0) fIdx = 0;
-      if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
-      const FxSparsePixel *fr = st.winFxMajor ? gFxMajorFrames[fIdx] : gFxSecFrames[fIdx];
-      const int cnt = st.winFxMajor ? SLOT_FX_MAJOR_COUNTS[fIdx] : SLOT_FX_SEC_COUNTS[fIdx];
+    // Pre-rendered jackpot FX: Mock B1 (Primary) or Mock A (Secondary), linear cursor
+    if (fxArr) {
       const uint16_t idxMin = (uint16_t)(y0 * SLOT_3D_W);
       const uint16_t idxMax = (uint16_t)((y0 + curH) * SLOT_3D_W);
-      int lo = 0, hi = cnt;
-      while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (fr[mid].idx3d < idxMin) lo = mid + 1;
-        else hi = mid;
-      }
-      const int palR[3] = { std::min(255, (int)st.winR + 60), (int)st.winR, 56 };
-      const int palG[3] = { std::min(255, (int)st.winG + 60), (int)st.winG, 182 };
-      const int palB[3] = { std::min(255, (int)st.winB + 60), (int)st.winB, 255 };
-      for (int k = lo; k < cnt && fr[k].idx3d < idxMax; k++) {
-        const FxSparsePixel &fp = fr[k];
+      while (fxCursor < fxCnt && fxArr[fxCursor].idx3d < idxMax) {
+        const FxSparsePixel &fp = fxArr[fxCursor++];
         int localIdx = fp.idx3d - idxMin;
         int br, bg, bb;
         unpack565(strip3D[localIdx], br, bg, bb);
         int kd = fp.kind < 3 ? fp.kind : 0;
-        br += (palR[kd] * fp.val) >> 8;
-        bg += (palG[kd] * fp.val) >> 8;
-        bb += (palB[kd] * fp.val) >> 8;
+        br += (fxPalR[kd] * fp.val) >> 8;
+        bg += (fxPalG[kd] * fp.val) >> 8;
+        bb += (fxPalB[kd] * fp.val) >> 8;
         strip3D[localIdx] = pack565(br, bg, bb);
       }
     }
