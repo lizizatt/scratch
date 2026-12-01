@@ -324,8 +324,10 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
     uint8_t m = chosenStop_[0];
     if (m == ICON_NEOTROPOLIS) {
       rs_.winFlash = 1.85f;
-      winFlashDecay_ = 0.38f;
+      winFlashDecay_ = 0.52f;
       rs_.winStrobe = true;
+      rs_.winFxProgress = 0.0f;
+      rs_.winFxMajor = true;
       rs_.winR = 255; rs_.winG = 211; rs_.winB = 77;
       potPoints_ += 250;
       potLucky_ += 3;
@@ -334,6 +336,8 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       rs_.winFlash = 1.25f;
       winFlashDecay_ = 0.52f;
       rs_.winStrobe = true;
+      rs_.winFxProgress = 0.0f;
+      rs_.winFxMajor = false;
       rs_.winR = 224; rs_.winG = 228; rs_.winB = 235;
       potPoints_ += 50;
       potLucky_ += 1;
@@ -580,7 +584,11 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     }
   }
 
-  // Heartbeat + lucky blend + win flash decay
+  // Heartbeat + lucky blend + win flash decay + uniform-speed jackpot FX progress
+  if (rs_.winFxProgress >= 0.0f) {
+    rs_.winFxProgress += dt / 1.5f;
+    if (rs_.winFxProgress >= 1.0f) rs_.winFxProgress = -1.0f;
+  }
   if (rs_.winFlash > 0.0f) {
     rs_.winFlash = fmaxf(0.0f, rs_.winFlash - dt * winFlashDecay_);
   }

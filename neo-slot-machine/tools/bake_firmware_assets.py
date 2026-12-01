@@ -451,92 +451,142 @@ def write_u8_array(f, name, data, cols=20):
 
 def bake_jackpot_fx_frames():
     """
-    Pre-renders Mock B (Cyber-Lattice & Energy Pillars) as a 12-frame sparse
-    additive sprite sheet at W3D x H3D (only non-zero pixels stored).
+    Pre-renders BOTH:
+      - Major (Mock B: Cyber-Lattice & Energy Pillars, NO square brackets)
+      - Secondary (Mock A: Supernova Plasma Burst)
+    as 12-frame sparse additive sprite sheets at W3D x H3D.
     kind: 0=core (white-tinted), 1=mid (gold/silver), 2=accent (Cherenkov blue)
     """
     N_FRAMES = 12
-    frames = []
     cx, cy = W3D // 2, H3D // 2
-    for f_idx in range(N_FRAMES):
-        p = (f_idx + 0.5) / N_FRAMES
-        fade = max(0.0, 1.0 - p * 0.82)
-        # Map (x, y) -> (intensity, kind) keeping max intensity
-        pix = {}
 
-        def put(x, y, val, kind):
-            if 0 <= x < W3D and 0 <= y < H3D and val >= 8:
-                k = (y * W3D + x)
-                prev = pix.get(k)
-                if prev is None or val > prev[0]:
-                    pix[k] = (min(255, int(val)), kind)
+    def bake_mock_b():
+        frames = []
+        for f_idx in range(N_FRAMES):
+            p = (f_idx + 0.5) / N_FRAMES
+            fade = max(0.0, 1.0 - p * 0.82)
+            pix = {}
+            def put(x, y, val, kind):
+                if 0 <= x < W3D and 0 <= y < H3D and val >= 8:
+                    k = y * W3D + x
+                    prev = pix.get(k)
+                    if prev is None or val > prev[0]:
+                        pix[k] = (min(255, int(val)), kind)
 
-        # 1) Twin vertical light pillars in the two reel gaps
-        gap_xs = [int(round(W3D * 0.35)), int(round(W3D * 0.65))]
-        pw = int(round(4 + math.sin(p * math.pi) * 12))
-        for gx in gap_xs:
-            for dx in range(-pw, pw + 1):
-                fall = 1.0 - abs(dx) / (pw + 1)
-                val = int(round(215 * fade * (fall ** 1.4)))
-                if val >= 8:
-                    for y in range(H3D):
-                        put(gx + dx, y, val, 1)
+            # Twin vertical light pillars in the two reel gaps
+            gap_xs = [int(round(W3D * 0.35)), int(round(W3D * 0.65))]
+            pw = int(round(4 + math.sin(p * math.pi) * 12))
+            for gx in gap_xs:
+                for dx in range(-pw, pw + 1):
+                    fall = 1.0 - abs(dx) / (pw + 1)
+                    val = int(round(215 * fade * (fall ** 1.4)))
+                    if val >= 8:
+                        for y in range(H3D):
+                            put(gx + dx, y, val, 1)
 
-        # 2) Octagonal expanding cyber rings (leading core + trailing accent)
-        for delay, kind, thick in ((0.0, 0, 2), (0.18, 2, 1)):
-            lp = p - delay
-            if lp <= 0.0:
-                continue
-            r = 14.0 + lp * (W3D * 0.52)
-            ring_fade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
-            pts = []
-            for k in range(9):
-                a = (k / 8.0) * math.pi * 2.0 + math.pi / 8.0
-                pts.append((cx + math.cos(a) * r, cy + math.sin(a) * r * 0.80))
-            for k in range(8):
-                x0, y0 = pts[k]
-                x1, y1 = pts[k + 1]
-                steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.5))
+            # Octagonal expanding cyber rings (no square brackets!)
+            for delay, kind, thick in ((0.0, 0, 2), (0.18, 2, 1)):
+                lp = p - delay
+                if lp <= 0.0:
+                    continue
+                r = 14.0 + lp * (W3D * 0.52)
+                ring_fade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
+                pts = [(cx + math.cos((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r,
+                        cy + math.sin((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r * 0.80) for k in range(9)]
+                for k in range(8):
+                    x0, y0 = pts[k]
+                    x1, y1 = pts[k + 1]
+                    steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.5))
+                    for s in range(steps + 1):
+                        t = s / steps
+                        px = int(round(x0 + (x1 - x0) * t))
+                        py = int(round(y0 + (y1 - y0) * t))
+                        for oy in range(-thick, thick + 1):
+                            for ox in range(-thick, thick + 1):
+                                if ox * ox + oy * oy <= thick * thick:
+                                    put(px + ox, py + oy, 240 * ring_fade, kind)
+
+            # 32 crisp pixel confetti
+            for i in range(32):
+                ang = i * 1.97 + 0.2
+                d = 12.0 + p * (60.0 + (i % 4) * 30.0)
+                px = int(round(cx + math.cos(ang) * d))
+                py = int(round(cy + math.sin(ang) * d * 0.72))
+                ckind = 2 if (i % 3 == 0) else (0 if (i % 2 == 0) else 1)
+                cval = int(round(240 * fade))
+                for oy in range(2):
+                    for ox in range(3):
+                        put(px + ox, py + oy, cval, ckind)
+
+            frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
+        return frames
+
+    def bake_mock_a():
+        frames = []
+        for f_idx in range(N_FRAMES):
+            p = (f_idx + 0.5) / N_FRAMES
+            fade = max(0.0, 1.0 - p * 0.85)
+            pix = {}
+            def put(x, y, val, kind):
+                if 0 <= x < W3D and 0 <= y < H3D and val >= 8:
+                    k = y * W3D + x
+                    prev = pix.get(k)
+                    if prev is None or val > prev[0]:
+                        pix[k] = (min(255, int(val)), kind)
+
+            # 16 tapered plasma streaks
+            for i in range(16):
+                ang = (i / 16.0) * math.pi * 2.0 + 0.08
+                length = 18.0 + p * 115.0 * (0.7 + 0.3 * ((i * 7) % 3) / 2.0)
+                r0 = 10.0 + p * 35.0
+                steps = max(1, int((length - r0) * 1.4))
+                kind = 0 if (i % 2 == 0) else 1
+                sval = int(round(230 * fade * (0.9 if i % 2 == 0 else 0.65)))
                 for s in range(steps + 1):
-                    t = s / steps
-                    px = int(round(x0 + (x1 - x0) * t))
-                    py = int(round(y0 + (y1 - y0) * t))
+                    r = r0 + (length - r0) * (s / steps)
+                    px = int(round(cx + math.cos(ang) * r))
+                    py = int(round(cy + math.sin(ang) * r * 0.78))
+                    put(px, py, sval, kind)
+                    if i % 3 == 0:
+                        put(px + 1, py, sval * 0.65, kind)
+
+            # Triple staggered elliptical rings
+            for delay, kind, thick in ((0.0, 0, 2), (0.14, 1, 1), (0.28, 2, 1)):
+                lp = p - delay
+                if lp <= 0.0:
+                    continue
+                r = 10.0 + lp * (W3D * 0.54)
+                rfade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
+                steps = max(48, int(r * 4.5))
+                for s in range(steps):
+                    a = (s / steps) * math.pi * 2.0
+                    px = int(round(cx + math.cos(a) * r))
+                    py = int(round(cy + math.sin(a) * r * 0.84))
                     for oy in range(-thick, thick + 1):
                         for ox in range(-thick, thick + 1):
                             if ox * ox + oy * oy <= thick * thick:
-                                put(px + ox, py + oy, 240 * ring_fade, kind)
+                                put(px + ox, py + oy, 235 * rfade, kind)
 
-        # 3) Expanding corner lock-on brackets
-        bx = int(round(54 + p * 85))
-        by = int(round(32 + p * 50))
-        bval = int(round(230 * fade))
-        for sx in (-1, 1):
-            for sy in (-1, 1):
-                kx, ky = cx + sx * bx, cy + sy * by
-                for i in range(13):
-                    put(kx - sx * i, ky, bval, 1)
-                    put(kx - sx * i, ky + sy, bval, 1)
-                for i in range(11):
-                    put(kx, ky - sy * i, bval, 1)
-                    put(kx + sx, ky - sy * i, bval, 1)
+            # 24 twinkling embers
+            for i in range(24):
+                ang = i * 2.39996
+                dist = 14.0 + p * (55.0 + (i % 5) * 28.0)
+                px = int(round(cx + math.cos(ang) * dist))
+                py = int(round(cy + math.sin(ang) * dist * 0.72 + p * p * 18.0))
+                tw = 0.5 + 0.5 * math.sin(p * 24.0 + i)
+                ckind = 2 if (i % 4 == 0) else 0
+                cval = int(round(235 * fade * tw))
+                for oy in range(2):
+                    for ox in range(2):
+                        put(px + ox, py + oy, cval, ckind)
 
-        # 4) 32 crisp pixel confetti
-        for i in range(32):
-            ang = i * 1.97 + 0.2
-            d = 12.0 + p * (60.0 + (i % 4) * 30.0)
-            px = int(round(cx + math.cos(ang) * d))
-            py = int(round(cy + math.sin(ang) * d * 0.72))
-            ckind = 2 if (i % 3 == 0) else (0 if (i % 2 == 0) else 1)
-            cval = int(round(240 * fade))
-            for oy in range(2):
-                for ox in range(3):
-                    put(px + ox, py + oy, cval, ckind)
+            frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
+        return frames
 
-        # Sort by idx3d so runtime can binary-search or scan in row order
-        sorted_items = sorted(pix.items(), key=lambda kv: kv[0])
-        frames.append([(idx, val, kind) for idx, (val, kind) in sorted_items])
-    print(f"Baked {N_FRAMES} Mock B FX frames ({sum(len(fr) for fr in frames)} total sparse px)")
-    return frames
+    major = bake_mock_b()
+    sec = bake_mock_a()
+    print(f"Baked {N_FRAMES} Major FX ({sum(len(f) for f in major)} px) + {N_FRAMES} Secondary FX ({sum(len(f) for f in sec)} px)")
+    return major, sec
 
 
 def main():
@@ -568,8 +618,8 @@ def main():
         bake_font(ROOT / "assets" / "fonts" / "JetBrainsMono-Italic.ttf", 13, "JB_ITALIC_15"),
     ]
 
-    print("Baking Mock B Cyber-Lattice jackpot FX frames...")
-    fx_frames = bake_jackpot_fx_frames()
+    print("Baking Mock B (Primary) + Mock A (Secondary) jackpot FX frames...")
+    fx_major, fx_sec = bake_jackpot_fx_frames()
 
     print(f"Writing {OUT_PATH}...")
     with open(OUT_PATH, "w", encoding="utf-8", newline="\n") as f:
@@ -656,17 +706,18 @@ def main():
         f.write("  uint8_t val;\n")
         f.write("  uint8_t kind;\n")
         f.write("};\n\n")
-        f.write(f"#define SLOT_FX_FRAMES {len(fx_frames)}\n")
-        for f_idx, fr in enumerate(fx_frames):
-            f.write(f"static const FxSparsePixel SLOT_FX_FRAME_{f_idx}[{len(fr)}] = {{\n")
-            for i in range(0, len(fr), 8):
-                chunk = ", ".join(f"{{{idx},{val},{kind}}}" for (idx, val, kind) in fr[i : i + 8])
-                f.write(f"  {chunk},\n")
-            f.write("};\n\n")
-        f.write("static const FxSparsePixel * const SLOT_FX_FRAMES_PTR[SLOT_FX_FRAMES] = {\n")
-        f.write("  " + ", ".join(f"SLOT_FX_FRAME_{i}" for i in range(len(fx_frames))) + "\n};\n")
-        f.write("static const uint16_t SLOT_FX_FRAME_COUNTS[SLOT_FX_FRAMES] = {\n")
-        f.write("  " + ", ".join(str(len(fr)) for fr in fx_frames) + "\n};\n\n")
+        f.write(f"#define SLOT_FX_FRAMES {len(fx_major)}\n")
+        for prefix, fset in (("SLOT_FX_MAJOR", fx_major), ("SLOT_FX_SEC", fx_sec)):
+            for f_idx, fr in enumerate(fset):
+                f.write(f"static const FxSparsePixel {prefix}_FRAME_{f_idx}[{len(fr)}] = {{\n")
+                for i in range(0, len(fr), 8):
+                    chunk = ", ".join(f"{{{idx},{val},{kind}}}" for (idx, val, kind) in fr[i : i + 8])
+                    f.write(f"  {chunk},\n")
+                f.write("};\n\n")
+            f.write(f"static const FxSparsePixel * const {prefix}_PTRS[SLOT_FX_FRAMES] = {{\n")
+            f.write("  " + ", ".join(f"{prefix}_FRAME_{i}" for i in range(len(fset))) + "\n};\n")
+            f.write(f"static const uint16_t {prefix}_COUNTS[SLOT_FX_FRAMES] = {{\n")
+            f.write("  " + ", ".join(str(len(fr)) for fr in fset) + "\n};\n\n")
 
     print(f"Done! Header size: {OUT_PATH.stat().st_size / (1024 * 1024):.2f} MB")
 

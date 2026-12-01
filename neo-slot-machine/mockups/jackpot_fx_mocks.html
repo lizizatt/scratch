@@ -187,18 +187,6 @@ function drawMockB(ctx, p) {
     ctx.stroke();
   });
 
-  // Expanding corner lock-on brackets
-  const bx = Math.round(54 + p * 85), by = Math.round(32 + p * 50);
-  ctx.globalAlpha = fade;
-  ctx.strokeStyle = c.mid;
-  ctx.lineWidth = 2;
-  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => {
-    const cx = 160 + sx * bx, cy = 96 + sy * by;
-    ctx.beginPath();
-    ctx.moveTo(cx - sx * 12, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - sy * 10);
-    ctx.stroke();
-  });
-
   // Pixel confetti
   for (let i = 0; i < 32; i++) {
     const ang = (i * 1.97) + 0.2;

@@ -23,6 +23,8 @@ struct SlotRenderState {
   float winFlash;
   uint8_t winR, winG, winB;
   bool winStrobe;
+  float winFxProgress; // 0.0..1.0 while jackpot splash plays, < 0 when idle
+  bool winFxMajor;     // true = Mock B (primary), false = Mock A (secondary)
   float luckyBlend;
   float heartbeatPhase;
 

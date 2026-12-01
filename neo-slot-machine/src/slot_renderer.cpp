@@ -18,10 +18,15 @@ static const uint8_t *gTileIdxs[SLOT_ICON_COUNT] = {
 };
 static const ReelLutPixel *gReelLut[3] = { REEL_LUT_0, REEL_LUT_1, REEL_LUT_2 };
 static const ReelRowSpan *gReelSpans[3] = { REEL_SPANS_0, REEL_SPANS_1, REEL_SPANS_2 };
-static const FxSparsePixel *gFxFrames[SLOT_FX_FRAMES] = {
-  SLOT_FX_FRAME_0, SLOT_FX_FRAME_1, SLOT_FX_FRAME_2, SLOT_FX_FRAME_3,
-  SLOT_FX_FRAME_4, SLOT_FX_FRAME_5, SLOT_FX_FRAME_6, SLOT_FX_FRAME_7,
-  SLOT_FX_FRAME_8, SLOT_FX_FRAME_9, SLOT_FX_FRAME_10, SLOT_FX_FRAME_11,
+static const FxSparsePixel *gFxMajorFrames[SLOT_FX_FRAMES] = {
+  SLOT_FX_MAJOR_FRAME_0, SLOT_FX_MAJOR_FRAME_1, SLOT_FX_MAJOR_FRAME_2, SLOT_FX_MAJOR_FRAME_3,
+  SLOT_FX_MAJOR_FRAME_4, SLOT_FX_MAJOR_FRAME_5, SLOT_FX_MAJOR_FRAME_6, SLOT_FX_MAJOR_FRAME_7,
+  SLOT_FX_MAJOR_FRAME_8, SLOT_FX_MAJOR_FRAME_9, SLOT_FX_MAJOR_FRAME_10, SLOT_FX_MAJOR_FRAME_11,
+};
+static const FxSparsePixel *gFxSecFrames[SLOT_FX_FRAMES] = {
+  SLOT_FX_SEC_FRAME_0, SLOT_FX_SEC_FRAME_1, SLOT_FX_SEC_FRAME_2, SLOT_FX_SEC_FRAME_3,
+  SLOT_FX_SEC_FRAME_4, SLOT_FX_SEC_FRAME_5, SLOT_FX_SEC_FRAME_6, SLOT_FX_SEC_FRAME_7,
+  SLOT_FX_SEC_FRAME_8, SLOT_FX_SEC_FRAME_9, SLOT_FX_SEC_FRAME_10, SLOT_FX_SEC_FRAME_11,
 };
 
 void slotInitRendererCache() {
@@ -53,7 +58,8 @@ void slotInitRendererCache() {
   gReelSpans[1] = (const ReelRowSpan *)psramCopy(REEL_SPANS_1, sizeof(REEL_SPANS_1));
   gReelSpans[2] = (const ReelRowSpan *)psramCopy(REEL_SPANS_2, sizeof(REEL_SPANS_2));
   for (int i = 0; i < SLOT_FX_FRAMES; i++) {
-    gFxFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_FRAMES_PTR[i], sizeof(FxSparsePixel) * SLOT_FX_FRAME_COUNTS[i]);
+    gFxMajorFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_MAJOR_PTRS[i], sizeof(FxSparsePixel) * SLOT_FX_MAJOR_COUNTS[i]);
+    gFxSecFrames[i] = (const FxSparsePixel *)psramCopy(SLOT_FX_SEC_PTRS[i], sizeof(FxSparsePixel) * SLOT_FX_SEC_COUNTS[i]);
   }
 #endif
 }
@@ -94,6 +100,7 @@ void slotInitDefaultState(SlotRenderState &st) {
   st.position[1] = 0.0f;
   st.position[2] = 0.0f;
   st.showIdlePrompt = true;
+  st.winFxProgress = -1.0f;
   st.nameColor565 = 0xFFFF;
   st.notifyColor565 = 0xFFFF;
 }
@@ -396,14 +403,13 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Pre-rendered Mock B Cyber-Lattice & Energy Pillars jackpot FX (sparse additive sprite sheet)
-    if (st.winStrobe && st.winFlash > 0.06f) {
-      float p = 1.0f - std::min(1.0f, st.winFlash / 1.85f);
-      int fIdx = (int)(p * SLOT_FX_FRAMES);
+    // Pre-rendered jackpot FX: Mock B (Primary) or Mock A (Secondary), uniform 1.5s speed
+    if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
+      int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
       if (fIdx < 0) fIdx = 0;
       if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
-      const FxSparsePixel *fr = gFxFrames[fIdx];
-      const int cnt = SLOT_FX_FRAME_COUNTS[fIdx];
+      const FxSparsePixel *fr = st.winFxMajor ? gFxMajorFrames[fIdx] : gFxSecFrames[fIdx];
+      const int cnt = st.winFxMajor ? SLOT_FX_MAJOR_COUNTS[fIdx] : SLOT_FX_SEC_COUNTS[fIdx];
       const uint16_t idxMin = (uint16_t)(y0 * SLOT_3D_W);
       const uint16_t idxMax = (uint16_t)((y0 + curH) * SLOT_3D_W);
       int lo = 0, hi = cnt;
