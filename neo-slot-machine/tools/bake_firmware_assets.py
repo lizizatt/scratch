@@ -451,13 +451,14 @@ def write_u8_array(f, name, data, cols=20):
 
 def bake_jackpot_fx_frames():
     """
-    Pre-renders BOTH:
-      - Major (Mock B: Cyber-Lattice & Energy Pillars, NO square brackets)
+    Pre-renders BOTH at exact 3D resolution (W3D x H3D = 320x192):
+      - Major (Mock B: Cyber-Lattice rings + confetti + twinkling soft noise;
+        twin gap pillars are drawn inline in SRAM to avoid sparse-list bloat)
       - Secondary (Mock A: Supernova Plasma Burst)
-    as 12-frame sparse additive sprite sheets at W3D x H3D.
+    as 24-frame sparse additive sprite sheets (~16 FPS, matching display rate).
     kind: 0=core (white-tinted), 1=mid (gold/silver), 2=accent (Cherenkov blue)
     """
-    N_FRAMES = 12
+    N_FRAMES = 24
     cx, cy = W3D // 2, H3D // 2
 
     def bake_mock_b():
@@ -467,25 +468,14 @@ def bake_jackpot_fx_frames():
             fade = max(0.0, 1.0 - p * 0.82)
             pix = {}
             def put(x, y, val, kind):
-                if 0 <= x < W3D and 0 <= y < H3D and val >= 8:
+                if 0 <= x < W3D and 0 <= y < H3D and val >= 12:
                     k = y * W3D + x
                     prev = pix.get(k)
                     if prev is None or val > prev[0]:
                         pix[k] = (min(255, int(val)), kind)
 
-            # Twin vertical light pillars in the two reel gaps
-            gap_xs = [int(round(W3D * 0.35)), int(round(W3D * 0.65))]
-            pw = int(round(4 + math.sin(p * math.pi) * 12))
-            for gx in gap_xs:
-                for dx in range(-pw, pw + 1):
-                    fall = 1.0 - abs(dx) / (pw + 1)
-                    val = int(round(215 * fade * (fall ** 1.4)))
-                    if val >= 8:
-                        for y in range(H3D):
-                            put(gx + dx, y, val, 1)
-
-            # Octagonal expanding cyber rings (no square brackets!)
-            for delay, kind, thick in ((0.0, 0, 2), (0.18, 2, 1)):
+            # Octagonal expanding cyber rings (no square brackets)
+            for delay, kind, thick in ((0.0, 0, 1), (0.18, 2, 1)):
                 lp = p - delay
                 if lp <= 0.0:
                     continue
@@ -496,27 +486,39 @@ def bake_jackpot_fx_frames():
                 for k in range(8):
                     x0, y0 = pts[k]
                     x1, y1 = pts[k + 1]
-                    steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.5))
+                    steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.4))
                     for s in range(steps + 1):
                         t = s / steps
                         px = int(round(x0 + (x1 - x0) * t))
                         py = int(round(y0 + (y1 - y0) * t))
-                        for oy in range(-thick, thick + 1):
-                            for ox in range(-thick, thick + 1):
-                                if ox * ox + oy * oy <= thick * thick:
-                                    put(px + ox, py + oy, 240 * ring_fade, kind)
+                        put(px, py, 240 * ring_fade, kind)
+                        if kind == 0:
+                            put(px + 1, py, 190 * ring_fade, kind)
+                            put(px, py + 1, 190 * ring_fade, kind)
 
-            # 32 crisp pixel confetti
-            for i in range(32):
+            # 28 crisp pixel confetti
+            for i in range(28):
                 ang = i * 1.97 + 0.2
                 d = 12.0 + p * (60.0 + (i % 4) * 30.0)
                 px = int(round(cx + math.cos(ang) * d))
                 py = int(round(cy + math.sin(ang) * d * 0.72))
                 ckind = 2 if (i % 3 == 0) else (0 if (i % 2 == 0) else 1)
-                cval = int(round(240 * fade))
-                for oy in range(2):
-                    for ox in range(3):
-                        put(px + ox, py + oy, cval, ckind)
+                cval = int(round(235 * fade))
+                put(px, py, cval, ckind)
+                put(px + 1, py, cval * 0.8, ckind)
+
+            # 28 soft twinkling embers (like Mock A)
+            for i in range(28):
+                ang = i * 2.39996 + 0.5
+                dist = 16.0 + p * (50.0 + (i % 5) * 28.0)
+                px = int(round(cx + math.cos(ang) * dist))
+                py = int(round(cy + math.sin(ang) * dist * 0.72 + p * p * 14.0))
+                tw = 0.45 + 0.55 * math.sin(p * 26.0 + i)
+                ckind = 2 if (i % 4 == 0) else 0
+                cval = int(round(225 * fade * tw))
+                put(px, py, cval, ckind)
+                put(px + 1, py, cval * 0.55, ckind)
+                put(px, py + 1, cval * 0.55, ckind)
 
             frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
         return frames
@@ -528,7 +530,7 @@ def bake_jackpot_fx_frames():
             fade = max(0.0, 1.0 - p * 0.85)
             pix = {}
             def put(x, y, val, kind):
-                if 0 <= x < W3D and 0 <= y < H3D and val >= 8:
+                if 0 <= x < W3D and 0 <= y < H3D and val >= 12:
                     k = y * W3D + x
                     prev = pix.get(k)
                     if prev is None or val > prev[0]:
@@ -539,7 +541,7 @@ def bake_jackpot_fx_frames():
                 ang = (i / 16.0) * math.pi * 2.0 + 0.08
                 length = 18.0 + p * 115.0 * (0.7 + 0.3 * ((i * 7) % 3) / 2.0)
                 r0 = 10.0 + p * 35.0
-                steps = max(1, int((length - r0) * 1.4))
+                steps = max(1, int((length - r0) * 1.2))
                 kind = 0 if (i % 2 == 0) else 1
                 sval = int(round(230 * fade * (0.9 if i % 2 == 0 else 0.65)))
                 for s in range(steps + 1):
@@ -547,25 +549,22 @@ def bake_jackpot_fx_frames():
                     px = int(round(cx + math.cos(ang) * r))
                     py = int(round(cy + math.sin(ang) * r * 0.78))
                     put(px, py, sval, kind)
-                    if i % 3 == 0:
-                        put(px + 1, py, sval * 0.65, kind)
 
             # Triple staggered elliptical rings
-            for delay, kind, thick in ((0.0, 0, 2), (0.14, 1, 1), (0.28, 2, 1)):
+            for delay, kind, thick in ((0.0, 0, 1), (0.14, 1, 1), (0.28, 2, 1)):
                 lp = p - delay
                 if lp <= 0.0:
                     continue
                 r = 10.0 + lp * (W3D * 0.54)
                 rfade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
-                steps = max(48, int(r * 4.5))
+                steps = max(48, int(r * 4.0))
                 for s in range(steps):
                     a = (s / steps) * math.pi * 2.0
                     px = int(round(cx + math.cos(a) * r))
                     py = int(round(cy + math.sin(a) * r * 0.84))
-                    for oy in range(-thick, thick + 1):
-                        for ox in range(-thick, thick + 1):
-                            if ox * ox + oy * oy <= thick * thick:
-                                put(px + ox, py + oy, 235 * rfade, kind)
+                    put(px, py, 235 * rfade, kind)
+                    if kind == 0:
+                        put(px + 1, py, 180 * rfade, kind)
 
             # 24 twinkling embers
             for i in range(24):
@@ -576,9 +575,8 @@ def bake_jackpot_fx_frames():
                 tw = 0.5 + 0.5 * math.sin(p * 24.0 + i)
                 ckind = 2 if (i % 4 == 0) else 0
                 cval = int(round(235 * fade * tw))
-                for oy in range(2):
-                    for ox in range(2):
-                        put(px + ox, py + oy, cval, ckind)
+                put(px, py, cval, ckind)
+                put(px + 1, py, cval * 0.6, ckind)
 
             frames.append([(idx, val, kind) for idx, (val, kind) in sorted(pix.items())])
         return frames

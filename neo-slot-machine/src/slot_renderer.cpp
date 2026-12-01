@@ -22,11 +22,17 @@ static const FxSparsePixel *gFxMajorFrames[SLOT_FX_FRAMES] = {
   SLOT_FX_MAJOR_FRAME_0, SLOT_FX_MAJOR_FRAME_1, SLOT_FX_MAJOR_FRAME_2, SLOT_FX_MAJOR_FRAME_3,
   SLOT_FX_MAJOR_FRAME_4, SLOT_FX_MAJOR_FRAME_5, SLOT_FX_MAJOR_FRAME_6, SLOT_FX_MAJOR_FRAME_7,
   SLOT_FX_MAJOR_FRAME_8, SLOT_FX_MAJOR_FRAME_9, SLOT_FX_MAJOR_FRAME_10, SLOT_FX_MAJOR_FRAME_11,
+  SLOT_FX_MAJOR_FRAME_12, SLOT_FX_MAJOR_FRAME_13, SLOT_FX_MAJOR_FRAME_14, SLOT_FX_MAJOR_FRAME_15,
+  SLOT_FX_MAJOR_FRAME_16, SLOT_FX_MAJOR_FRAME_17, SLOT_FX_MAJOR_FRAME_18, SLOT_FX_MAJOR_FRAME_19,
+  SLOT_FX_MAJOR_FRAME_20, SLOT_FX_MAJOR_FRAME_21, SLOT_FX_MAJOR_FRAME_22, SLOT_FX_MAJOR_FRAME_23,
 };
 static const FxSparsePixel *gFxSecFrames[SLOT_FX_FRAMES] = {
   SLOT_FX_SEC_FRAME_0, SLOT_FX_SEC_FRAME_1, SLOT_FX_SEC_FRAME_2, SLOT_FX_SEC_FRAME_3,
   SLOT_FX_SEC_FRAME_4, SLOT_FX_SEC_FRAME_5, SLOT_FX_SEC_FRAME_6, SLOT_FX_SEC_FRAME_7,
   SLOT_FX_SEC_FRAME_8, SLOT_FX_SEC_FRAME_9, SLOT_FX_SEC_FRAME_10, SLOT_FX_SEC_FRAME_11,
+  SLOT_FX_SEC_FRAME_12, SLOT_FX_SEC_FRAME_13, SLOT_FX_SEC_FRAME_14, SLOT_FX_SEC_FRAME_15,
+  SLOT_FX_SEC_FRAME_16, SLOT_FX_SEC_FRAME_17, SLOT_FX_SEC_FRAME_18, SLOT_FX_SEC_FRAME_19,
+  SLOT_FX_SEC_FRAME_20, SLOT_FX_SEC_FRAME_21, SLOT_FX_SEC_FRAME_22, SLOT_FX_SEC_FRAME_23,
 };
 
 void slotInitRendererCache() {
@@ -403,8 +409,33 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Pre-rendered jackpot FX: Mock B (Primary) or Mock A (Secondary), uniform 1.5s speed
+    // Pre-rendered jackpot FX: Mock B (Primary, with fast inline gap pillars) or Mock A (Secondary)
     if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
+      if (st.winFxMajor) {
+        // Fast inline twin vertical energy pillars in the two reel gaps (zero PSRAM reads!)
+        float p = st.winFxProgress;
+        float fade = 1.0f - p * 0.82f;
+        int pw = 4 + (int)(sinf(p * 3.1415926f) * 12.0f);
+        static const int gapXs[2] = { (SLOT_3D_W * 35) / 100, (SLOT_3D_W * 65) / 100 };
+        for (int gi = 0; gi < 2; gi++) {
+          int gx = gapXs[gi];
+          for (int dx = -pw; dx <= pw; dx++) {
+            int fall = (int)((1.0f - fabsf((float)dx) / (pw + 1)) * 210.0f * fade);
+            if (fall < 8) continue;
+            int ar = (st.winR * fall) >> 8;
+            int ag = (st.winG * fall) >> 8;
+            int ab = (st.winB * fall) >> 8;
+            int px = gx + dx;
+            for (int sy = 0; sy < curH; sy++) {
+              int idx = sy * SLOT_3D_W + px;
+              int br, bg, bb;
+              unpack565(strip3D[idx], br, bg, bb);
+              strip3D[idx] = pack565(br + ar, bg + ag, bb + ab);
+            }
+          }
+        }
+      }
+
       int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
       if (fIdx < 0) fIdx = 0;
       if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
