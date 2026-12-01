@@ -2,7 +2,7 @@ name: Deploy NeoBand Slot Machine to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["mistress"]
     paths:
       - "neo-slot-machine/src/**"
       - "neo-slot-machine/sim/wasm_sim.cpp"
