@@ -257,7 +257,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     // Top-right box: drop shadow points left & down (-4, +4) toward screen center
     fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 18, 18, pw, 36, 10, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, SLOT_W - pw - 14, 14, pw, 36, 10, 6, 8, 12, 224, 255, 195, 70, 140);
-    drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 19, potBuf, 255, 211, 77, false);
+    drawText(buf, bufH, yOff, JB_BOLD_16, SLOT_W - pw - 14 + 16, 21, potBuf, 255, 211, 77, false);
 
     // Right-edge transparent overlay hints: ▲ CA$H OUT (top) & SPIN ▼ (bottom)
     // Drop shadow points left & toward vertical center
@@ -310,7 +310,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     // Top-center notification: drop shadow points down (+4) toward screen center
     fillRoundRectBlend(buf, bufH, yOff, bx, by + 4, bw, bh, 14, 0, 0, 0, 145);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 14, 8, 11, 16, 234, 110, 160, 210, 120);
-    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2 - 4, st.notifyText, nr, ng, nb, false);
+    drawText(buf, bufH, yOff, nf, (SLOT_W - tw) / 2, by + (bh - nf.lineH * 2) / 2 - 2, st.notifyText, nr, ng, nb, false);
   }
 
   if (st.showLoot && st.lootMain[0]) {
@@ -323,7 +323,8 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     // Bottom-center loot toast: drop shadow points up (-4) toward screen center
     fillRoundRectBlend(buf, bufH, yOff, bx, by - 4, bw, bh, 12, 0, 0, 0, 150);
     fillRoundRectBlend(buf, bufH, yOff, bx, by, bw, bh, 12, 22, 16, 6, 236, 255, 211, 77, 175);
-    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, by + 5, st.lootMain, 255, 224, 102, true, 0, -1, false);
+    int mainY = st.lootSub[0] ? (by + 5) : (by + 7);
+    drawText(buf, bufH, yOff, JB_BOLD_24, (SLOT_W - mw) / 2, mainY, st.lootMain, 255, 224, 102, true, 0, -1, false);
     if (st.lootSub[0]) {
       drawText(buf, bufH, yOff, JB_BOLD_16, (SLOT_W - sw) / 2, by + 35, st.lootSub, 255, 236, 168, false);
     }
