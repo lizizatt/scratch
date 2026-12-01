@@ -607,7 +607,8 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
   if (rs_.winFlash > 0.0f) {
     rs_.winFlash = fmaxf(0.0f, rs_.winFlash - rawDt * winFlashDecay_);
   }
-  bool luckyActive = (appState_ == STATE_LOGGED_IN) && hasBand_ && ((currentBand_.luckySpins + potLucky_) > 0);
+  bool luckyActive = (appState_ == STATE_LOGGED_IN || appState_ == STATE_LOGOUT_PENDING)
+                  && hasBand_ && ((currentBand_.luckySpins + potLucky_) > 0);
   float targetLucky = luckyActive ? 1.0f : 0.0f;
   float rate = (targetLucky > rs_.luckyBlend) ? 8.0f : 1.8f;
   float k = rawDt * rate;
