@@ -450,9 +450,10 @@ void SlotGame::commitLogout(ITag *tag, uint32_t nowMs) {
       return;
     }
   }
-  char msg[64];
-  snprintf(msg, sizeof(msg), (rand() & 1) ? "See you next time, %s" : "Good luck out there, %s", currentBand_.name);
-  showNotify(msg, true, corpColor565(currentBand_.corp), false, nowMs, 2600);
+  char msg[160];
+  snprintf(msg, sizeof(msg), "Your balance of %lu is on your NeoBand.\nThe Dame will keep her eye on you, %s.",
+           (unsigned long)newBank, currentBand_.name);
+  showNotify(msg, true, corpColor565(currentBand_.corp), false, nowMs, 3400);
   hasBand_ = false;
   potPoints_ = 0;
   potLucky_ = 0;
@@ -500,8 +501,8 @@ void SlotGame::onBandTapped(const BandInfo &band, ITag *tagForWrite, uint32_t no
     unclaimedPoints_ = 0;
     unclaimedLucky_ = 0;
     setAppState(STATE_LOGGED_IN, nowMs);
-    char msg[64];
-    snprintf(msg, sizeof(msg), (band.bankPoints > 0) ? "Welcome back, %s" : "Hello there, %s", band.name);
+    char msg[96];
+    snprintf(msg, sizeof(msg), (band.bankPoints > 0) ? "The Dame welcomes you back, %s" : "The Dame welcomes you, %s", band.name);
     showNotify(msg, true, corpColor565(band.corp), false, nowMs, 2600);
     if (hadUnclaimed) {
       char mainB[32], subB[32];

@@ -41,7 +41,7 @@ struct SlotRenderState {
   int32_t potPoints;
 
   bool showNotify;
-  char notifyText[128];
+  char notifyText[160];
   bool notifyItalic;
   uint16_t notifyColor565;
 
