@@ -38,7 +38,7 @@ jobs:
             neo-slot-machine/sim/wasm_sim.cpp \
             -s WASM=1 \
             -s ALLOW_MEMORY_GROWTH=1 \
-            -s EXPORTED_FUNCTIONS='["_wasm_init","_wasm_tick","_wasm_render","_wasm_tap_band","_wasm_joy","_wasm_write_fail","_wasm_wipe_all","_wasm_grant_lucky","_wasm_force_jackpot","_wasm_force_secondary","_wasm_app_state"]' \
+            -s EXPORTED_FUNCTIONS='["_wasm_init","_wasm_tick","_wasm_render","_wasm_tap_band","_wasm_joy","_wasm_write_fail","_wasm_wipe_all","_wasm_grant_lucky","_wasm_force_jackpot","_wasm_force_secondary","_wasm_force_faction","_wasm_force_nonfaction","_wasm_app_state"]' \
             -s EXPORTED_RUNTIME_METHODS='["HEAPU8"]' \
             -s MODULARIZE=1 \
             -s EXPORT_NAME='createSlotFwModule' \

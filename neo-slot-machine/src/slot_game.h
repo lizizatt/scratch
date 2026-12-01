@@ -46,6 +46,8 @@ public:
   // Debug / serial helpers
   void grantLucky(uint32_t n);
   void forceSpin(SlotIcon icon, uint32_t nowMs);
+  void forceFactionMatch(uint32_t nowMs);
+  void forceNonFactionMatch(uint32_t nowMs);
   void setWriteFail(bool enabled) { simulateWriteFail_ = enabled; }
 
   const SlotRenderState &renderState() const { return rs_; }

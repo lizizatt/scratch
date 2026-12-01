@@ -239,6 +239,15 @@ def render_card_slot_tile(icon_name):
                         ia,
                     )
 
+    # Slight self-emissive bloom behind the icon so icons feel illuminated on the reels
+    bloom = icon_img.filter(ImageFilter.GaussianBlur(4.0))
+    bp = bloom.load()
+    for y in range(icon_h):
+        for x in range(icon_w):
+            r, g, b, a = bp[x, y]
+            if a > 0:
+                bp[x, y] = (min(255, int(r * 1.25)), min(255, int(g * 1.25)), min(255, int(b * 1.25)), min(255, int(a * 0.55)))
+    img.alpha_composite(bloom, (ix, iy))
     img.alpha_composite(icon_img, (ix, iy))
 
     # Bake subtle front-lit emboss relief, resize to 128x128, and quantize to 256 colors

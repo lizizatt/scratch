@@ -138,6 +138,8 @@
         <button id="luckyBtn" disabled>+1 LUCKY SPIN</button>
         <button id="majorBtn" disabled>FORCE JACKPOT</button>
         <button id="minorBtn" disabled>FORCE 2ND JACKPOT</button>
+        <button id="factionBtn" disabled>FORCE FACTION MATCH</button>
+        <button id="nonFactionBtn" disabled>FORCE NONFACTION MATCH</button>
       </div>
     </div>
   </div>
@@ -151,6 +153,8 @@ const statusEl = document.getElementById("status");
 const luckyBtn = document.getElementById("luckyBtn");
 const majorBtn = document.getElementById("majorBtn");
 const minorBtn = document.getElementById("minorBtn");
+const factionBtn = document.getElementById("factionBtn");
+const nonFactionBtn = document.getElementById("nonFactionBtn");
 const writeFailBtn = document.getElementById("writeFailBtn");
 const joyTrack = document.getElementById("joyTrack");
 const joyKnob = document.getElementById("joyKnob");
@@ -169,6 +173,8 @@ createSlotFwModule().then(mod => {
   luckyBtn.onclick = () => mod._wasm_grant_lucky();
   majorBtn.onclick = () => mod._wasm_force_jackpot();
   minorBtn.onclick = () => mod._wasm_force_secondary();
+  factionBtn.onclick = () => mod._wasm_force_faction();
+  nonFactionBtn.onclick = () => mod._wasm_force_nonfaction();
   writeFailBtn.onclick = () => {
     writeFail = !writeFail;
     mod._wasm_write_fail(writeFail ? 1 : 0);
@@ -233,6 +239,8 @@ createSlotFwModule().then(mod => {
     luckyBtn.disabled = !loggedIn;
     majorBtn.disabled = !loggedIn;
     minorBtn.disabled = !loggedIn;
+    factionBtn.disabled = !loggedIn;
+    nonFactionBtn.disabled = !loggedIn;
 
     requestAnimationFrame(frame);
   }

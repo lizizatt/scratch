@@ -475,9 +475,12 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
     }
   }
   const int fxScale = st.winFxScaleQ8 ? st.winFxScaleQ8 : 255;
-  const int fxPalR[2] = { (std::min(255, (int)st.winR + 60) * fxScale) >> 8, ((int)st.winR * fxScale) >> 8 };
-  const int fxPalG[2] = { (std::min(255, (int)st.winG + 60) * fxScale) >> 8, ((int)st.winG * fxScale) >> 8 };
-  const int fxPalB[2] = { (std::min(255, (int)st.winB + 60) * fxScale) >> 8, ((int)st.winB * fxScale) >> 8 };
+  const int coreR = (int)st.winR + (((255 - (int)st.winR) * 90) >> 8);
+  const int coreG = (int)st.winG + (((255 - (int)st.winG) * 90) >> 8);
+  const int coreB = (int)st.winB + (((255 - (int)st.winB) * 90) >> 8);
+  const int fxPalR[2] = { (coreR * fxScale) >> 8, ((int)st.winR * fxScale) >> 8 };
+  const int fxPalG[2] = { (coreG * fxScale) >> 8, ((int)st.winG * fxScale) >> 8 };
+  const int fxPalB[2] = { (coreB * fxScale) >> 8, ((int)st.winB * fxScale) >> 8 };
 
   for (int y0 = y3dBegin; y0 < y3dEnd; y0 += STRIP_H) {
     int curH = std::min(STRIP_H, y3dEnd - y0);

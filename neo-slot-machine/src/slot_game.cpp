@@ -353,12 +353,12 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
     } else {
       bool ownCorp = (currentBand_.corp != CORP_NONE && (uint8_t)corpToIcon(currentBand_.corp) == m);
       uint32_t pts = ownCorp ? 25 : 10;
-      rs_.winFlash = spinUsedLucky_ ? 0.58f : 0.72f;
-      winFlashDecay_ = 0.95f;
+      rs_.winFlash = ownCorp ? 0.95f : (spinUsedLucky_ ? 0.58f : 0.72f);
+      winFlashDecay_ = 0.85f;
       rs_.winStrobe = false;
       rs_.winFxProgress = 0.0f;
       rs_.winFxIcon = m;
-      rs_.winFxScaleQ8 = ownCorp ? 153 : 92;
+      rs_.winFxScaleQ8 = ownCorp ? 192 : 115;
       rs_.winFxMajor = false;
       if (ownCorp) {
         uint16_t cc = corpColor565(currentBand_.corp);
@@ -529,6 +529,19 @@ void SlotGame::grantLucky(uint32_t n) {
 void SlotGame::forceSpin(SlotIcon icon, uint32_t nowMs) {
   if (appState_ != STATE_LOGGED_IN || anySpinning_) return;
   performScoredSpin(&icon, nowMs);
+}
+
+void SlotGame::forceFactionMatch(uint32_t nowMs) {
+  if (appState_ != STATE_LOGGED_IN || anySpinning_) return;
+  SlotIcon icon = (currentBand_.corp != CORP_NONE) ? corpToIcon(currentBand_.corp) : ICON_HELIX;
+  performScoredSpin(&icon, nowMs);
+}
+
+void SlotGame::forceNonFactionMatch(uint32_t nowMs) {
+  if (appState_ != STATE_LOGGED_IN || anySpinning_) return;
+  SlotIcon own = (currentBand_.corp != CORP_NONE) ? corpToIcon(currentBand_.corp) : ICON_HELIX;
+  SlotIcon other = (own == ICON_HELIX) ? ICON_REBOOT : ((own == ICON_REBOOT) ? ICON_ENDLINE : ICON_HELIX);
+  performScoredSpin(&other, nowMs);
 }
 
 void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {

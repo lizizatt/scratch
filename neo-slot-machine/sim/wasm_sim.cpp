@@ -130,6 +130,14 @@ WASM_EXPORT void wasm_force_secondary() {
   gGame.forceSpin(ICON_RESISTANCE, gLastNowMs);
 }
 
+WASM_EXPORT void wasm_force_faction() {
+  gGame.forceFactionMatch(gLastNowMs);
+}
+
+WASM_EXPORT void wasm_force_nonfaction() {
+  gGame.forceNonFactionMatch(gLastNowMs);
+}
+
 WASM_EXPORT int wasm_app_state() {
   return (int)gGame.appState();
 }

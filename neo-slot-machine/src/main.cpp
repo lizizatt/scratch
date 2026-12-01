@@ -530,6 +530,12 @@ static void pollVirtualJoystick() {
     } else if (line == "FORCE_SECONDARY") {
       gSlotGame.forceSpin(ICON_RESISTANCE, millis());
       Serial.println("FORCE_SECONDARY");
+    } else if (line == "FORCE_FACTION") {
+      gSlotGame.forceFactionMatch(millis());
+      Serial.println("FORCE_FACTION");
+    } else if (line == "FORCE_NONFACTION") {
+      gSlotGame.forceNonFactionMatch(millis());
+      Serial.println("FORCE_NONFACTION");
     } else if (line.startsWith("WRITE_FAIL")) {
       int v = 0;
       sscanf(line.c_str(), "WRITE_FAIL %d", &v);

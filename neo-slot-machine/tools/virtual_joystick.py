@@ -461,6 +461,10 @@ tk.Button(slot_frame, text="FORCE JACKPOT",
           command=lambda: send_cmd_bytes(b"FORCE_JACKPOT\n")).pack(pady=2, fill="x")
 tk.Button(slot_frame, text="FORCE 2ND JACKPOT",
           command=lambda: send_cmd_bytes(b"FORCE_SECONDARY\n")).pack(pady=2, fill="x")
+tk.Button(slot_frame, text="FORCE FACTION MATCH",
+          command=lambda: send_cmd_bytes(b"FORCE_FACTION\n")).pack(pady=2, fill="x")
+tk.Button(slot_frame, text="FORCE NONFACTION MATCH",
+          command=lambda: send_cmd_bytes(b"FORCE_NONFACTION\n")).pack(pady=2, fill="x")
 
 if MOCK:
     tk.Label(left, text="-- Mock device (no board) --", font=("Consolas", 9), fg="#888").pack(pady=(10, 0))
