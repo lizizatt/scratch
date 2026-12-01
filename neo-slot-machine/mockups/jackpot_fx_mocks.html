@@ -27,27 +27,27 @@
 </style>
 </head>
 <body>
-  <h1>Primary &amp; Secondary Jackpot Splash Mocks (320&times;192 Pre-Renderable FX)</h1>
+  <h1>Primary Jackpot Splash Mocks — Mock B + Circular Elements (320&times;192)</h1>
   <div class="bar">
     <button id="tierMajor" class="active">PRIMARY JACKPOT (GOLD)</button>
     <button id="tierSec">SECONDARY JACKPOT (SILVER)</button>
     <button id="replayBtn">REPLAY BURST</button>
-    <span style="font-size:12px;color:#94a3b8;">Each mock renders onto a 320&times;192 canvas (exact board resolution) so we can bake the winner as a zero-lag sparse sprite sheet.</span>
+    <span style="font-size:12px;color:#94a3b8;">Three circular-enhanced evolutions of Mock B (zero-lag sparse 24-frame sprite sheets at 320&times;192).</span>
   </div>
   <div class="grid">
     <div class="card">
-      <h2>Mock A — Supernova Plasma Burst</h2>
-      <p>Triple staggered shockwave rings, 24 tapered radial plasma streaks, glowing central corona, and drifting twinkle embers.</p>
+      <h2>Mock B1 — Orbital Halo &amp; Gyro Rings</h2>
+      <p>Adds a bright circular core ring + counter-rotating segmented circular gyro arcs around the center reel, layered with Mock B's octagon, gap pillars, and soft embers.</p>
       <canvas id="cA" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Mock B — Cyber-Lattice &amp; Energy Pillars</h2>
-      <p>Octagonal expanding cyber-grid shockwaves, twin vertical light pillars in the reel gaps, segmented HUD lock-on brackets, and pixel confetti.</p>
+      <h2>Mock B2 — Ripple Cascade &amp; Bokeh Orbs</h2>
+      <p>Adds 3 concentric circular shockwave ripples, a crisp horizontal gold lens-flare streak, and circular bokeh orbs drifting out alongside the octagon and gap pillars.</p>
       <canvas id="cB" width="320" height="192"></canvas>
     </div>
     <div class="card">
-      <h2>Mock C — Shard Fountain &amp; Solar Halo</h2>
-      <p>Pulsing radial halo behind the center reel, 32 metallic gold/silver shard sprites arcing with gravity, and crisp double shockwave pulse.</p>
+      <h2>Mock B3 — Dial Crown &amp; Dual Wavefront</h2>
+      <p>Adds a sweeping circular crown ring with 12 radial circular pips, paired circular + octagonal dual wavefronts, and rising soft embers.</p>
       <canvas id="cC" width="320" height="192"></canvas>
     </div>
   </div>
@@ -92,138 +92,105 @@ function drawBackdrop(ctx) {
   });
 }
 
-// Mock A: Supernova Plasma Burst
+// Shared Mock B base: twin slim gap pillars + octagonal cyber ring + confetti + soft embers
+function drawMockBBase(ctx, p, c, fade) {
+  [112, 208].forEach(gx => {
+    const pw = Math.round(3 + Math.sin(p * Math.PI) * 6);
+    const grad = ctx.createLinearGradient(gx - pw, 0, gx + pw, 0);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(0.5, c.mid);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.globalAlpha = fade * 0.78;
+    ctx.fillStyle = grad;
+    ctx.fillRect(gx - pw, 0, pw * 2, H);
+  });
+
+  // Octagonal cyber ring
+  const rOct = 16 + p * 165;
+  ctx.globalAlpha = Math.max(0, (1 - p) * 0.85);
+  ctx.strokeStyle = c.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k <= 8; k++) {
+    const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+    const x = 160 + Math.cos(a) * rOct;
+    const y = 96 + Math.sin(a) * rOct * 0.8;
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Confetti + soft twinkling embers
+  for (let i = 0; i < 24; i++) {
+    const ang = (i * 1.97) + 0.2;
+    const d = 12 + p * (60 + (i % 4) * 30);
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = i % 3 === 0 ? c.accent : (i % 2 === 0 ? c.core : c.mid);
+    ctx.fillRect(Math.round(160 + Math.cos(ang) * d), Math.round(96 + Math.sin(ang) * d * 0.72), 2, 2);
+  }
+  for (let i = 0; i < 24; i++) {
+    const ang = i * 2.39996 + 0.5;
+    const dist = 16 + p * (50 + (i % 5) * 28);
+    ctx.globalAlpha = fade * (0.45 + 0.55 * Math.sin(p * 26 + i));
+    ctx.fillStyle = i % 4 === 0 ? c.accent : c.core;
+    ctx.fillRect(Math.round(160 + Math.cos(ang) * dist), Math.round(96 + Math.sin(ang) * dist * 0.72 + p * p * 14), 2, 2);
+  }
+}
+
+// Mock B1: Orbital Halo & Gyro Rings
 function drawMockA(ctx, p) {
   drawBackdrop(ctx);
   const c = pal();
-  const fade = Math.max(0, 1 - p * 0.85);
+  const fade = Math.max(0, 1 - p * 0.82);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
+  drawMockBBase(ctx, p, c, fade);
 
-  // Central corona
-  const g = ctx.createRadialGradient(160, 96, 2, 160, 96, 30 + p * 110);
-  g.addColorStop(0, `rgba(255,255,255,${0.85 * fade})`);
-  g.addColorStop(0.35, c.mid + Math.floor(180 * fade).toString(16).padStart(2, "0"));
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+  // Expanding bright circular core ring
+  const rMain = 12 + p * 155;
+  ctx.globalAlpha = Math.max(0, (1 - p) * 0.95);
+  ctx.strokeStyle = c.core;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(160, 96, rMain, 0, Math.PI * 2);
+  ctx.stroke();
 
-  // 24 tapered plasma streaks
-  const n = isMajor ? 24 : 16;
-  for (let i = 0; i < n; i++) {
-    const ang = (i / n) * Math.PI * 2 + 0.08;
-    const len = 18 + p * (isMajor ? 145 : 110) * (0.7 + 0.3 * ((i * 7) % 3) / 2);
-    const r0 = 10 + p * 35;
-    ctx.strokeStyle = i % 2 === 0 ? c.core : c.mid;
-    ctx.globalAlpha = fade * (i % 2 === 0 ? 0.9 : 0.65);
-    ctx.lineWidth = i % 3 === 0 ? 2 : 1;
+  // Counter-rotating segmented gyro arcs around center reel
+  const rGyro = 32 + p * 55;
+  ctx.globalAlpha = fade * 0.9;
+  ctx.strokeStyle = c.mid;
+  ctx.lineWidth = 2;
+  for (let s = 0; s < 4; s++) {
+    const a0 = p * 3.2 + (s * Math.PI) / 2;
     ctx.beginPath();
-    ctx.moveTo(160 + Math.cos(ang) * r0, 96 + Math.sin(ang) * r0 * 0.78);
-    ctx.lineTo(160 + Math.cos(ang) * len, 96 + Math.sin(ang) * len * 0.78);
+    ctx.arc(160, 96, rGyro, a0, a0 + 0.75);
     ctx.stroke();
   }
-
-  // Triple staggered rings
-  [0, 0.14, 0.28].forEach((delay, idx) => {
-    const lp = Math.max(0, p - delay);
-    if (lp <= 0) return;
-    const r = 10 + lp * 175;
-    ctx.globalAlpha = Math.max(0, (1 - lp) * (0.95 - idx * 0.22));
-    ctx.strokeStyle = idx === 0 ? c.core : (idx === 1 ? c.mid : c.outer);
-    ctx.lineWidth = idx === 0 ? 3 : 2;
+  const rGyro2 = 22 + p * 38;
+  ctx.strokeStyle = c.accent;
+  for (let s = 0; s < 3; s++) {
+    const a0 = -p * 4.0 + (s * Math.PI * 2) / 3;
     ctx.beginPath();
-    ctx.ellipse(160, 96, r, r * 0.84, 0, 0, Math.PI * 2);
+    ctx.arc(160, 96, rGyro2, a0, a0 + 0.9);
     ctx.stroke();
-  });
-
-  // Twinkling embers
-  for (let i = 0; i < 28; i++) {
-    const ang = (i * 2.39996);
-    const dist = 14 + p * (55 + (i % 5) * 28);
-    const x = Math.round(160 + Math.cos(ang) * dist);
-    const y = Math.round(96 + Math.sin(ang) * dist * 0.72 + p * p * 18);
-    ctx.globalAlpha = fade * (0.5 + 0.5 * Math.sin(p * 24 + i));
-    ctx.fillStyle = i % 4 === 0 ? c.accent : c.core;
-    ctx.fillRect(x, y, 2, 2);
   }
   ctx.restore();
 }
 
-// Mock B: Cyber-Lattice & Energy Pillars
+// Mock B2: Ripple Cascade & Bokeh Orbs
 function drawMockB(ctx, p) {
   drawBackdrop(ctx);
   const c = pal();
   const fade = Math.max(0, 1 - p * 0.82);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
+  drawMockBBase(ctx, p, c, fade);
 
-  // Twin vertical light pillars in the reel gaps
-  [112, 208].forEach(gx => {
-    const pw = Math.round(4 + Math.sin(p * Math.PI) * (isMajor ? 14 : 9));
-    const grad = ctx.createLinearGradient(gx - pw, 0, gx + pw, 0);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(0.5, c.mid);
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = fade * 0.85;
-    ctx.fillStyle = grad;
-    ctx.fillRect(gx - pw, 0, pw * 2, H);
-  });
-
-  // Octagonal expanding cyber rings
-  [0, 0.18].forEach((delay, idx) => {
-    const lp = Math.max(0, p - delay);
-    if (lp <= 0) return;
-    const r = 14 + lp * 165;
-    ctx.globalAlpha = Math.max(0, (1 - lp) * (idx === 0 ? 0.95 : 0.65));
-    ctx.strokeStyle = idx === 0 ? c.core : c.accent;
-    ctx.lineWidth = idx === 0 ? 3 : 2;
-    ctx.beginPath();
-    for (let k = 0; k <= 8; k++) {
-      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
-      const x = 160 + Math.cos(a) * r;
-      const y = 96 + Math.sin(a) * r * 0.8;
-      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  });
-
-  // Pixel confetti
-  for (let i = 0; i < 32; i++) {
-    const ang = (i * 1.97) + 0.2;
-    const d = 12 + p * (60 + (i % 4) * 30);
-    const x = Math.round(160 + Math.cos(ang) * d);
-    const y = Math.round(96 + Math.sin(ang) * d * 0.72);
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = i % 3 === 0 ? c.accent : (i % 2 === 0 ? c.core : c.mid);
-    ctx.fillRect(x, y, 3, 2);
-  }
-  ctx.restore();
-}
-
-// Mock C: Shard Fountain & Solar Halo
-function drawMockC(ctx, p) {
-  drawBackdrop(ctx);
-  const c = pal();
-  const fade = Math.max(0, 1 - p * 0.85);
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-
-  // Pulsing halo behind center reel
-  const haloR = 36 + Math.sin(p * Math.PI) * (isMajor ? 58 : 42);
-  const g = ctx.createRadialGradient(160, 96, 4, 160, 96, haloR);
-  g.addColorStop(0, c.core);
-  g.addColorStop(0.5, c.mid);
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.globalAlpha = fade * 0.75;
-  ctx.fillStyle = g;
-  ctx.fillRect(160 - haloR, 96 - haloR, haloR * 2, haloR * 2);
-
-  // Double shockwave pulse
-  [0, 0.20].forEach((d, idx) => {
+  // 3 concentric circular shockwave ripples
+  [0, 0.14, 0.28].forEach((d, idx) => {
     const lp = Math.max(0, p - d);
     if (lp <= 0) return;
-    const r = 16 + lp * 165;
-    ctx.globalAlpha = Math.max(0, (1 - lp) * 0.9);
+    const r = 10 + lp * 165;
+    ctx.globalAlpha = Math.max(0, (1 - lp) * (0.95 - idx * 0.22));
     ctx.strokeStyle = idx === 0 ? c.core : c.mid;
     ctx.lineWidth = idx === 0 ? 3 : 2;
     ctx.beginPath();
@@ -231,20 +198,62 @@ function drawMockC(ctx, p) {
     ctx.stroke();
   });
 
-  // 32 metallic shard sprites arcing with gravity
-  const count = isMajor ? 32 : 22;
-  for (let i = 0; i < count; i++) {
-    const ang = -Math.PI * 0.9 + (i / (count - 1)) * Math.PI * 0.8 - 0.1;
-    const spd = 85 + (i % 5) * 32;
-    const vx = Math.cos(ang) * spd;
-    const vy = Math.sin(ang) * spd - 45;
-    const x = Math.round(160 + vx * p);
-    const y = Math.round(96 + vy * p + 120 * p * p);
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = i % 3 === 0 ? c.core : (i % 2 === 0 ? c.mid : c.outer);
-    ctx.fillRect(x - 1, y - 1, 3, 3);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x, y, 1, 1);
+  // Horizontal anamorphic lens-flare streak
+  const fw = 40 + Math.sin(p * Math.PI) * 120;
+  ctx.globalAlpha = fade * 0.85;
+  ctx.fillStyle = c.core;
+  ctx.fillRect(Math.round(160 - fw), 95, Math.round(fw * 2), 2);
+
+  // Circular bokeh orbs drifting outward
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2 + 0.25;
+    const dist = 18 + p * (75 + (i % 3) * 28);
+    const ox = Math.round(160 + Math.cos(ang) * dist);
+    const oy = Math.round(96 + Math.sin(ang) * dist * 0.72);
+    ctx.globalAlpha = fade * 0.7;
+    ctx.strokeStyle = i % 2 === 0 ? c.core : c.mid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 3 + (i % 3), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Mock B3: Dial Crown & Dual Wavefront
+function drawMockC(ctx, p) {
+  drawBackdrop(ctx);
+  const c = pal();
+  const fade = Math.max(0, 1 - p * 0.82);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  drawMockBBase(ctx, p, c, fade);
+
+  // Paired circular wavefront inside/outside the octagon
+  const rCirc = 14 + p * 150;
+  ctx.globalAlpha = Math.max(0, (1 - p) * 0.95);
+  ctx.strokeStyle = c.core;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(160, 96, rCirc, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crown ring with 12 circular tick pips
+  const rCrown = 28 + p * 90;
+  ctx.globalAlpha = fade * 0.85;
+  ctx.strokeStyle = c.mid;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(160, 96, rCrown, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + p * 0.8;
+    const px = 160 + Math.cos(a) * (rCrown + 6);
+    const py = 96 + Math.sin(a) * (rCrown + 6);
+    ctx.fillStyle = i % 2 === 0 ? c.core : c.accent;
+    ctx.beginPath();
+    ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }

@@ -211,23 +211,6 @@ static void drawText(uint16_t *buf, int bufH, int yOff, const BitmapFont &font, 
 }
 
 static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, int yOff) {
-  // Lucky mode glowing gold border (2x2 retro blocks around 800x480 screen)
-  if (st.luckyBlend > 0.05f) {
-    int alpha = clamp255((int)(st.luckyBlend * 220.0f));
-    int yOff2 = yOff >> 1, bufH2 = (bufH + 1) >> 1;
-    for (int py = 0; py < bufH2; py++) {
-      int gy = yOff2 + py;
-      if (gy < 2 || gy >= 238) {
-        for (int px = 0; px < 400; px++) blendPixel2x2(buf, bufH, px, py, 255, 200, 55, alpha);
-      } else {
-        blendPixel2x2(buf, bufH, 0, py, 255, 200, 55, alpha);
-        blendPixel2x2(buf, bufH, 1, py, 255, 200, 55, alpha);
-        blendPixel2x2(buf, bufH, 398, py, 255, 200, 55, alpha);
-        blendPixel2x2(buf, bufH, 399, py, 255, 200, 55, alpha);
-      }
-    }
-  }
-
   if (st.showIdlePrompt) {
     const char *msg = "TAP NEOBAND TO LOGIN";
     int tw = measureText(JB_BOLD_24, msg);
@@ -409,33 +392,8 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       strip3D[i] = pack565(br, bg, bb);
     }
 
-    // Pre-rendered jackpot FX: Mock B (Primary, with fast inline gap pillars) or Mock A (Secondary)
+    // Pre-rendered jackpot FX: Mock B1 (Primary) or Mock A (Secondary), identical sparse-only speed
     if (st.winFxProgress >= 0.0f && st.winFxProgress < 1.0f) {
-      if (st.winFxMajor) {
-        // Fast inline twin vertical energy pillars in the two reel gaps (zero PSRAM reads!)
-        float p = st.winFxProgress;
-        float fade = 1.0f - p * 0.82f;
-        int pw = 4 + (int)(sinf(p * 3.1415926f) * 12.0f);
-        static const int gapXs[2] = { (SLOT_3D_W * 35) / 100, (SLOT_3D_W * 65) / 100 };
-        for (int gi = 0; gi < 2; gi++) {
-          int gx = gapXs[gi];
-          for (int dx = -pw; dx <= pw; dx++) {
-            int fall = (int)((1.0f - fabsf((float)dx) / (pw + 1)) * 210.0f * fade);
-            if (fall < 8) continue;
-            int ar = (st.winR * fall) >> 8;
-            int ag = (st.winG * fall) >> 8;
-            int ab = (st.winB * fall) >> 8;
-            int px = gx + dx;
-            for (int sy = 0; sy < curH; sy++) {
-              int idx = sy * SLOT_3D_W + px;
-              int br, bg, bb;
-              unpack565(strip3D[idx], br, bg, bb);
-              strip3D[idx] = pack565(br + ar, bg + ag, bb + ab);
-            }
-          }
-        }
-      }
-
       int fIdx = (int)(st.winFxProgress * SLOT_FX_FRAMES);
       if (fIdx < 0) fIdx = 0;
       if (fIdx >= SLOT_FX_FRAMES) fIdx = SLOT_FX_FRAMES - 1;
@@ -462,6 +420,38 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
         bg += (palG[kd] * fp.val) >> 8;
         bb += (palB[kd] * fp.val) >> 8;
         strip3D[localIdx] = pack565(br, bg, bb);
+      }
+    }
+
+    // Soft pulsing golden edge-glow in Lucky Mode (synchronized with internal lub-dub heartbeat)
+    if (st.luckyBlend > 0.05f) {
+      float glowPulse = st.luckyBlend * (0.62f + 0.48f * hb);
+      int maxG = (int)(glowPulse * 145.0f);
+      static constexpr int EX = 14;
+      static constexpr int EY = 10;
+      for (int sy = 0; sy < curH; sy++) {
+        int gy = y0 + sy;
+        int vy = 0;
+        if (gy < EY) vy = ((EY - gy) * 255) / EY;
+        else if (gy >= SLOT_3D_H - EY) vy = ((gy - (SLOT_3D_H - EY - 1)) * 255) / EY;
+        for (int px = 0; px < SLOT_3D_W; px++) {
+          int vx = 0;
+          if (px < EX) vx = ((EX - px) * 255) / EX;
+          else if (px >= SLOT_3D_W - EX) vx = ((px - (SLOT_3D_W - EX - 1)) * 255) / EX;
+          int v = std::max(vx, vy);
+          if (v <= 0) continue;
+          // Quadratic falloff for a soft feathered vignette glow
+          int fall = (v * v) >> 8;
+          int addI = (fall * maxG) >> 8;
+          if (addI < 2) continue;
+          int idx = sy * SLOT_3D_W + px;
+          int br, bg, bb;
+          unpack565(strip3D[idx], br, bg, bb);
+          br += addI;
+          bg += (addI * 195) >> 8;
+          bb += (addI * 45) >> 8;
+          strip3D[idx] = pack565(br, bg, bb);
+        }
       }
     }
 

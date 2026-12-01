@@ -474,27 +474,49 @@ def bake_jackpot_fx_frames():
                     if prev is None or val > prev[0]:
                         pix[k] = (min(255, int(val)), kind)
 
-            # Octagonal expanding cyber rings (no square brackets)
-            for delay, kind, thick in ((0.0, 0, 1), (0.18, 2, 1)):
-                lp = p - delay
-                if lp <= 0.0:
-                    continue
-                r = 14.0 + lp * (W3D * 0.52)
-                ring_fade = max(0.0, 1.0 - lp) * (0.95 if kind == 0 else 0.72)
-                pts = [(cx + math.cos((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r,
-                        cy + math.sin((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r * 0.80) for k in range(9)]
-                for k in range(8):
-                    x0, y0 = pts[k]
-                    x1, y1 = pts[k + 1]
-                    steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.4))
-                    for s in range(steps + 1):
-                        t = s / steps
-                        px = int(round(x0 + (x1 - x0) * t))
-                        py = int(round(y0 + (y1 - y0) * t))
-                        put(px, py, 240 * ring_fade, kind)
-                        if kind == 0:
-                            put(px + 1, py, 190 * ring_fade, kind)
-                            put(px, py + 1, 190 * ring_fade, kind)
+            # Octagonal expanding cyber ring (accent)
+            r_oct = 16.0 + p * (W3D * 0.52)
+            oct_fade = max(0.0, 1.0 - p) * 0.85
+            pts = [(cx + math.cos((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r_oct,
+                    cy + math.sin((k / 8.0) * math.pi * 2.0 + math.pi / 8.0) * r_oct * 0.80) for k in range(9)]
+            for k in range(8):
+                x0, y0 = pts[k]
+                x1, y1 = pts[k + 1]
+                steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 1.4))
+                for s in range(steps + 1):
+                    t = s / steps
+                    put(int(round(x0 + (x1 - x0) * t)), int(round(y0 + (y1 - y0) * t)), 230 * oct_fade, 2)
+
+            # Expanding bright circular core ring (Mock B1)
+            r_main = 12.0 + p * (W3D * 0.48)
+            main_fade = max(0.0, 1.0 - p) * 0.95
+            steps_m = max(48, int(r_main * 4.5))
+            for s in range(steps_m):
+                a = (s / steps_m) * math.pi * 2.0
+                px = int(round(cx + math.cos(a) * r_main))
+                py = int(round(cy + math.sin(a) * r_main))
+                put(px, py, 245 * main_fade, 0)
+                put(px + 1, py, 190 * main_fade, 0)
+                put(px, py + 1, 190 * main_fade, 0)
+
+            # Counter-rotating segmented circular gyro arcs around center reel
+            r_g1 = 32.0 + p * 55.0
+            for seg in range(4):
+                a0 = p * 3.2 + seg * (math.pi * 0.5)
+                for s in range(20):
+                    a = a0 + (s / 19.0) * 0.75
+                    px = int(round(cx + math.cos(a) * r_g1))
+                    py = int(round(cy + math.sin(a) * r_g1))
+                    put(px, py, 230 * fade, 1)
+                    put(px + 1, py, 175 * fade, 1)
+            r_g2 = 22.0 + p * 38.0
+            for seg in range(3):
+                a0 = -p * 4.0 + seg * (math.pi * 2.0 / 3.0)
+                for s in range(18):
+                    a = a0 + (s / 17.0) * 0.90
+                    px = int(round(cx + math.cos(a) * r_g2))
+                    py = int(round(cy + math.sin(a) * r_g2))
+                    put(px, py, 225 * fade, 2)
 
             # 28 crisp pixel confetti
             for i in range(28):
