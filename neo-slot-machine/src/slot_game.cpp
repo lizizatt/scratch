@@ -72,6 +72,15 @@ static SlotCorp iconToCorp(uint8_t icon) {
   }
 }
 
+static const char *corpDisplayName(SlotCorp c) {
+  switch (c) {
+    case CORP_HELIX:   return "Helix";
+    case CORP_REBOOT:  return "Reboot";
+    case CORP_ENDLINE: return "Endline";
+    default:           return "Unknown";
+  }
+}
+
 static uint32_t dameChecksum(uint32_t pts, uint32_t lucky) {
   return (pts ^ (lucky * 0x9E3779B9u) ^ 0x44414D45u);
 }
@@ -347,6 +356,15 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       potPoints_ += 250;
       potLucky_ += 3;
       showLoot("+250", "+3 LUCKY SPINS", nowMs);
+      if ((rand() % 10) == 0) {
+        char fmsg[128];
+        int pick = rand() % 3;
+        if (pick == 0) snprintf(fmsg, sizeof(fmsg), "The Dame is proud of you, %s.", currentBand_.name);
+        else if (pick == 1) snprintf(fmsg, sizeof(fmsg), "The Dame has noticed you, %s.", currentBand_.name);
+        else if (rand() & 1) snprintf(fmsg, sizeof(fmsg), "The Dame is pleased, %s.", currentBand_.name);
+        else snprintf(fmsg, sizeof(fmsg), "The Dame is pleased.");
+        showNotify(fmsg, true, make565(255, 211, 77), false, nowMs, 3200);
+      }
     } else if (m == ICON_RESISTANCE) {
       rs_.winFlash = 1.25f;
       winFlashDecay_ = 0.52f;
@@ -359,6 +377,22 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       potPoints_ += 50;
       potLucky_ += 1;
       showLoot("+50", "+1 LUCKY SPIN", nowMs);
+      if ((rand() % 10) == 0) {
+        char fmsg[160];
+        int pick = rand() % 3;
+        bool withName = (rand() & 1) != 0;
+        if (pick == 0) {
+          if (withName) snprintf(fmsg, sizeof(fmsg), "Viva la revolucion, %s!", currentBand_.name);
+          else snprintf(fmsg, sizeof(fmsg), "Viva la revolucion!");
+        } else if (pick == 1) {
+          if (withName) snprintf(fmsg, sizeof(fmsg), "Rebellion is not for the sane, %s.", currentBand_.name);
+          else snprintf(fmsg, sizeof(fmsg), "Rebellion is not for the sane.");
+        } else {
+          if (withName) snprintf(fmsg, sizeof(fmsg), "The pace of repression outstrips\nour ability to understand it, %s.", currentBand_.name);
+          else snprintf(fmsg, sizeof(fmsg), "The pace of repression outstrips\nour ability to understand it.");
+        }
+        showNotify(fmsg, true, make565(224, 228, 235), false, nowMs, 3400);
+      }
     } else {
       bool ownCorp = (currentBand_.corp != CORP_NONE && (uint8_t)corpToIcon(currentBand_.corp) == m);
       uint32_t pts = ownCorp ? 25 : 10;
@@ -377,6 +411,37 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       char buf[16];
       snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
       showLoot(buf, ownCorp ? "(FACTION BONUS)" : "", nowMs);
+      if (currentBand_.corp != CORP_NONE && (rand() % 20) == 0) {
+        char fmsg[160];
+        int pick = rand() % 3;
+        bool withName = (rand() & 1) != 0;
+        const char *myCorp = corpDisplayName(currentBand_.corp);
+        const char *landCorp = corpDisplayName(iconToCorp(m));
+        if (ownCorp) {
+          if (pick == 0) {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "Is %s treating you well, %s?", myCorp, currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "Is %s treating you well?", myCorp);
+          } else if (pick == 1) {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "The Dame would pay you more than %s, %s.", myCorp, currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "The Dame would pay you more than %s.", myCorp);
+          } else {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "Hope you have some stock options, %s.", currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "Hope you have some stock options.");
+          }
+        } else {
+          if (pick == 0) {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "Maybe you should work for %s, %s...", landCorp, currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "Maybe you should work for %s...", landCorp);
+          } else if (pick == 1) {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "%s stocks on the rise, %s...", landCorp, currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "%s stocks on the rise...", landCorp);
+          } else {
+            if (withName) snprintf(fmsg, sizeof(fmsg), "Don't tell your superior at %s about this, %s.", myCorp, currentBand_.name);
+            else snprintf(fmsg, sizeof(fmsg), "Don't tell your superior at %s about this.", myCorp);
+          }
+        }
+        showNotify(fmsg, true, cc, false, nowMs, 3200);
+      }
     }
   }
   updateHud();
