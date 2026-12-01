@@ -363,7 +363,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     if (bw > SLOT_W - 40) bw = SLOT_W - 40;
     int bh = (nLines == 1) ? 64 : (26 + nLines * lineStep);
     int bx = (SLOT_W - bw) / 2;
-    int by = 104;
+    int by = (nLines > 1 && !st.showHud) ? 68 : 92;
     int nr, ng, nb;
     unpack565(st.notifyColor565, nr, ng, nb);
     // Top-center notification: drop shadow points down (+4) toward screen center
