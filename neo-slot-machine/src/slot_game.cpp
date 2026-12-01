@@ -388,8 +388,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
           if (withName) snprintf(fmsg, sizeof(fmsg), "Rebellion is not for the sane, %s.", currentBand_.name);
           else snprintf(fmsg, sizeof(fmsg), "Rebellion is not for the sane.");
         } else {
-          if (withName) snprintf(fmsg, sizeof(fmsg), "The pace of repression outstrips\nour ability to understand it, %s.", currentBand_.name);
-          else snprintf(fmsg, sizeof(fmsg), "The pace of repression outstrips\nour ability to understand it.");
+          snprintf(fmsg, sizeof(fmsg), "The pace of repression outstrips\nour ability to understand it.");
         }
         showNotify(fmsg, true, make565(224, 228, 235), false, nowMs, 3400);
       }
