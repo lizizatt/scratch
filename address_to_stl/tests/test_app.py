@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 import requests
-from pyproj import Transformer
+from pyproj import Geod, Transformer
 from shapely.geometry import box, mapping
 
 import web
@@ -48,10 +48,33 @@ class MeshTests(unittest.TestCase):
         instance = ept.return_value
         instance.crs, instance.unit = 3857, 1
         instance.nodes.return_value = ['0-0-0-0']
-        instance.points.return_value = (np.array([0.]), np.array([0.]), np.array([10.]))
+        cx, cy = Transformer.from_crs(4326, 3857, always_xy=True).transform(-122, 37)
+        instance.points.return_value = (np.array([cx]), np.array([cy]), np.array([10.]))
         tris, info = generate_model(37, -122, radius=25, res=4, size=120)
         np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0)[:2], [120, 120])
         self.assertEqual(info['height_mm'], 2)
+        self.assertEqual(info['points'], 1)
+
+    @patch('address_to_stl.project_candidates', return_value=['rotated-survey'])
+    @patch('address_to_stl.Ept')
+    def test_output_is_a_ground_meter_square_with_true_north_along_positive_y(self, ept, _projects):
+        # Independent geodesic references, sampled in a converging UTM grid.
+        east, north = np.meshgrid([-25., 0., 25.], [-25., 0., 25.])
+        azimuth = np.degrees(np.arctan2(east.ravel(), north.ravel()))
+        distance = np.hypot(east, north).ravel()
+        lon, lat, _ = Geod(ellps='WGS84').fwd(np.full(9, -122.), np.full(9, 37.), azimuth, distance)
+        x, y = Transformer.from_crs(4326, 32610, always_xy=True).transform(lon, lat)
+        instance = ept.return_value
+        instance.crs, instance.unit = 32610, 1
+        instance.nodes.return_value = ['tile']
+        instance.points.return_value = (x, y, 20 + north.ravel() / 5)
+        tris, info = generate_model(37, -122, radius=25, res=25, size=120, progress=lambda _: None)
+        vertices = tris.reshape(-1, 3)
+        np.testing.assert_allclose(np.ptp(vertices, axis=0), [120, 120, 38], atol=1e-6)
+        self.assertEqual(vertices[np.isclose(vertices[:, 1], 0), 2].max(), 2)
+        self.assertEqual(vertices[np.isclose(vertices[:, 1], 120), 2].max(), 38)
+        self.assertEqual(info['north_axis'], '+Y')
+        self.assertEqual(info['filled_fraction'], 0)
 
 
 class CoverageTests(unittest.TestCase):

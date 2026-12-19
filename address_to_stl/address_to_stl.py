@@ -5,7 +5,6 @@ python address_to_stl.py "Oakland City Hall, Oakland CA" -r 200 -o city_hall.stl
 """
 import argparse
 import io
-import math
 import re
 import struct
 from concurrent.futures import ThreadPoolExecutor
@@ -43,11 +42,18 @@ def project_boundaries():
     return get(BOUNDARIES).json()["features"]
 
 
+def square_crs(lat, lon):
+    """Local meter grid: X is east and Y is true north at the square's center."""
+    return CRS.from_proj4(f"+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m")
+
+
 def project_candidates(lat, lon, radius=0):
     """Prefer recent, dense surveys intersecting any part of the footprint."""
-    dy = radius / 111320
-    dx = dy / math.cos(math.radians(lat))
-    area = box(lon - dx, lat - dy, lon + dx, lat + dy) if radius else Point(lon, lat)
+    if radius:
+        bounds = Transformer.from_crs(square_crs(lat, lon), 4326, always_xy=True).transform_bounds(-radius, -radius, radius, radius)
+        area = box(*bounds)
+    else:
+        area = Point(lon, lat)
     hits = []
     for f in project_boundaries():
         name = f["properties"]["name"]
@@ -179,15 +185,14 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
     h = np.zeros((n, n))
     filled_fraction, points, attempted, failed_tiles = 1.0, 0, 0, 0
     project, last_error = None, None
+    local = square_crs(lat, lon)
     for candidate in project_candidates(lat, lon, radius)[:3]:
         remaining = None if max_nodes is None else max_nodes - attempted
         if remaining is not None and remaining <= 0:
             break
         try:
             ept = Ept(candidate)
-            cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
-            r = radius / ept.unit
-            bbox = (cx - r, cy - r, cx + r, cy + r)
+            bbox = Transformer.from_crs(local, ept.crs, always_xy=True).transform_bounds(-radius, -radius, radius, radius)
             keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
             attempted += len(keys)
             if not keys:
@@ -211,12 +216,15 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
             if not parts:
                 continue
             x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
+            x, y = Transformer.from_crs(ept.crs, local, always_xy=True).transform(x, y)
+            keep = (np.abs(x) <= radius + 1e-5) & (np.abs(y) <= radius + 1e-5) & np.isfinite(z)
+            x, y, z = x[keep], y[keep], z[keep] * ept.unit
             if not len(x):
                 progress("No usable returns in this survey; trying another…")
                 continue
             progress(f"Building surface from {len(x):,} points…")
-            h, filled_fraction = build_dsm(x, y, z, bbox[0], bbox[1], n, n, step / ept.unit, with_coverage=True)
-            h = (h - h.min()) * ept.unit
+            h, filled_fraction = build_dsm(x, y, z, -radius, -radius, n, n, step, with_coverage=True)
+            h = h - h.min()
             project, points = candidate, len(x)
             break
         except requests.RequestException as error:
@@ -232,7 +240,8 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
                   "relief_m": float(h.max()), "project": project,
                   "radius": radius, "resolution": res, "size": size,
                   "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
-                  "filled_fraction": filled_fraction, "failed_tiles": failed_tiles}
+                  "filled_fraction": filled_fraction, "failed_tiles": failed_tiles,
+                  "north_axis": "+Y"}
 
 
 def main():

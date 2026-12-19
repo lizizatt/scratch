@@ -51,6 +51,9 @@ h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .leaflet-bar a { background: var(--surface) !important; color: var(--text) !important; border-bottom-color: var(--border) !important; }
 .leaflet-bar a:hover { background: var(--border) !important; }
 .map-pin { width: 20px; height: 20px; background: var(--selection); border: 3px solid var(--bg); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.resize-corner::after { content: ''; position: absolute; inset: 7px; background: var(--bg); border: 2px solid var(--selection); }
+.resize-corner.nwse { cursor: nwse-resize; }
+.resize-corner.nesw { cursor: nesw-resize; }
 .map-caption { margin: 10px 0; color: var(--text-muted); font-size: 11px; }
 #place-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 #coordinates { font-variant-numeric: tabular-nums; }

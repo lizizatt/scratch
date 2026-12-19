@@ -15,10 +15,14 @@ bash setup.sh
 ```
 
 Open <http://localhost:8080>. Search for a place, click a search result, or click
-the map / drag its pin. The outlined square is the selected footprint. Choose
+the map / drag its pin. Drag a corner to resize the square around the opposite
+corner (50–800 m wide), or use Area width. The box never rotates. Choose
 area, surface detail, print width, and whether to keep trees.
 Generate the model, orbit the 3D preview, and download the same binary STL mesh.
 Right-drag pans, scrolling zooms, and Reset view restores the camera.
+The STL always uses **+Y north, +X east, +Z up**, regardless of the preview's
+camera angle or the lidar survey's coordinate system. A local meter projection
+keeps the footprint square and its ground width consistent with the map.
 
 The initial mountain is **illustrative, not lidar**, and cannot be downloaded.
 Only a successful USGS generation enables Download STL. If settings change after

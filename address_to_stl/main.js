@@ -7,6 +7,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 const $ = (id) => document.getElementById(id);
 const places = {
   oakland: { lat: 37.8052, lon: -122.2726, name: 'Oakland City Hall' },
+  berkeley: { lat: 37.8719, lon: -122.2585, name: 'UC Berkeley' },
   tamalpais: { lat: 37.9235, lon: -122.5965, name: 'Mount Tamalpais' },
   griffith: { lat: 34.1184, lon: -118.3004, name: 'Griffith Observatory' },
 };
@@ -27,11 +28,29 @@ const pin = L.marker([selected.lat, selected.lon], {
   icon: L.divIcon({ html: '<div class="map-pin"></div>', className: '', iconSize: [24, 30], iconAnchor: [12, 27] }),
 }).addTo(map);
 const boundary = L.rectangle(areaBounds(), { color: '#f4c95d', weight: 1.5, fillOpacity: 0.08, interactive: false }).addTo(map);
+const corners = [];
+function metersPerDegree(lat) {
+  const phi = lat * Math.PI / 180;
+  const w = Math.sqrt(1 - 0.00669437999014 * Math.sin(phi) ** 2);
+  return { lat: Math.PI / 180 * 6378137 * (1 - 0.00669437999014) / w ** 3,
+    lon: Math.PI / 180 * 6378137 * Math.cos(phi) / w };
+}
 function areaBounds() {
-  const dy = Number($('radius').value) / 111320;
-  const dx = dy / Math.cos(selected.lat * Math.PI / 180);
+  const scale = metersPerDegree(selected.lat);
+  const dy = Number($('radius').value) / scale.lat;
+  const dx = Number($('radius').value) / scale.lon;
   return [[selected.lat - dy, selected.lon - dx], [selected.lat + dy, selected.lon + dx]];
 }
+function cornerPositions() {
+  const [[south, west], [north, east]] = areaBounds();
+  return [[south, west], [south, east], [north, east], [north, west]];
+}
+function syncBoundary() {
+  boundary.setBounds(areaBounds());
+  const positions = cornerPositions();
+  corners.forEach((corner, index) => corner.setLatLng(positions[index]));
+}
+function fitBoundary() { map.fitBounds(boundary.getBounds(), { padding: [24, 24], maxZoom: 17 }); }
 function changed() {
   selectionVersion += 1;
   if (activeModel) {
@@ -41,12 +60,37 @@ function changed() {
 function choose(place, pan = true) {
   selected = { ...place };
   pin.setLatLng([place.lat, place.lon]);
-  boundary.setBounds(areaBounds());
-  if (pan) map.setView([place.lat, place.lon], 16);
+  syncBoundary();
+  if (pan) fitBoundary();
   $('place-name').textContent = place.name;
   $('coordinates').textContent = `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`;
   changed();
 }
+const cornerDirections = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+const cornerNames = ['southwest', 'southeast', 'northeast', 'northwest'];
+cornerDirections.forEach(([sx, sy], index) => {
+  const corner = L.marker(cornerPositions()[index], {
+    draggable: true, autoPan: true,
+    title: `Resize ${cornerNames[index]} corner`, alt: `Resize ${cornerNames[index]} corner`,
+    icon: L.divIcon({ className: `resize-corner ${sx === sy ? 'nwse' : 'nesw'}`, iconSize: [28, 28], iconAnchor: [14, 14] }),
+  }).addTo(map);
+  let anchor;
+  corner.on('dragstart', () => { anchor = corners[(index + 2) % 4].getLatLng(); });
+  corner.on('drag', () => {
+    const point = corner.getLatLng();
+    const scale = metersPerDegree((anchor.lat + point.lat) / 2);
+    const side = Math.max(sx * (point.lng - anchor.lng) * scale.lon, sy * (point.lat - anchor.lat) * scale.lat);
+    const radius = Math.max(25, Math.min(400, Math.round(side / 2)));
+    let lat = anchor.lat + sy * radius / metersPerDegree(anchor.lat).lat;
+    lat = anchor.lat + sy * radius / metersPerDegree(lat).lat;
+    const lon = anchor.lng + sx * radius / metersPerDegree(lat).lon;
+    $('radius').value = radius;
+    choose({ lat, lon, name: 'Selected map location' }, false);
+    updateSettings();
+  });
+  corner.on('dragend', fitBoundary);
+  corners.push(corner);
+});
 map.on('click', ({ latlng }) => choose({ lat: latlng.lat, lon: latlng.lng, name: 'Selected map location' }, false));
 pin.on('dragend', () => {
   const p = pin.getLatLng();
@@ -86,9 +130,10 @@ $('search-form').addEventListener('submit', async (event) => {
 function updateSettings() {
   const width = Number($('radius').value) * 2;
   $('area-value').textContent = `${width} × ${width} m`;
-  boundary.setBounds(areaBounds());
+  syncBoundary();
 }
 ['radius', 'resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', () => { updateSettings(); changed(); }));
+$('radius').addEventListener('change', fitBoundary);
 
 function initViewer() {
   const element = $('viewer');
