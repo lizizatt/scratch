@@ -14,25 +14,26 @@
     <header>
       <p class="kicker">◈ &nbsp; BROWSER JAM ROOM</p>
       <h1>Backing <em>Band</em></h1>
-      <p class="intro">Play a chord. Set a pulse. Hear drums and bass follow you in real time.</p>
+      <p class="intro">Play steady major or minor chords and hear drums and bass follow along.</p>
     </header>
 
     <section class="deck" aria-label="Band controls">
       <div class="transport">
-        <p class="status" role="status" id="status">Ready to play</p>
+        <p class="headphones" id="headphones"><strong>Put on headphones before using the mic.</strong> Speakers can feed the band back into the mic and interfere with chord and tempo detection.</p>
         <div class="actions">
-          <button type="button" id="mic">Start microphone</button>
+          <button type="button" id="mic" aria-describedby="headphones">Start microphone</button>
           <button type="button" class="secondary" id="demo">Try without a mic</button>
         </div>
+        <p class="status" role="status" id="status">Allow microphone access when asked, or try the built-in demo. Mic audio stays on your device.</p>
       </div>
       <div class="readouts">
         <div class="readout">
           <span class="label">HEARD CHORD</span>
-          <output id="chord">—</output>
+          <output id="chord" aria-label="Heard chord" aria-live="off">—</output>
         </div>
         <div class="readout">
           <span class="label">TEMPO · BPM</span>
-          <output id="tempo">100</output>
+          <output id="tempo" aria-label="Tempo in beats per minute" aria-live="off">100</output>
         </div>
         <div class="readout">
           <span class="label">BEAT · 4/4</span>
@@ -69,8 +70,7 @@
     </section>
 
     <footer>
-      <p><strong>Headphones recommended.</strong> They keep the band out of your microphone. Your mic audio stays in your browser.</p>
-      <p>Try clear major or minor chords and steady, distinct attacks. Bass rests when no chord is clear. If the groove lands at half or double speed, use Tap tempo.</p>
+      <p>The drums start at the starting BPM. A dash means no clear chord yet, so the bass rests. If the tempo feels off, tap along four or more times on <strong>Tap tempo</strong>.</p>
     </footer>
   </main>
 </body>

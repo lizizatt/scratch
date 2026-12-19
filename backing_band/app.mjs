@@ -1,5 +1,6 @@
 import { estimateTempo, MAX_BPM, MIN_BPM } from "./analysis.mjs";
 import { Band } from "./audio.mjs";
+import { microphoneErrorMessage } from "./microphone.mjs";
 
 const ui = Object.fromEntries(
   ["mic", "demo", "status", "tempo", "chord", "beats", "mode", "bpm", "tap", "sensitivity", "level", "volume"]
@@ -24,22 +25,25 @@ function render(band) {
   if (band) {
     const source = session.input === "demo" ? "Demo input" : "Mic live";
     const tempo = band.mode === "manual" ? "Manual tempo" : band.locked ? "Following tempo" : "Finding tempo";
-    setStatus(`${source} · ${tempo}`);
+    setStatus(`${source} · ${tempo}`, "live");
   }
 }
 
-function setStatus(text) {
+function setStatus(text, state) {
+  if (ui.status.dataset.state !== state) ui.status.dataset.state = state;
   if (ui.status.textContent !== text) ui.status.textContent = text;
 }
 
 function setButtons() {
-  ui.mic.textContent = session?.input === "mic" ? "Stop" : "Start microphone";
+  ui.mic.textContent = session?.input === "mic"
+    ? session.band ? "Stop microphone" : "Cancel mic request"
+    : "Start microphone";
   ui.demo.textContent = session?.input === "demo" ? "Stop demo" : "Try without a mic";
   ui.mic.disabled = session?.input === "demo";
   ui.demo.disabled = session?.input === "mic";
 }
 
-function stop(message = "Ready to play") {
+function stop(message = "Ready to play. Start the microphone or try the demo.", state = "idle") {
   const active = session;
   session = undefined;
   active?.band?.stop();
@@ -49,7 +53,7 @@ function stop(message = "Ready to play") {
   }
   render();
   setButtons();
-  setStatus(message);
+  setStatus(message, state);
 }
 
 async function toggle(input) {
@@ -58,7 +62,9 @@ async function toggle(input) {
     return;
   }
   if (input === "mic" && !navigator.mediaDevices?.getUserMedia) {
-    setStatus("Microphone requires HTTPS or localhost. Try the demo instead.");
+    setStatus(window.isSecureContext
+      ? "Microphone access is unavailable in this browser. Try the demo instead."
+      : "Microphone access needs HTTPS or localhost. Open the secure page or try the demo.", "error");
     return;
   }
   let active;
@@ -67,31 +73,39 @@ async function toggle(input) {
     active = { input, context };
     session = active;
     setButtons();
-    setStatus(input === "mic" ? "Waiting for microphone…" : "Starting demo…");
+    setStatus(input === "mic"
+      ? "Waiting for microphone access. Choose Allow in your browser’s prompt to start playing."
+      : "Starting demo…", "pending");
     await context.resume();
     if (active !== session) return;
     if (input === "mic") {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, autoGainControl: false, noiseSuppression: false, channelCount: 1 },
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, autoGainControl: false, noiseSuppression: false, channelCount: 1 },
+        });
+      } catch (error) {
+        if (active === session) stop(microphoneErrorMessage(error.name), "error");
+        return;
+      }
       if (active !== session) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       active.stream = stream;
       stream.getAudioTracks()[0]?.addEventListener("ended", () => {
-        if (active === session) stop("Microphone disconnected. Try starting it again.");
+        if (active === session) stop("Microphone disconnected. Reconnect it and start again, or try the demo.", "error");
       });
     }
     active.band = new Band(context, Number(ui.volume.value) / 100, render);
     active.band.setTempo(ui.mode.value, readBpm());
     active.band.start(active.stream, Number(ui.sensitivity.value));
+    setButtons();
   } catch (error) {
     if (active !== session) return;
-    const message = error.name === "NotAllowedError"
-      ? "Microphone permission denied. Allow access or try the demo."
-      : input === "mic" ? "Could not start audio. Check your microphone or try the demo." : "Could not start demo audio.";
-    stop(message);
+    stop(input === "mic"
+      ? "Could not start audio. Try again or try the demo."
+      : "Could not start demo audio. Try again.", "error");
   }
 }
 

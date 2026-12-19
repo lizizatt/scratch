@@ -10,7 +10,7 @@ assets, or installation required.
 # From the repository root
 python3 -m http.server 8080 --directory backing_band
 # Open http://localhost:8080/
-node --test backing_band/analysis.test.mjs
+node --test backing_band/*.test.mjs
 ```
 
 Wear headphones, choose **Start microphone**, allow access, and strum clean
