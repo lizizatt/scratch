@@ -29,6 +29,7 @@ const pin = L.marker([selected.lat, selected.lon], {
 }).addTo(map);
 const boundary = L.rectangle(areaBounds(), { color: '#f4c95d', weight: 1.5, fillOpacity: 0.08, interactive: false }).addTo(map);
 const corners = [];
+let draggedCorner = null;
 function metersPerDegree(lat) {
   const phi = lat * Math.PI / 180;
   const w = Math.sqrt(1 - 0.00669437999014 * Math.sin(phi) ** 2);
@@ -48,7 +49,7 @@ function cornerPositions() {
 function syncBoundary() {
   boundary.setBounds(areaBounds());
   const positions = cornerPositions();
-  corners.forEach((corner, index) => corner.setLatLng(positions[index]));
+  corners.forEach((corner, index) => { if (corner !== draggedCorner) corner.setLatLng(positions[index]); });
 }
 function fitBoundary() { map.fitBounds(boundary.getBounds(), { padding: [24, 24], maxZoom: 17 }); }
 function changed() {
@@ -75,10 +76,10 @@ cornerDirections.forEach(([sx, sy], index) => {
     icon: L.divIcon({ className: `resize-corner ${sx === sy ? 'nwse' : 'nesw'}`, iconSize: [28, 28], iconAnchor: [14, 14] }),
   }).addTo(map);
   let anchor;
-  corner.on('dragstart', () => { const p = corners[(index + 2) % 4].getLatLng(); anchor = { lat: p.lat, lng: p.lng }; });
-  corner.on('drag', ({ originalEvent }) => {
-    // Use the pointer, not the handle position that syncBoundary constrains.
-    const point = map.mouseEventToLatLng(originalEvent.touches?.[0] || originalEvent);
+  corner.on('dragstart', () => { draggedCorner = corner; const p = corners[(index + 2) % 4].getLatLng(); anchor = { lat: p.lat, lng: p.lng }; });
+  corner.on('drag', () => {
+    // Leaflet preserves the initial grab offset; don't reposition its active handle.
+    const point = corner.getLatLng();
     const scale = metersPerDegree((anchor.lat + point.lat) / 2);
     const side = Math.max(sx * (point.lng - anchor.lng) * scale.lon, sy * (point.lat - anchor.lat) * scale.lat);
     const radius = Math.max(25, Math.min(400, Math.round(side / 2)));
@@ -89,7 +90,7 @@ cornerDirections.forEach(([sx, sy], index) => {
     choose({ lat, lon, name: 'Selected map location' }, false);
     updateSettings();
   });
-  corner.on('dragend', fitBoundary);
+  corner.on('dragend', () => { draggedCorner = null; syncBoundary(); fitBoundary(); });
   corners.push(corner);
 });
 map.on('click', ({ latlng }) => choose({ lat: latlng.lat, lon: latlng.lng, name: 'Selected map location' }, false));
