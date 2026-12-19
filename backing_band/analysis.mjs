@@ -319,6 +319,12 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
   const longest = 60 / MIN_BPM;
   const recent = attacks.slice(-16);
   const newest = attacks.at(-1).time;
+  const lastFour = recent.slice(-4);
+  const hasContinuousPulse = referenceBeat !== undefined && recent.length >= 8 && lastFour.every((attack, index) => {
+    const phase = (attack.time - referenceBeat) / referencePeriod;
+    return Math.abs(phase - Math.round(phase)) < 0.08 && (index === 0
+      || Math.abs((attack.time - lastFour[index - 1].time) / referencePeriod - 1) < 0.08);
+  });
   const peak = Math.max(...attacks.map(({ level }) => level));
   const accentContrast = 1 - median(recent.map(({ level }) => level)) / peak;
   const periods = new Set([referencePeriod]);
@@ -345,7 +351,7 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
       const beats = Array(5).fill(null);
       let offbeatStrength = 0;
       let lockedBeatMisses = 0;
-      const halfTempo = referenceBeat !== undefined && Math.abs(tempoDistance + 1) < 0.12;
+      const halfTempo = hasContinuousPulse && Math.abs(tempoDistance + 1) < 0.12;
       for (const attack of attacks) {
         if (attack.time < start - tolerance) continue;
         const position = (attack.time - start) / period;
