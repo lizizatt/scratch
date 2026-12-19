@@ -1,6 +1,7 @@
 export const MIN_BPM = 55;
 export const MAX_BPM = 200;
 export const ATTACK_PEAK_WINDOW = 0.045;
+export const ONSET_REFRACTORY = 0.17;
 
 const names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const templates = names.flatMap((name, root) =>
@@ -64,7 +65,7 @@ export class OnsetDetector {
 
   update(level, time, threshold) {
     const elapsed = time - this.last;
-    const distinct = elapsed > 0.17 || (elapsed > 0.06 && level > this.strength * 1.5);
+    const distinct = elapsed > ONSET_REFRACTORY || (elapsed > 0.06 && level > this.strength);
     const hit = distinct && level > threshold
       && level > this.previous * 1.25 && level > this.baseline * 1.35
       && level - this.previous > threshold * 0.35;

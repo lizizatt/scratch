@@ -152,6 +152,18 @@ test("weighs strum accents by peak energy rather than the first sampled frame", 
   assertPhase(played, beats.slice(5), 0.045);
 });
 
+test("locks to the stronger beat when a softer strum leads it by 96 ms", () => {
+  const { band, played, run } = simulateBand();
+  const beats = pulse(120, 0.32, 14);
+  const attacks = beats.flatMap(([time, level]) => [
+    [time - 0.096, 0.084, 0.032],
+    [time, level],
+  ]);
+  run(beats.at(-1)[0] + 0.12, attacks);
+  assertTempo(band, 120);
+  assertPhase(played, beats.slice(6), 0.045);
+});
+
 test("follows alternating loud and soft beat strums when the accents are too far apart", () => {
   const { band, played, run } = simulateBand();
   const attacks = pulse(90, 0.32, 13).map(([time, level], i) => [time, i % 2 ? 0.052 : level]);

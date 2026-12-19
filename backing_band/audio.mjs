@@ -1,4 +1,4 @@
-import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, ONSET_REFRACTORY, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
 
 function missedBeatTimeout(bpm) {
   return Math.max(2, 120 / bpm + 0.06);
@@ -111,6 +111,7 @@ export class Band {
     if (this.mode === "auto") {
       if (now - (this.lastPulse ?? -Infinity) > missedBeatTimeout(this.bpm)) this.locked = false;
       if (this.detector.update(this.level, now, threshold)) {
+        if (now - (this.onsets.at(-1)?.time ?? -Infinity) <= ONSET_REFRACTORY) this.onsets.pop();
         this.attack = { time: now, level: this.level };
       }
       if (this.attack && (this.level < this.attack.level * 0.75 || now - this.attack.time >= ATTACK_PEAK_WINDOW)) {
