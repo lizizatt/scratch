@@ -172,6 +172,10 @@ test("tracks the beat across different strumming patterns", async (t) => {
     ["slightly louder sixteenth upstrums after the backbeat at 120 BPM", checkStrums(120, (beats) =>
       beats.flatMap(([time, level], i) => i % 2
         ? [[time, level], [time + 0.125, 0.128]] : [[time, level]]))],
+    ["slightly quieter sixteenth upstrums before each beat at 120 BPM", checkStrums(120, (beats) =>
+      beats.flatMap(([time, level]) => [[time - 0.125, 0.11], [time, level]]))],
+    ["repeating rests on beats three and six at 120 BPM", checkStrums(120, (beats) =>
+      beats.filter((_, i) => i % 3 !== 2), true)],
     ["eighth-note strums with 3-3-2 accents at 90 BPM", checkStrums(90, (beats) =>
       pulse(180, beats[0][0], 2 * beats.length - 1)
         .map(([time, level], i) => [time, [0, 3, 6].includes(i % 8) ? level : 0.052]), true)],

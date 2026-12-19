@@ -177,7 +177,11 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
         }
       }
       const hits = beats.filter(Boolean);
-      if (hits.length < 4 || !beats.at(-1)) continue;
+      const continuingPulse = referenceBeat !== undefined && Math.abs(tempoDistance) < 0.12;
+      if (hits.length < (continuingPulse ? 3 : 4) || !beats.at(-1)) continue;
+      const gaps = hits.slice(1).map(({ time, index }, i) =>
+        (time - hits[i].time) / (index - hits[i].index));
+      const gapCost = Math.max(...gaps.map((gap) => Math.abs(gap / period - 1))) * 0.65;
       const missing = attacks[0].time <= start + tolerance ? 5 - hits.length : 0;
       const beatScore = hits.reduce((total, hit) => total + hit.weight, 0) / hits.length;
       const subdivisionCost = offbeatStrength * 0.42 / hits.length;
@@ -185,13 +189,12 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
       const phase = referenceBeat === undefined ? 0 : (hits.at(-1).time - referenceBeat) / referencePeriod;
       const phaseCost = Math.abs(phase - Math.round(phase)) * Math.max(0, 1 - 2 * Math.abs(tempoDistance)) * 0.32;
       const score = beatScore - subdivisionCost - missing * 0.12 - tempoCost
-        - accentCost - phaseCost - (newest - hits.at(-1).time) / period * 0.04;
-      if (!best || score > best.score) best = { score, hits };
+        - accentCost - phaseCost - gapCost - (newest - hits.at(-1).time) / period * 0.04;
+      if (!best || score > best.score) best = { score, time: hits.at(-1).time, gaps };
     }
   }
-  if (best?.hits.at(-1).time !== newest) return null;
-  const gaps = best.hits.slice(1).map(({ time, index }, i) =>
-    (time - best.hits[i].time) / (index - best.hits[i].index)).slice(-3);
+  if (best?.time !== newest) return null;
+  const gaps = best.gaps.slice(-3);
   const middle = median(gaps);
   const trend = Math.max(-0.07 * middle, Math.min(0.07 * middle, gaps.at(-1) - middle));
   return bpmForPeriod(middle + trend * 0.65);
