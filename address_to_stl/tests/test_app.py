@@ -95,6 +95,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(web.jobs), 24)
         self.assertEqual(len(list(web.DATA.glob('*.stl'))), 23)
 
+    def test_reload_does_not_delete_mesh_completed_after_metadata_scan(self):
+        job_id = 'b' * 32
+        stl = web.DATA / f'{job_id}.stl'
+        stl.write_bytes(b'mesh')
+        (web.DATA / f'{job_id}.json').write_text(json.dumps({'status':'ready'}))
+        # The first scan missed a model completed by the retiring worker.
+        with patch.object(Path, 'glob', side_effect=[[], [stl]]):
+            web.restore_results()
+        self.assertTrue(stl.is_file())
+        self.assertEqual(web.model_status(job_id)['status'], 'ready')
+
     @patch('web.generate_model')
     def test_completed_job_downloads_and_survives_in_memory_state_loss(self, generate):
         tris = heightfield_solid(np.zeros((3, 3)), 60, 2)

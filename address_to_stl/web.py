@@ -46,9 +46,12 @@ def restore_results():
         jobs.pop(job_id)
         (DATA / f"{job_id}.json").unlink(missing_ok=True)
         (DATA / f"{job_id}.stl").unlink(missing_ok=True)
-    # An interrupted write must not leave an orphaned mesh indefinitely.
+    # A graceful reload may overlap the old worker finishing a model. Only
+    # remove old orphans, and recheck the sidecar instead of trusting our scan.
     for path in DATA.glob("*.stl"):
-        if re.fullmatch(r"[a-f0-9]{32}", path.stem) and path.stem not in jobs:
+        if (re.fullmatch(r"[a-f0-9]{32}", path.stem)
+                and not path.with_suffix(".json").exists()
+                and path.stat().st_mtime < time.time() - 86400):
             path.unlink(missing_ok=True)
 
 
