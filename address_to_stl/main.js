@@ -16,6 +16,7 @@ let working = false;
 let activeModel = null;
 let renderer, camera, scene, controls, mesh;
 let cameraDistance = 200;
+const cameraTarget = new THREE.Vector3();
 
 const map = L.map('map', { scrollWheelZoom: false }).setView([selected.lat, selected.lon], 16);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -157,11 +158,11 @@ function showGeometry(geometry) {
   mesh = new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.92, metalness:0, flatShading:true, wireframe:$('wireframe').getAttribute('aria-pressed')==='true' }));
   mesh.position.y = size.z / 2 - 20;
   scene.add(mesh);
-  controls.target.set(0, Math.min(size.z / 3, 30) - 12, 0);
+  cameraTarget.set(0, Math.min(size.z / 3, 30) - 12, 0);
   cameraDistance = Math.max(size.x,size.y,size.z) * 1.95;
   resetCamera();
 }
-function resetCamera() { if(!renderer)return; const distance=cameraDistance * Math.max(1, 1/camera.aspect); camera.position.set(distance*.7,distance*.68,distance*.8); controls.update(); }
+function resetCamera() { if(!renderer)return; controls.target.copy(cameraTarget); const distance=cameraDistance * Math.max(1, 1/camera.aspect); camera.position.set(distance*.7,distance*.68,distance*.8); controls.update(); }
 $('reset-view').addEventListener('click',resetCamera);
 $('wireframe').addEventListener('click',() => { const on=$('wireframe').getAttribute('aria-pressed')!=='true'; $('wireframe').setAttribute('aria-pressed',String(on)); if(mesh)mesh.material.wireframe=on; });
 initViewer();
