@@ -5,14 +5,15 @@ const names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B�
 const chordSpecs = [
   { suffix: "", quality: "maj", intervals: [0, 4, 7], weights: [1.25, 1, 0.95], required: [0, 1, 2], penalty: 0 },
   { suffix: "m", quality: "min", intervals: [0, 3, 7], weights: [1.25, 1, 0.95], required: [0, 1, 2], penalty: 0 },
-  { suffix: "7", quality: "maj", intervals: [0, 4, 7, 10], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.035 },
-  { suffix: "maj7", quality: "maj", intervals: [0, 4, 7, 11], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.05 },
-  { suffix: "m7", quality: "min", intervals: [0, 3, 7, 10], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.035 },
+  { suffix: "7", quality: "maj", intervals: [0, 4, 7, 10], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.02 },
+  { suffix: "maj7", quality: "maj", intervals: [0, 4, 7, 11], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.025 },
+  { suffix: "m7", quality: "min", intervals: [0, 3, 7, 10], weights: [1.2, 0.95, 0.78, 0.95], required: [0, 1, 3], penalty: 0.02 },
 ];
 
 const templates = names.flatMap((name, root) =>
   chordSpecs.map((spec) => ({
     name: name + spec.suffix,
+    suffix: spec.suffix,
     root,
     quality: spec.quality,
     notes: spec.intervals.map((interval) => (root + interval) % 12),
@@ -103,7 +104,6 @@ export function matchChord(chroma, bass = null) {
   let best = null;
   let bestScore = 0;
   let bestRaw = 0;
-  let nextDifferentScore = 0;
 
   const scored = [];
   for (const template of templates) {
@@ -114,15 +114,16 @@ export function matchChord(chroma, bass = null) {
     }
     const minRatio = template.isSeventh ? 0.16 : 0.14;
     if (minRequired < magnitude * minRatio) continue;
-    if (template.isSeventh && compressed[template.notes[3]] < magnitude * 0.24) continue;
+    const minSeventh = template.suffix === "maj7" ? 0.37 : 0.25;
+    if (template.isSeventh && compressed[template.notes[3]] < magnitude * minSeventh) continue;
 
     let dot = 0;
     for (let i = 0; i < template.notes.length; i++) {
       dot += template.weights[i] * compressed[template.notes[i]];
     }
     const raw = dot / (magnitude * template.norm);
-    // Modest bass-root boost disambiguates 7th chords (Am7 vs C, Cmaj7 vs Em) without breaking inversions.
-    const bassBoost = bassMag > 0 ? 0.08 * (bass[template.root] / bassMag) : 0;
+    // Small bass-root tie-breaker disambiguates 7th chords (Am7 vs C, Cmaj7 vs Em) without rejecting inversions.
+    const bassBoost = bassMag > 0 ? 0.018 * (bass[template.root] / bassMag) : 0;
     // Parsimony preference for triads over 7th chords when the 7th is weak (e.g. guitar 3rd harmonics).
     const score = raw + bassBoost - template.penalty;
     scored.push({ template, score, raw });
@@ -134,12 +135,15 @@ export function matchChord(chroma, bass = null) {
   }
   if (!best) return null;
 
+  let minMargin = Infinity;
   for (const entry of scored) {
     if (entry.template.root === best.root && entry.template.quality === best.quality) continue;
-    if (entry.score > nextDifferentScore) nextDifferentScore = entry.score;
+    // Bass weighting is a tie-breaker; never let a rival's bass note reject a clear chroma winner (e.g. C/E, Cmaj7/E).
+    const margin = Math.max(bestScore - entry.score, bestRaw - entry.raw);
+    if (margin < minMargin) minMargin = margin;
   }
 
-  return bestRaw >= 0.74 && bestScore - nextDifferentScore >= 0.035 ? best : null;
+  return bestRaw >= 0.74 && minMargin >= 0.035 ? best : null;
 }
 
 export class ChordTracker {

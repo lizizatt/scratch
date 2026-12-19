@@ -36,14 +36,15 @@ function makeSpectrum(partials, floorDb = -100, rng = null) {
   return spectrum;
 }
 
-function instrumentPartials(midiNotes, harmonicAmps, floorDb = -100) {
+function instrumentPartials(midiNotes, harmonicAmps, floorDb = -100, noteAmps = null) {
   const partials = [];
-  for (const midi of midiNotes) {
-    const f0 = 440 * 2 ** ((midi - 69) / 12);
+  for (let idx = 0; idx < midiNotes.length; idx++) {
+    const f0 = 440 * 2 ** ((midiNotes[idx] - 69) / 12);
+    const noteGain = noteAmps?.[idx] ?? 1;
     for (let h = 0; h < harmonicAmps.length; h++) {
       const freq = f0 * (h + 1);
       if (freq > 1300) break;
-      const db = -18 + 20 * Math.log10(harmonicAmps[h]);
+      const db = -18 + 20 * Math.log10(harmonicAmps[h] * noteGain);
       if (db > floorDb) partials.push([freq, db]);
     }
   }
@@ -154,10 +155,14 @@ test("keeps bright guitar triads and piano inversions accurate without false sev
     [[40, 47, 52, 56, 59, 64], brightGuitar, "E"],
     [[47, 55, 59, 62, 67], piano, "G"], // G/B 1st inversion
     [[52, 55, 60, 64], piano, "C"], // C/E 1st inversion
+    [[52, 55, 60, 64], piano, "C", [1.5, 1, 1, 1]], // C/E with stronger low E
+    [[40, 55, 60, 64], piano, "C", [1.4, 1, 1, 1]], // C/E with strong bass E2
+    [[52, 55, 59, 60, 64], piano, "Cmaj7", [1.3, 1, 1, 1, 1]], // Cmaj7/E 1st inversion
+    [[53, 57, 60, 62, 65], piano, "Dm7", [1.3, 1, 1, 1, 1]], // Dm7/F 1st inversion
     [[48, 53, 57, 60], piano, "F"], // F/C 2nd inversion
   ];
-  for (const [notes, harmonics, expected] of cases) {
-    const spectrum = makeSpectrum(instrumentPartials(notes, harmonics));
+  for (const [notes, harmonics, expected, noteAmps] of cases) {
+    const spectrum = makeSpectrum(instrumentPartials(notes, harmonics, -100, noteAmps));
     const { chroma, bass } = extractChroma(spectrum, BIN_HZ);
     assert.equal(matchChord(chroma, bass)?.name, expected, `Expected ${expected} for MIDI [${notes}]`);
   }
