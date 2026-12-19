@@ -111,6 +111,14 @@ class CoverageTests(unittest.TestCase):
         self.assertGreater(info['filled_fraction'], 0)
         self.assertTrue(np.isfinite(tris).all())
 
+    @patch('address_to_stl.project_boundaries')
+    def test_full_coverage_beats_a_newer_edge_only_survey(self, boundaries):
+        boundaries.return_value = [
+            dict(geometry=mapping(box(.0007, -.001, .002, .001)), properties=dict(name='Edge_2024', count=9000000, url='https://example.test/edge/ept.json')),
+            dict(geometry=mapping(box(-.002, -.002, .002, .002)), properties=dict(name='Full_2010', count=2000000, url='https://example.test/full/ept.json')),
+        ]
+        self.assertEqual(project_candidates(0, 0, 100), ['https://example.test/full', 'https://example.test/edge'])
+
     @patch('address_to_stl.project_candidates', return_value=[])
     def test_no_coverage_still_exports_a_labeled_flat_printable_base(self, _projects):
         tris, info = generate_model(37, -122, radius=25, res=4, progress=lambda _: None)

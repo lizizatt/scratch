@@ -57,11 +57,13 @@ def project_candidates(lat, lon, radius=0):
     hits = []
     for f in project_boundaries():
         name = f["properties"]["name"]
-        if shape(f["geometry"]).intersects(area):
+        footprint = shape(f["geometry"])
+        if footprint.intersects(area):
             m = re.search(r"(20\d\d|19\d\d)$", name)
-            hits.append((int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
-    hits.sort(key=lambda h: (h[1] > 1_000_000, h[0], h[1], h[2]), reverse=True)
-    return list(dict.fromkeys(h[3].rsplit("/", 1)[0] for h in hits))
+            coverage = 1.0 if footprint.covers(area) else footprint.intersection(area).area / area.area
+            hits.append((coverage, int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
+    hits.sort(key=lambda h: (h[0], h[2] > 1_000_000, h[1], h[2], h[3]), reverse=True)
+    return list(dict.fromkeys(h[4].rsplit("/", 1)[0] for h in hits))
 
 
 def pick_project(lat, lon):
