@@ -25,7 +25,7 @@ const pin = L.marker([selected.lat, selected.lon], {
   draggable: true,
   icon: L.divIcon({ html: '<div class="map-pin"></div>', className: '', iconSize: [24, 30], iconAnchor: [12, 27] }),
 }).addTo(map);
-const boundary = L.rectangle(areaBounds(), { color: '#285646', weight: 1.5, fillOpacity: 0.1, interactive: false }).addTo(map);
+const boundary = L.rectangle(areaBounds(), { color: '#f4c95d', weight: 1.5, fillOpacity: 0.08, interactive: false }).addTo(map);
 function areaBounds() {
   const dy = Number($('radius').value) / 111320;
   const dx = dy / Math.cos(selected.lat * Math.PI / 180);
@@ -34,8 +34,7 @@ function areaBounds() {
 function changed() {
   selectionVersion += 1;
   if (activeModel) {
-    $('model-title').textContent = 'Settings changed — generate to update.';
-    $('model-description').textContent = 'The preview and download still show your last generated model.';
+    $('model-title').textContent = 'Settings changed. Preview and download show the previous model.';
   }
 }
 function choose(place, pan = true) {
@@ -85,7 +84,7 @@ $('search-form').addEventListener('submit', async (event) => {
 });
 function updateSettings() {
   const width = Number($('radius').value) * 2;
-  $('area-value').textContent = `${width} m × ${width} m`;
+  $('area-value').textContent = `${width} × ${width} m`;
   $('vscale-value').textContent = `${Number($('vscale').value).toFixed(1)}×`;
   boundary.setBounds(areaBounds());
 }
@@ -100,7 +99,7 @@ function initViewer() {
   try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
   catch { element.textContent = '3D preview needs WebGL. You can still generate and download your STL.'; element.style.padding = '90px 30px'; return; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0xeaf0e8, 1);
+  renderer.setClearColor(0x0b0b0b, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   element.append(renderer.domElement);
   scene = new THREE.Scene();
@@ -109,12 +108,12 @@ function initViewer() {
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI * 0.49;
   controls.minDistance = 30; controls.maxDistance = 1000;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8e9e88, 2.6));
-  const light = new THREE.DirectionalLight(0xfff4df, 3.2); light.position.set(-100, 180, 80); scene.add(light);
-  const grid = new THREE.GridHelper(450, 30, 0xcbd6ca, 0xdde5da); grid.position.y = -21; scene.add(grid);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2.6));
+  const light = new THREE.DirectionalLight(0xffffff, 3.2); light.position.set(-100, 180, 80); scene.add(light);
   const resize = () => {
     const { width, height } = element.getBoundingClientRect();
     camera.aspect = width / height; camera.updateProjectionMatrix(); renderer.setSize(width, height);
+    if (mesh) resetCamera();
   };
   new ResizeObserver(resize).observe(element); resize();
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
@@ -152,7 +151,7 @@ function showGeometry(geometry) {
   const box = geometry.boundingBox;
   const size = box.getSize(new THREE.Vector3());
   const colors = [], point = geometry.getAttribute('position');
-  const low = new THREE.Color(0x9cae90), high = new THREE.Color(0xf0e6c8);
+  const low = new THREE.Color(0x777777), high = new THREE.Color(0xeeeeee);
   for (let i=0;i<point.count;i++) { const color = low.clone().lerp(high,Math.max(0,Math.min(1,(point.getZ(i)-box.min.z)/Math.max(size.z,1)))); colors.push(color.r,color.g,color.b); }
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   geometry.center(); geometry.rotateX(-Math.PI/2);
@@ -173,7 +172,7 @@ $('generate').addEventListener('click', async () => {
   const options = { lat: selected.lat, lon: selected.lon, radius:Number($('radius').value), res:Number($('resolution').value), size:Number($('size').value), vscale:Number($('vscale').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
   if (options.radius * 2 / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail for an area this wide.'; $('error').hidden=false; return; }
-  working=true; $('generate').disabled=true; $('generate').textContent='Building your model…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
+  working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
   const version = selectionVersion;
   const name = selected.name;
   try {
@@ -193,14 +192,15 @@ $('generate').addEventListener('click', async () => {
     const geometry=new STLLoader().parse(await response.arrayBuffer());
     showGeometry(geometry);
     activeModel=result;
-    $('preview-kind').textContent='Real USGS lidar';
-    $('model-title').textContent=selectionVersion===version ? `${name}, in miniature.` : 'Model ready — settings have since changed.';
-    $('model-description').textContent=`${options.radius*2} m square · ${result.points.toLocaleString()} lidar points · ${options.res} m detail${selectionVersion!==version?' · Generate again to use your new settings.':''}`;
+    $('preview-kind').textContent='USGS lidar';
+    $('model-title').textContent=selectionVersion===version ? name : 'Settings changed. Preview and download show the previous model.';
+    $('model-description').hidden=false;
+    $('model-description').textContent=`${options.radius*2} m square · ${result.points.toLocaleString()} points · ${options.res} m detail`;
     $('metric-size').textContent=`${result.width_mm} × ${result.width_mm} mm`;
     $('metric-height').textContent=`${result.height_mm.toFixed(1)} mm`;
     $('metric-triangles').textContent=result.triangles.toLocaleString();
     $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
-    const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(' · Solid 2 mm base · Dimensions in millimeters'));
+    const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').hidden=false; $('source').replaceChildren(sourceLink,document.createTextNode(' · 2 mm base'));
   } catch(error) { $('error').textContent=error.message; $('error').hidden=false; }
-  finally { working=false; $('generate').disabled=false; $('generate').innerHTML='Generate my model <span aria-hidden="true">↗</span>'; $('progress').hidden=true; }
+  finally { working=false; $('generate').disabled=false; $('generate').textContent='Generate'; $('progress').hidden=true; }
 });
