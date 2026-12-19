@@ -48,14 +48,18 @@ the previous model.
 - One process is required: job state and geocoder throttling are process-local.
   Use the command above, not multiple gunicorn workers.
 - One background generation runs at a time; a second may wait in the queue.
-- Area half-width: 25–400 m; resolution: 1–10 m; at most 400 cells per side.
-  The page offers 1, 2, or 4 m detail and 80–240 mm prints.
-- Edited footprints can be up to 800 m across. The API accepts four
+- Area half-width: 25–2,000 m; resolution: 1–10 m; at most 400 cells per side.
+  The page offers 1, 2, 4, or 10 m detail and 80–240 mm prints. Growing the
+  footprint automatically selects compatible detail: at 4 km across, 10 m.
+- Edited footprints can be up to 4 km across. The API accepts four
   `[longitude, latitude]` pairs as `footprint`; omitting it preserves the
   center/half-width square API. Validation happens before queueing work.
 - Print width: 50–250 mm; height scale: 0.5–5×; base thickness: 2 mm.
 - Downloads are limited to 256 intersecting EPT nodes per job. A too-large request
   asks for a smaller footprint or coarser detail instead of running indefinitely.
+  Large regions trade small buildings/trees for terrain coverage. At a 120 mm
+  print size, a 4 km region's 10 m cells are 0.3 mm wide on the print. A 1 m grid
+  over the same region would have 16 million cells, beyond the current budget.
 - Model files live in `.data/` (ignored by git), not in the frontend build. Set
   `STL_DATA_DIR` to a durable writable directory if needed. Keep the latest 24
   results; older download URLs expire. Do not place private files in this directory.

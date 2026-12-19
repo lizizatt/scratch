@@ -122,7 +122,7 @@ def create_model():
         return jsonify(error="Send model settings as a JSON object."), 400
     try:
         options = dict(lat=number(data, "lat", 24, 50), lon=number(data, "lon", -125, -66),
-                       radius=number(data, "radius", 25, 400, 150),
+                       radius=number(data, "radius", 25, 2000, 150),
                        res=number(data, "res", 1, 10, 2),
                        size=number(data, "size", 50, 250, 120),
                        vscale=number(data, "vscale", 0.5, 5, 1.5))
@@ -136,11 +136,11 @@ def create_model():
         polygon = footprint_polygon(options["lat"], options["lon"], options["radius"], options.get("footprint"))
         x0, y0, x1, y1 = polygon.bounds
         extent = max(x1 - x0, y1 - y0)
-        if extent > 801 or max(abs(value) for value in polygon.bounds) > 801:
-            raise ValueError("Keep the footprint within 800 m across and near the center pin.")
-        # Map corners use a local meter approximation; allow sub-meter projection
-        # differences at the 800 m limit while retaining a hard 400-cell grid.
-        if extent > 400 * options["res"] + (1 if options.get("footprint") is not None else 0):
+        if extent > 4002 or max(abs(value) for value in polygon.bounds) > 4002:
+            raise ValueError("Keep the footprint within 4 km across and near the center pin.")
+        # Geographic map corners differ slightly from projected ground bounds;
+        # allow two meters at the 4 km limit, retaining a hard 400-cell grid.
+        if extent > 400 * options["res"] + (2 if options.get("footprint") is not None else 0):
             raise ValueError("Choose a coarser detail level for this area (maximum 400 cells per side).")
     except ValueError as error:
         return jsonify(error=str(error)), 400

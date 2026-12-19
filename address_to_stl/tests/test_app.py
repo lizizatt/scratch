@@ -259,7 +259,7 @@ class ApiTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_rejects_invalid_and_excessive_work_before_queuing(self):
-        for change in ({'lat':True}, {'lon':float('nan')}, {'radius':401}, {'radius':400, 'res':1}, {'vegetation':'false'}, {'res':0}):
+        for change in ({'lat':True}, {'lon':float('nan')}, {'radius':2001}, {'radius':400, 'res':1}, {'vegetation':'false'}, {'res':0}):
             response = self.client.post('/api/models', json=self.options | change)
             self.assertEqual(response.status_code, 400, response.json)
         self.assertEqual(self.client.post('/api/models', json=[]).status_code, 400)
@@ -279,7 +279,7 @@ class ApiTests(unittest.TestCase):
         invalid = [None, [], footprint[:3], footprint + [footprint[0]], [footprint[0]] * 4,
                    [footprint[i] for i in (0, 2, 1, 3)], [[True, 37]] * 4,
                    [[float('nan'), 37]] * 4, [[-130, 37]] * 4,
-                   geographic_footprint([(-500, -100), (500, -100), (500, 100), (-500, 100)], self.options['lat'], self.options['lon'])]
+                   geographic_footprint([(-2500, -100), (2500, -100), (2500, 100), (-2500, 100)], self.options['lat'], self.options['lon'])]
         for corners in invalid:
             with self.subTest(corners=corners):
                 response = self.client.post('/api/models', json=self.options | {'footprint': corners, 'res': 4})
@@ -287,10 +287,18 @@ class ApiTests(unittest.TestCase):
         self.submit.assert_not_called()
 
     def test_valid_max_size_shape_is_forwarded_to_the_generator(self):
-        footprint = geographic_footprint([(-400, -400), (400, -400), (300, 400), (-400, 200)], self.options['lat'], self.options['lon'])
-        response = self.client.post('/api/models', json=self.options | {'footprint': footprint})
+        footprint = geographic_footprint([(-2000, -2000), (2000, -2000), (1500, 2000), (-2000, 1000)], self.options['lat'], self.options['lon'])
+        response = self.client.post('/api/models', json=self.options | {'footprint': footprint, 'res': 10})
         self.assertEqual(response.status_code, 202, response.json)
         self.assertEqual(self.submit.call_args.args[2]['footprint'], footprint)
+
+    def test_regional_footprints_require_coarse_detail_before_queueing(self):
+        for detail in (1, 2, 4):
+            response = self.client.post('/api/models', json=self.options | {'radius': 2000, 'res': detail})
+            self.assertEqual(response.status_code, 400, response.json)
+        self.submit.assert_not_called()
+        response = self.client.post('/api/models', json=self.options | {'radius': 2000, 'res': 10})
+        self.assertEqual(response.status_code, 202, response.json)
 
     def test_restart_restores_results_and_keeps_disk_retention_bounded(self):
         for index in range(26):

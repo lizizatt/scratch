@@ -130,7 +130,14 @@ $('search-form').addEventListener('submit', async (event) => {
   finally { $('search-button').disabled = false; }
 });
 function updateSettings() {
-  $('area-value').textContent = `${footprintSize().map(Math.round).join(' × ')} m`;
+  const dimensions = footprintSize(), span = Math.max(...dimensions);
+  $('area-value').textContent = `${dimensions.map(Math.round).join(' × ')} m`;
+  const detail = $('resolution');
+  [...detail.options].forEach((option) => { option.disabled = span > Number(option.value) * 400 + 2; });
+  if (span > Number(detail.value) * 400 + 2) {
+    const valid = [...detail.options].find((option) => !option.disabled);
+    if (valid) detail.value = valid.value;
+  }
   syncBoundary();
 }
 $('radius').addEventListener('input', () => {
@@ -219,7 +226,8 @@ $('generate').addEventListener('click', async () => {
   const dimensions = footprintSize();
   const options = { lat: selected.lat, lon: selected.lon, footprint: footprint.map(([lat, lon]) => [lon, lat]), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
-  if (Math.max(...dimensions) > 400 * options.res + 1) { $('error').textContent='Choose Balanced or Quick detail, or a smaller area.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) > 4002) { $('error').textContent='Keep the footprint within 4 km across.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) > 400 * options.res + 2) { $('error').textContent='Choose coarser detail or a smaller area.'; $('error').hidden=false; return; }
   working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
   const version = selectionVersion;
   const name = selected.name;
