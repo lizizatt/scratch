@@ -54,6 +54,7 @@ export class Band {
     this.nextAnalysis = now;
     this.nextBeat = now + 0.10;
     this.beatIndex = 0;
+    this.lastBassChord = null;
     this.shownBeat = null;
     this.tick();
     this.timer = setInterval(() => this.tick(), 16);
@@ -78,10 +79,10 @@ export class Band {
     this.listen(now);
     if (this.nextBeat < now) this.nextBeat = now + 0.02;
     while (this.nextBeat < horizon) {
-      const beat = this.beatIndex++ % 4;
+      const beat = this.beatIndex++;
       const period = 60 / this.bpm;
       this.playBeat(this.nextBeat, beat, period);
-      this.beats.push({ time: this.nextBeat, beat });
+      this.beats.push({ time: this.nextBeat, beat: beat % 4 });
       this.nextBeat += period + this.nudge;
       this.nudge = 0;
     }
@@ -125,12 +126,12 @@ export class Band {
     }
   }
 
-  tone(time, frequency, type, volume, duration, destination, endFrequency = frequency) {
+  tone(time, frequency, type, volume, duration, destination, endFrequency = frequency, sweep = duration) {
     const oscillator = this.context.createOscillator();
     const gain = this.context.createGain();
     oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, time);
-    oscillator.frequency.exponentialRampToValueAtTime(endFrequency, time + duration);
+    oscillator.frequency.exponentialRampToValueAtTime(endFrequency, time + sweep);
     gain.gain.setValueAtTime(0.0001, time);
     gain.gain.exponentialRampToValueAtTime(volume, time + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
@@ -152,23 +153,68 @@ export class Band {
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(this.output);
-    noise.start(time);
+    noise.start(time, Math.random() * (this.noise.duration - duration));
     noise.stop(time + duration);
   }
 
-  playBeat(time, beat, period) {
-    if (beat % 2 === 0) {
-      this.tone(time, 145, "sine", 0.54, 0.19, this.output, 42);
-    } else {
-      this.percussion(time, 1700, "bandpass", 0.36, 0.16);
-      this.tone(time, 185, "triangle", 0.14, 0.085, this.output, 120);
+  kick(time, velocity) {
+    this.tone(time, 138, "sine", 0.39 * velocity, 0.17, this.output, 49, 0.042);
+  }
+
+  snare(time, velocity) {
+    this.percussion(time, 2200, "bandpass", 0.3 * velocity, 0.13);
+    this.tone(time, 188, "triangle", 0.1 * velocity, 0.078, this.output, 150, 0.036);
+  }
+
+  bass(time, note, velocity, duration) {
+    const oscillator = this.context.createOscillator();
+    const filter = this.context.createBiquadFilter();
+    const gain = this.context.createGain();
+    const release = Math.min(0.044, duration * 0.4);
+    oscillator.type = "triangle";
+    oscillator.frequency.value = midiHz(note);
+    filter.type = "lowpass";
+    filter.Q.value = 0;
+    filter.frequency.setValueAtTime(480 + velocity * 920, time);
+    filter.frequency.exponentialRampToValueAtTime(280, time + Math.min(duration, 0.12));
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(0.26 * velocity, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.12 * velocity, time + duration - release);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    oscillator.connect(filter).connect(gain).connect(this.output);
+    oscillator.start(time);
+    oscillator.stop(time + duration);
+  }
+
+  playBeat(time, index, period) {
+    const beat = index % 4;
+    const secondBar = index % 8 >= 4;
+    const offbeat = time + period * 0.5 + Math.min(period * 0.09, 0.05);
+    const pickup = beat === (secondBar ? 3 : 2);
+
+    if (beat === 0 || beat === 2) this.kick(time, beat === 0 ? 1 : 0.76);
+    else this.snare(time + Math.min(0.008, period * 0.02), beat === 1 ? 0.9 : 1);
+    if (pickup) this.kick(offbeat, secondBar ? 0.62 : 0.55);
+    if (secondBar && beat === 2) this.snare(offbeat, 0.24);
+    this.percussion(time, 7400, "highpass", [0.12, 0.072, 0.098, 0.07][beat], 0.055);
+    this.percussion(offbeat, 8200, "highpass", pickup ? 0.089 : 0.057, pickup ? 0.075 : 0.034);
+
+    const chord = this.chord ?? null;
+    const changed = chord !== this.lastBassChord;
+    this.lastBassChord = chord;
+    if (!chord) return;
+
+    const rootClass = chord.root;
+    const root = (rootClass >= 7 ? 24 : 36) + rootClass;
+    if (beat !== 3 || !secondBar || changed) {
+      const note = beat === 2 && !changed ? root + 7 : root;
+      const velocity = changed ? 0.96 : [1, 0.67, 0.84, 0.63][beat];
+      const length = pickup ? 0.39 : [0.76, 0.36, 0.62, 0.32][beat];
+      this.bass(time, note, velocity, period * length);
     }
-    this.percussion(time, 7000, "highpass", 0.16, 0.062);
-    this.percussion(time + period / 2, 7000, "highpass", 0.09, 0.045);
-    if (this.chord) {
-      const root = 36 + this.chord.root;
-      const note = root + (beat === 2 ? 7 : 0);
-      this.tone(time, midiHz(note), "triangle", beat === 0 ? 0.31 : 0.22, period * 0.72, this.output);
+    if (pickup && !changed) {
+      const third = (chord.notes[1] - rootClass + 12) % 12;
+      this.bass(offbeat, root + (secondBar ? third : 0), 0.66, period * 0.22);
     }
   }
 

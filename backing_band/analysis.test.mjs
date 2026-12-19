@@ -70,3 +70,68 @@ test("a locked band converges on a one-BPM change and keeps the tempo through a 
   assert.equal(band.locked, false);
   assert.equal(band.bpm, bpm);
 });
+
+function recordGroove(chords, bpm) {
+  const events = [];
+  const band = Object.create(Band.prototype);
+  for (const voice of ["kick", "snare", "percussion", "bass"]) {
+    band[voice] = (...args) => events.push([voice, ...args]);
+  }
+  band.lastBassChord = null;
+  const period = 60 / bpm;
+  chords.forEach((chord, beat) => {
+    band.chord = chord;
+    band.playBeat(beat * period, beat, period);
+  });
+  return { events, period };
+}
+
+test("keeps quarter-note drums steady with a swung, accented two-bar drum pattern", () => {
+  for (const bpm of [55, 112, 200]) {
+    const { events, period } = recordGroove(Array(8).fill(null), bpm);
+    const offbeat = period * 0.5 + Math.min(period * 0.09, 0.05);
+    const kicks = events.filter(([voice]) => voice === "kick");
+    const milliseconds = (time) => Math.round(time * 1000);
+    assert.deepEqual(kicks.map(([, time]) => milliseconds(time)),
+      [0, 2 * period, 2 * period + offbeat, 4 * period, 6 * period, 7 * period + offbeat].map(milliseconds));
+    assert.ok(kicks[0][2] > kicks[1][2] && kicks[1][2] > kicks[2][2]);
+    const hats = events.filter(([voice]) => voice === "percussion");
+    assert.equal(hats.length, 16);
+    assert.equal(hats[1][1], offbeat);
+    assert.ok(hats[0][4] > hats[2][4]);
+    const snares = events.filter(([voice]) => voice === "snare");
+    assert.equal(snares.length, 5);
+    assert.equal(milliseconds(snares[3][1]), milliseconds(6 * period + offbeat));
+    assert.ok(snares[3][2] < snares[4][2]);
+    assert.ok(!events.some(([voice]) => voice === "bass"));
+  }
+});
+
+test("voices the pickup to the chord and varies bass accents, note lengths, and space", () => {
+  for (const [chord, root, third] of [
+    [{ root: 0, notes: [0, 4, 7] }, 36, 4],
+    [{ root: 9, notes: [9, 0, 4] }, 33, 3],
+  ]) {
+    const { events, period } = recordGroove(Array(8).fill(chord), 120);
+    const notes = events.filter(([voice]) => voice === "bass");
+    assert.deepEqual(notes.map(([, , note]) => note),
+      [root, root, root + 7, root, root, root, root, root + 7, root + third]);
+    assert.ok(notes[0][3] > notes[1][3]);
+    assert.ok(notes[0][4] > notes[1][4]);
+    assert.ok(notes[2][1] + notes[2][4] < notes[3][1]);
+    const kicks = events.filter(([voice]) => voice === "kick");
+    assert.equal(notes[3][1], kicks[2][1]);
+    assert.equal(notes.at(-1)[1], kicks.at(-1)[1]);
+    assert.ok(!notes.some(([, time]) => time === 7 * period));
+  }
+});
+
+test("plays the new root on any beat, including a normally syncopated beat, and rests on chord loss", () => {
+  const c = { root: 0, notes: [0, 4, 7] };
+  const am = { root: 9, notes: [9, 0, 4] };
+  const a = { root: 9, notes: [9, 1, 4] };
+  const { events, period } = recordGroove([c, c, am, null, null, am, am, a], 148);
+  const notes = events.filter(([voice]) => voice === "bass");
+  assert.deepEqual(notes.map(([, time, note]) => [time, note]),
+    [[0, 36], [period, 36], [2 * period, 33], [5 * period, 33], [6 * period, 40], [7 * period, 33]]);
+});
