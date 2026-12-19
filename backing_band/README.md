@@ -10,7 +10,7 @@ assets, or installation required.
 # From the repository root
 python3 -m http.server 8080 --directory backing_band
 # Open http://localhost:8080/
-node --test backing_band/analysis.test.mjs
+node --test backing_band/*.test.mjs
 ```
 
 Wear headphones, choose **Start microphone**, allow access, and strum clean
@@ -36,8 +36,9 @@ drums and bass on the Web Audio clock; bass picks up chord changes on the next
 scheduled beat. The microphone is never connected to the speakers.
 
 The MVP assumes one instrument and 4/4. Complex voicings, very legato playing,
-room noise, and busy subdivisions can confuse the detector. Keep the tab
-foregrounded for reliable scheduling.
+room noise, and busy subdivisions can confuse the detector. The band pauses in
+background tabs and starts a fresh bar when you return. Stop the microphone
+session if you want the browser to release the mic while away.
 
 ## Deploy
 
