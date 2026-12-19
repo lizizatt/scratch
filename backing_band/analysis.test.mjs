@@ -29,13 +29,6 @@ test("detects attacks, not sustained levels or repeated transients within one at
     [false, true, false, false, false, false, true]);
 });
 
-test("compares close transients with the peak of the previous strum", () => {
-  const detector = new OnsetDetector();
-  const levels = [0.02, 0.12, 0.085, 0.006, 0.006, 0.06, 0.006, 0.19];
-  assert.deepEqual(levels.map((level, i) => detector.update(level, i * 0.016, 0.008)),
-    [true, false, false, false, false, false, false, true]);
-});
-
 test("estimates steady tempo, tolerates a missed attack, and rejects irregular input", () => {
   assert.equal(estimateTempo([0, 0.5, 1.01, 1.49], 100, false), 120);
   assert.equal(estimateTempo([0, 0.56, 1.12, 2.23, 2.78, 3.34], 100), 107);
@@ -152,50 +145,56 @@ test("weighs strum accents by peak energy rather than the first sampled frame", 
   assertPhase(played, beats.slice(5), 0.045);
 });
 
-test("locks to the stronger beat when a softer strum leads it by 96 ms", () => {
-  const { band, played, run } = simulateBand();
-  const beats = pulse(120, 0.32, 14);
-  const attacks = beats.flatMap(([time, level]) => [
-    [time - 0.096, 0.084, 0.032],
-    [time, level],
-  ]);
-  run(beats.at(-1)[0] + 0.12, attacks);
-  assertTempo(band, 120);
-  assertPhase(played, beats.slice(6), 0.045);
-});
+test("tracks the beat across different strumming patterns", async (t) => {
+  const checkStrums = (bpm, strum, startStraight = false) => () => {
+    const { band, played, run } = simulateBand();
+    let start = 0.32;
+    if (startStraight) {
+      const straight = pulse(bpm, start, 8);
+      run(straight.at(-1)[0] + 0.02, straight);
+      assertTempo(band, bpm);
+      start = straight.at(-1)[0] + 60 / bpm;
+    }
+    const beats = pulse(bpm, start, 17);
+    const attacks = strum(beats);
+    run(Math.max(attacks.at(-1)[0], beats.at(-1)[0]) + 0.12, attacks);
+    assertTempo(band, bpm);
+    assertPhase(played, beats.slice(startStraight ? 0 : 6), 0.045);
+  };
 
-test("follows alternating loud and soft beat strums when the accents are too far apart", () => {
-  const { band, played, run } = simulateBand();
-  const attacks = pulse(90, 0.32, 13).map(([time, level], i) => [time, i % 2 ? 0.052 : level]);
-  run(attacks.at(-1)[0] + 0.02, attacks);
-  assertTempo(band, 90);
-  assertPhase(played, attacks.slice(8), 0.045);
-});
-
-test("does not double the tempo of eighth-note strums with 3-3-2 accents", () => {
-  const { band, played, run } = simulateBand();
-  const straight = pulse(90, 0.32, 8);
-  run(straight.at(-1)[0] + 0.02, straight);
-  assertTempo(band, 90);
-
-  const eighths = pulse(180, straight.at(-1)[0] + 60 / 90, 33)
-    .map(([time, level], i) => [time, [0, 3, 6].includes(i % 8) ? level : 0.052]);
-  run(eighths.at(-1)[0] + 0.12, eighths);
-  assert.ok(Math.abs(band.bpm - 90) < 2, `Expected 90 BPM, got ${band.bpm}`);
-  assertPhase(played, eighths.filter((_, i) => i % 2 === 0), 0.05);
-});
-
-test("keeps the pulse across one omitted beat at the slowest supported tempo", () => {
-  const { band, played, run } = simulateBand();
-  const beats = pulse(MIN_BPM, 0.32, 13);
-  const attacks = beats.filter((_, i) => i % 4 !== 3);
-  run(attacks[3][0] + 0.02, attacks.slice(0, 4));
-  assertTempo(band, MIN_BPM);
-  run(beats[8][0] - 0.02, attacks.slice(4, 6));
-  assertTempo(band, MIN_BPM);
-  run(beats.at(-1)[0] + 0.12, attacks.slice(6));
-  assertTempo(band, MIN_BPM);
-  assertPhase(played, beats.slice(6), 0.05);
+  const patterns = [
+    ["alternating loud and soft at 90 BPM", checkStrums(90, (beats) =>
+      beats.map(([time, level], i) => [time, i % 2 ? 0.052 : level]))],
+    ["loud-loud-quiet-quiet", checkStrums(90, (beats) =>
+      beats.map(([time, level], i) => [time, i % 4 < 2 ? level : 0.052]))],
+    ["softer strums 96 ms before the beat", checkStrums(120, (beats) =>
+      beats.flatMap(([time, level]) => [[time - 0.096, 0.084, 0.032], [time, level]]))],
+    ["slightly louder sixteenth upstrums after the backbeat at 120 BPM", checkStrums(120, (beats) =>
+      beats.flatMap(([time, level], i) => i % 2
+        ? [[time, level], [time + 0.125, 0.128]] : [[time, level]]))],
+    ["eighth-note strums with 3-3-2 accents at 90 BPM", checkStrums(90, (beats) =>
+      pulse(180, beats[0][0], 2 * beats.length - 1)
+        .map(([time, level], i) => [time, [0, 3, 6].includes(i % 8) ? level : 0.052]), true)],
+    ["rest on beat four at the slowest supported tempo", () => {
+      const { band, played, run } = simulateBand();
+      const beats = pulse(MIN_BPM, 0.32, 13);
+      const attacks = beats.filter((_, i) => i % 4 !== 3);
+      run(attacks[3][0] + 0.02, attacks.slice(0, 4));
+      assertTempo(band, MIN_BPM);
+      run(beats[8][0] - 0.02, attacks.slice(4, 6));
+      assertTempo(band, MIN_BPM);
+      run(beats.at(-1)[0] + 0.12, attacks.slice(6));
+      assertTempo(band, MIN_BPM);
+      assertPhase(played, beats.slice(6), 0.05);
+    }],
+    ["softer rebound does not count as a second attack", () => {
+      const detector = new OnsetDetector();
+      const levels = [0.02, 0.12, 0.085, 0.006, 0.006, 0.06, 0.006, 0.19];
+      assert.deepEqual(levels.map((level, i) => detector.update(level, i * 0.016, 0.008)),
+        [true, false, false, false, false, false, false, true]);
+    }],
+  ];
+  for (const [name, run] of patterns) await t.test(name, run);
 });
 
 test("relocks within four new beats on acceleration and deceleration", () => {

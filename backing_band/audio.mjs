@@ -1,4 +1,4 @@
-import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, ONSET_REFRACTORY, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
 
 function missedBeatTimeout(bpm) {
   return Math.max(2, 120 / bpm + 0.06);
@@ -111,16 +111,15 @@ export class Band {
     if (this.mode === "auto") {
       if (now - (this.lastPulse ?? -Infinity) > missedBeatTimeout(this.bpm)) this.locked = false;
       if (this.detector.update(this.level, now, threshold)) {
-        if (now - (this.onsets.at(-1)?.time ?? -Infinity) <= ONSET_REFRACTORY) this.onsets.pop();
         this.attack = { time: now, level: this.level };
       }
       if (this.attack && (this.level < this.attack.level * 0.75 || now - this.attack.time >= ATTACK_PEAK_WINDOW)) {
         const attack = this.attack;
         this.attack = null;
         if (attack.time - (this.onsets.at(-1)?.time ?? -Infinity) > missedBeatTimeout(MIN_BPM)) this.onsets = [];
-        this.onsets = this.onsets.filter(({ time }) => now - time < 5).slice(-9);
+        this.onsets = this.onsets.filter(({ time }) => now - time < 5);
         this.onsets.push(attack);
-        const estimate = estimatePulse(this.onsets, this.bpm);
+        const estimate = estimatePulse(this.onsets, this.bpm, this.locked ? this.lastPulse : undefined);
         if (estimate !== null) {
           const relock = !this.locked || Math.abs(estimate - this.bpm) > this.bpm * 0.12;
           const smoothing = Math.abs(estimate - this.bpm) < 2 ? 0.35 : 0.65;
@@ -130,7 +129,7 @@ export class Band {
             this.nextBeat = nextPulse(attack.time, now, this.lastScheduledBeat, period);
           } else if (this.lastScheduledBeat !== undefined) {
             const next = this.lastScheduledBeat + period;
-            this.nextBeat = Math.max(now + 0.02, next + beatCorrection(attack.time, next, period));
+            this.nextBeat = Math.max(now + 0.02, next + beatCorrection(attack.time, next, period, 0.45, 0.055));
           }
           this.locked = true;
           this.lastPulse = attack.time;

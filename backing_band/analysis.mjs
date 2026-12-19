@@ -1,7 +1,7 @@
 export const MIN_BPM = 55;
 export const MAX_BPM = 200;
 export const ATTACK_PEAK_WINDOW = 0.045;
-export const ONSET_REFRACTORY = 0.17;
+const ONSET_REFRACTORY = 0.17;
 
 const names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const templates = names.flatMap((name, root) =>
@@ -129,29 +129,77 @@ function matchingBeatGaps(onsets, referenceBpm, allowMissedBeats, tolerance = 0.
   return best;
 }
 
-export function estimatePulse(attacks, referenceBpm) {
+export function estimatePulse(attacks, referenceBpm, referenceBeat) {
   if (attacks.length < 4) return null;
-  const accentFloor = Math.max(...attacks.map(({ level }) => level)) * 0.65;
-  if (attacks.at(-1).level < accentFloor) return null;
-  const accents = attacks.filter(({ level }) => level >= accentFloor).slice(-4);
-  if (accents.length < 4) return null;
-  let gaps = matchingBeatGaps(accents.map(({ time }) => time), referenceBpm, true, 0.17);
-  if (gaps === null) {
-    const alternating = attacks.slice(attacks.indexOf(accents[0]));
-    if (alternating.length !== 2 * accents.length - 1
-      || !accents.every((accent, i) => alternating[2 * i] === accent)) return null;
-    gaps = matchingBeatGaps(alternating.map(({ time }) => time), referenceBpm, false);
+  const referencePeriod = 60 / referenceBpm;
+  const shortest = 60 / MAX_BPM;
+  const longest = 60 / MIN_BPM;
+  const recent = attacks.slice(-16);
+  const newest = attacks.at(-1).time;
+  const peak = Math.max(...attacks.map(({ level }) => level));
+  const accentContrast = 1 - median(recent.map(({ level }) => level)) / peak;
+  const periods = new Set([referencePeriod]);
+  for (const [i, attack] of recent.entries()) {
+    for (let j = 0; j < i; j++) {
+      const span = attack.time - recent[j].time;
+      for (let beats = 1; beats <= 4; beats++) {
+        const period = span / beats;
+        if (period >= shortest * 0.98 && period <= longest * 1.02) {
+          periods.add(Math.max(shortest, Math.min(longest, Math.round(period * 500) / 500)));
+        }
+      }
+    }
   }
-  if (gaps === null) return null;
+
+  let best;
+  for (const period of periods) {
+    const tolerance = Math.min(0.09, period * 0.18);
+    const tempoDistance = Math.log2(referencePeriod / period);
+    const tempoCost = Math.abs(tempoDistance) * 0.13 + Math.max(0, tempoDistance) * accentContrast * 0.18;
+    for (const { time } of recent.slice(-6)) {
+      const last = time + Math.floor((newest - time + tolerance) / period) * period;
+      const start = last - 4 * period;
+      const beats = Array(5).fill(null);
+      let offbeatStrength = 0;
+      for (const attack of attacks) {
+        if (attack.time < start - tolerance) continue;
+        const position = (attack.time - start) / period;
+        const index = Math.round(position);
+        const strength = attack.level / peak;
+        const error = Math.abs(position - index) * period / tolerance;
+        if (index >= 0 && index < beats.length && error <= 1) {
+          const weight = (0.4 + 0.6 * strength) * (1 - 0.35 * error ** 2);
+          if (!beats[index] || weight > beats[index].weight) {
+            beats[index] = { time: attack.time, index, weight, strength };
+          }
+        } else if (position > 0 && position < beats.length - 1) {
+          offbeatStrength += strength ** 6;
+        }
+      }
+      const hits = beats.filter(Boolean);
+      if (hits.length < 4 || !beats.at(-1)) continue;
+      const missing = attacks[0].time <= start + tolerance ? 5 - hits.length : 0;
+      const beatScore = hits.reduce((total, hit) => total + hit.weight, 0) / hits.length;
+      const subdivisionCost = offbeatStrength * 0.42 / hits.length;
+      const accentCost = Math.max(0, -tempoDistance) * (1 - Math.min(...hits.map((hit) => hit.strength))) * 0.24;
+      const phase = referenceBeat === undefined ? 0 : (hits.at(-1).time - referenceBeat) / referencePeriod;
+      const phaseCost = Math.abs(phase - Math.round(phase)) * Math.max(0, 1 - 2 * Math.abs(tempoDistance)) * 0.32;
+      const score = beatScore - subdivisionCost - missing * 0.12 - tempoCost
+        - accentCost - phaseCost - (newest - hits.at(-1).time) / period * 0.04;
+      if (!best || score > best.score) best = { score, hits };
+    }
+  }
+  if (best?.hits.at(-1).time !== newest) return null;
+  const gaps = best.hits.slice(1).map(({ time, index }, i) =>
+    (time - best.hits[i].time) / (index - best.hits[i].index)).slice(-3);
   const middle = median(gaps);
-  const recent = gaps.at(-1) - middle;
-  const trend = Math.max(-0.07 * middle, Math.min(0.07 * middle, recent));
+  const trend = Math.max(-0.07 * middle, Math.min(0.07 * middle, gaps.at(-1) - middle));
   return bpmForPeriod(middle + trend * 0.65);
 }
 
-export function beatCorrection(onset, nextBeat, period) {
+export function beatCorrection(onset, nextBeat, period, gain = 0.28, limit = 0.04) {
   const nearestBeat = nextBeat + Math.round((onset - nextBeat) / period) * period;
-  return Math.max(-0.04, Math.min(0.04, (onset - nearestBeat) * 0.28));
+  return Math.max(-limit, Math.min(limit, (onset - nearestBeat) * gain));
 }
 
 export function nextPulse(anchor, now, lastBeat, period) {
