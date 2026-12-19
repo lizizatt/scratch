@@ -22,6 +22,7 @@ export class Band {
     this.detector = new OnsetDetector();
     this.onsets = [];
     this.beats = [];
+    this.voices = new Map();
 
     this.noise = context.createBuffer(1, context.sampleRate / 2, context.sampleRate);
     const data = this.noise.getChannelData(0);
@@ -50,39 +51,69 @@ export class Band {
   }
 
   start(stream, sensitivity) {
-    const now = this.context.currentTime;
     this.sensitivity = sensitivity;
+    this.demo = !stream;
     if (stream) {
       this.source = this.context.createMediaStreamSource(stream);
     } else {
       this.source = this.context.createGain();
       this.source.gain.value = 0.24;
       this.source.connect(this.output);
-      this.demoTime = now + 0.10;
-      this.demoBeat = 0;
     }
     this.source.connect(this.pitch);
     this.source.connect(this.energy);
+  }
+
+  get running() {
+    return this.timer !== undefined;
+  }
+
+  resume() {
+    if (this.running) return;
+    const now = this.context.currentTime;
+    this.demoTime = now + 0.10;
+    this.demoBeat = 0;
     this.lastChordAt = -Infinity;
     this.nextAnalysis = now;
     this.nextBeat = now + 0.10;
     this.beatIndex = 0;
     this.lastBassChord = null;
     this.shownBeat = null;
-    this.tick();
     this.timer = setInterval(() => this.tick(), 16);
+    this.tick();
+  }
+
+  pause() {
+    if (!this.running) return;
+    clearInterval(this.timer);
+    this.timer = undefined;
+    for (const [source, disconnect] of this.voices) {
+      source.stop();
+      disconnect();
+    }
+    this.beats.length = 0;
+    this.shownBeat = null;
+    this.chord = this.candidate = null;
+    this.level = this.hits = 0;
+    this.detector = new OnsetDetector();
+    this.onsets.length = 0;
+    this.attack = null;
+    this.lastPulse = -Infinity;
+    this.lastScheduledBeat = undefined;
+    this.locked = false;
   }
 
   stop() {
-    clearInterval(this.timer);
+    this.pause();
     this.source?.disconnect();
     this.output.disconnect();
   }
 
   tick() {
+    if (this.context.state !== "running") return;
     const now = this.context.currentTime;
     const horizon = now + 0.09;
-    if (this.demoTime !== undefined) {
+    if (this.demo) {
       if (this.demoTime < now) this.demoTime = now + 0.02;
       while (this.demoTime < horizon) {
         this.playDemo(this.demoTime, this.demoBeat++);
@@ -169,6 +200,7 @@ export class Band {
     gain.connect(destination);
     oscillator.start(time);
     oscillator.stop(time + duration);
+    this.trackVoice(oscillator, gain);
   }
 
   percussion(time, frequency, filterType, volume, duration) {
@@ -185,6 +217,18 @@ export class Band {
     gain.connect(this.output);
     noise.start(time, Math.random() * (this.noise.duration - duration));
     noise.stop(time + duration);
+    this.trackVoice(noise, filter, gain);
+  }
+
+  trackVoice(source, ...nodes) {
+    const disconnect = () => {
+      source.onended = null;
+      source.disconnect();
+      nodes.forEach((node) => node.disconnect());
+      this.voices.delete(source);
+    };
+    this.voices.set(source, disconnect);
+    source.onended = disconnect;
   }
 
   kick(time, velocity) {

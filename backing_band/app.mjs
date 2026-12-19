@@ -9,6 +9,7 @@ const ui = Object.fromEntries(
 
 let session;
 let taps = [];
+const micDisconnected = "Microphone disconnected. Reconnect it and start again, or try the demo.";
 
 function render(band) {
   const bpm = Math.round(band?.bpm ?? readBpm());
@@ -23,6 +24,10 @@ function render(band) {
     Array.from(ui.beats.children).forEach((element, i) => element.classList.toggle("active", i === beat));
   }
   if (band) {
+    if (!band.running) {
+      setStatus(document.hidden ? "Paused while this tab is hidden" : "Audio paused. If it does not resume, stop and start again.", "pending");
+      return;
+    }
     const source = session.input === "demo" ? "Demo input" : "Mic live";
     const tempo = band.mode === "manual" ? "Manual tempo" : band.locked ? "Following tempo" : "Finding tempo";
     setStatus(`${source} · ${tempo}`, "live");
@@ -46,14 +51,48 @@ function setButtons() {
 function stop(message = "Ready to play. Start the microphone or try the demo.", state = "idle") {
   const active = session;
   session = undefined;
+  active?.listeners.abort();
   active?.band?.stop();
   active?.stream?.getTracks().forEach((track) => track.stop());
   if (active && active.context.state !== "closed") {
-    void active.context.close();
+    void active.context.close().catch(() => {});
   }
   render();
   setButtons();
   setStatus(message, state);
+}
+
+function syncPlayback(active) {
+  if (active !== session) return;
+  if (active.context.state === "closed") {
+    stop("Audio closed. Try starting again.", "error");
+  } else if (active.band) {
+    if (!document.hidden && !active.visibilityChange && active.context.state === "running") {
+      active.band.resume();
+    } else {
+      active.band.pause();
+      render(active.band);
+    }
+  }
+}
+
+async function updateVisibility() {
+  const active = session;
+  if (!active?.band) return;
+  const hidden = document.hidden;
+  const change = active.visibilityChange = {};
+  syncPlayback(active);
+  if (active !== session) return;
+  try {
+    if (hidden) await active.context.suspend();
+    else await active.context.resume();
+  } catch {
+    if (active === session && active.visibilityChange === change) stop("Could not restore audio. Try starting again.", "error");
+    return;
+  }
+  if (active.visibilityChange !== change) return;
+  active.visibilityChange = undefined;
+  syncPlayback(active);
 }
 
 async function toggle(input) {
@@ -70,8 +109,10 @@ async function toggle(input) {
   let active;
   try {
     const context = new AudioContext();
-    active = { input, context };
+    const listeners = new AbortController();
+    active = { input, context, listeners };
     session = active;
+    context.addEventListener("statechange", () => syncPlayback(active), { signal: listeners.signal });
     setButtons();
     setStatus(input === "mic"
       ? "Waiting for microphone access. Choose Allow in your browser’s prompt to start playing."
@@ -93,14 +134,23 @@ async function toggle(input) {
         return;
       }
       active.stream = stream;
-      stream.getAudioTracks()[0]?.addEventListener("ended", () => {
-        if (active === session) stop("Microphone disconnected. Reconnect it and start again, or try the demo.", "error");
-      });
+      const tracks = stream.getAudioTracks();
+      if (!tracks.length || tracks.every((track) => track.readyState === "ended")) {
+        stop(micDisconnected, "error");
+        return;
+      }
+      for (const track of tracks) {
+        track.addEventListener("ended", () => {
+          if (active === session) stop(micDisconnected, "error");
+        }, { signal: listeners.signal });
+      }
     }
     active.band = new Band(context, Number(ui.volume.value) / 100, render);
     active.band.setTempo(ui.mode.value, readBpm());
     active.band.start(active.stream, Number(ui.sensitivity.value));
     setButtons();
+    if (document.hidden) void updateVisibility();
+    else syncPlayback(active);
   } catch (error) {
     if (active !== session) return;
     stop(input === "mic"
@@ -148,4 +198,5 @@ ui.sensitivity.addEventListener("input", () => {
   if (session?.band) session.band.sensitivity = Number(ui.sensitivity.value);
 });
 ui.volume.addEventListener("input", () => session?.band?.setVolume(Number(ui.volume.value) / 100));
+document.addEventListener("visibilitychange", () => void updateVisibility());
 window.addEventListener("pagehide", () => stop());

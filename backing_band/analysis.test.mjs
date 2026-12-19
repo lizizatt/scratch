@@ -138,7 +138,7 @@ test("plays the new root on any beat, including a normally syncopated beat, and 
 function simulateBand(bpm = 100) {
   const played = [];
   const band = Object.assign(Object.create(Band.prototype), {
-    context: { currentTime: 0 },
+    context: { currentTime: 0, state: "running" },
     detector: new OnsetDetector(),
     energy: { getFloatTimeDomainData: (samples) => samples.fill(level) },
     samples: new Float32Array(512),
