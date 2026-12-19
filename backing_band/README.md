@@ -17,7 +17,7 @@ node --test backing_band/*.test.mjs
 ```
 
 Wear headphones, choose **Start microphone**, allow access, and strum clean
-major or minor chords at a regular pulse. The drums start at the BPM you set
+major, minor, or seventh chords at a regular pulse. The drums start at the BPM you set
 while the band listens for at least four attacks. If Auto locks to the wrong
 pulse, tap four or more beats to set the tempo and align the beat to your taps,
 or select **Manual / tap** and enter 55–200 BPM.

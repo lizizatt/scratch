@@ -1,4 +1,4 @@
-import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { ATTACK_PEAK_WINDOW, beatCorrection, ChordTracker, estimatePulse, MIN_BPM, nextPulse, OnsetDetector, rms } from "./analysis.mjs";
 
 function missedBeatTimeout(bpm) {
   return Math.max(2, 120 / bpm + 0.06);
@@ -20,6 +20,7 @@ export class Band {
     this.energy.fftSize = 1024;
     this.samples = new Float32Array(this.energy.fftSize);
     this.detector = new OnsetDetector();
+    this.chordTracker = new ChordTracker();
     this.onsets = [];
     this.beats = [];
     this.voices = new Map();
@@ -73,7 +74,6 @@ export class Band {
     const now = this.context.currentTime;
     this.demoTime = now + 0.10;
     this.demoBeat = 0;
-    this.lastChordAt = -Infinity;
     this.nextAnalysis = now;
     this.nextBeat = now + 0.10;
     this.beatIndex = 0;
@@ -93,8 +93,9 @@ export class Band {
     }
     this.beats.length = 0;
     this.shownBeat = null;
-    this.chord = this.candidate = null;
-    this.level = this.hits = 0;
+    this.chordTracker.reset();
+    this.chord = null;
+    this.level = 0;
     this.detector = new OnsetDetector();
     this.onsets.length = 0;
     this.attack = null;
@@ -172,19 +173,15 @@ export class Band {
     }
 
     if (now < this.nextAnalysis) return;
-    this.nextAnalysis = now + 0.045;
+    this.nextAnalysis = now + 0.036;
     this.pitch.getFloatFrequencyData(this.spectrum);
-    const candidate = this.level >= threshold * 0.65
-      ? matchChord(spectrumToChroma(this.spectrum, this.context.sampleRate / this.pitch.fftSize))
-      : null;
-    this.hits = candidate && candidate === this.candidate ? this.hits + 1 : 1;
-    this.candidate = candidate;
-    if (candidate && this.hits >= 2) {
-      this.chord = candidate;
-      this.lastChordAt = now;
-    } else if (now - this.lastChordAt > 0.8) {
-      this.chord = null;
-    }
+    this.chord = this.chordTracker.update(
+      this.spectrum,
+      this.context.sampleRate / this.pitch.fftSize,
+      this.level,
+      threshold,
+      now,
+    );
   }
 
   tone(time, frequency, type, volume, duration, destination, endFrequency = frequency, sweep = duration) {
@@ -258,6 +255,7 @@ export class Band {
     oscillator.connect(filter).connect(gain).connect(this.output);
     oscillator.start(time);
     oscillator.stop(time + duration);
+    this.trackVoice(oscillator, filter, gain);
   }
 
   playBeat(time, index, period) {

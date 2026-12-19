@@ -30,6 +30,7 @@ h1 em { color: var(--accent); font-style: normal; }
 .readout + .readout { border-inline-start: 1px solid var(--line); }
 .label { color: var(--muted); display: block; margin-bottom: 8px; }
 .readout output { display: block; font: 700 clamp(2.75rem, 7vw, 5.25rem)/1 ui-monospace, monospace; color: var(--accent); }
+.readout #chord { font-size: clamp(1.5rem, 4.7vw, 4rem); white-space: nowrap; }
 .readout #tempo { color: inherit; font-size: clamp(2.25rem, 5.3vw, 3.75rem); line-height: 1.4; }
 .beats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .beats span { display: grid; place-items: center; min-height: clamp(54px, 7vw, 84px); border: 1px solid #68715b; border-radius: 8px; background: #24291f; font: 700 clamp(1.5rem, 4.4vw, 2.75rem) ui-monospace, monospace; }

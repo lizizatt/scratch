@@ -10,6 +10,7 @@ test("transport isolates canceled requests, reports mic failures, and pauses in 
       if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), {
         value: "65",
         valueAsNumber: 100,
+        dataset: {},
         children: [],
         getAttribute() {},
         setAttribute() {},
@@ -75,7 +76,8 @@ test("transport isolates canceled requests, reports mic failures, and pauses in 
   await turn();
   requests.shift().reject(new DOMException("Denied", "NotAllowedError"));
   await turn();
-  assert.match(status(), /permission denied/);
+  assert.match(status(), /access wasn’t granted.*site settings/);
+  assert.equal(elements.get("status").dataset.state, "error");
   assert.equal(contexts.at(-1).state, "closed");
 
   click("mic");

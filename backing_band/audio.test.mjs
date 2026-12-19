@@ -10,8 +10,9 @@ function setup(t) {
       connections: [],
       gain: Object.create(param),
       frequency: Object.create(param),
+      Q: {},
       frequencyBinCount: 4096,
-      connect(destination) { this.connections.push(destination); },
+      connect(destination) { this.connections.push(destination); return destination; },
       disconnect() { this.connections.length = 0; },
       start() {},
       stop(at) { this.endsAt = at ?? 0; },
@@ -45,10 +46,13 @@ test("pause cancels scheduled audio and resume starts a fresh bar only once", (t
   const { band, context, timer, clear } = setup(t);
   band.start(null, 65);
   band.resume();
+  band.chord = { root: 0, notes: [0, 4, 7] };
+  band.nextAnalysis = Infinity;
   context.currentTime = 0.05;
   band.tick();
   const sources = [...band.voices.keys()];
   assert.ok(sources.length > 0);
+  assert.ok(sources.some((source) => source.frequency.value > 60 && source.frequency.value < 70));
   assert.equal(band.beats.length, 1);
 
   context.state = "suspended";
