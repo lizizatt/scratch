@@ -42,7 +42,7 @@ Debug, then press F5. The debug configuration uses the same board file. If port
 | Hold A / D | Differential thrust left / right |
 | Hold Q / E | Port / starboard motor ahead |
 | Release steering keys | Zero keyboard throttle, with modeled motor rundown |
-| Space or Neutral | Immediately cut both motors and cancel either autopilot; the board still coasts |
+| Space or Neutral | Immediately cut both motors and cancel any autopilot; the board still coasts |
 | Pause / Resume | Freeze / resume simulated time |
 | R or Reset | Restore initial pose, configured waves/current, sensor seed, and neutral controls; retain applied mounts |
 | Follow / home / zoom | Change the north-up chart view |
@@ -50,7 +50,7 @@ Debug, then press F5. The debug configuration uses the same board file. If port
 
 Typing in form fields does not steer. Leaving the browser tab requests immediate
 neutral. A server-side one-second heartbeat timeout also cuts thrust and cancels
-either autopilot mode, even while paused. Heartbeats never restore a cancelled command.
+any autopilot mode, even while paused. Heartbeats never restore a cancelled command.
 Resume after an ordinary pause retains commands unless that timeout occurred.
 
 Only one browser helm can connect at a time. Every new connection gets a fresh
@@ -62,6 +62,15 @@ It has no authentication and is not intended to be exposed to a network.
 throttle, then engage. It uses shortest-angle error and reduces forward thrust
 when needed to turn. This is not speed control, waypoint following, or station
 keeping. Manual thrust and Neutral override it.
+
+**RL autopilot** uses the same heading and cruise throttle inputs. With
+`board.toml` running, try entering **60°** and **40%**, then click **Engage RL
+autopilot** and watch the boat turn into the chop in the 3D wave tank. The mode
+badge reads **RL AUTOPILOT** while it is steering. The policy learned differential
+thrust from simulated wave rollouts and uses only sampled heading and yaw rate
+at runtime. It is a heading controller, not a route planner or real-world autopilot;
+manual input and Neutral still override it. See the
+[training instructions](../boat_nav_rl/README.md#hms-jazzy-helm-policy) to retrain or compare with PD.
 
 ### Go to waypoint
 
@@ -80,7 +89,7 @@ It turns toward the target, reduces speed near it, and can reverse thrust to bra
 restart navigation. It is not station keeping, path planning, or obstacle avoidance.
 Strong currents and wave motion can prevent arrival; no reachability guarantee is
 provided. Calm-water arrival tests do not establish rough-water performance.
-Manual input, heading hold, Neutral, reset, disconnect, or heartbeat expiry cancels
+Manual input, either heading controller, Neutral, reset, disconnect, or heartbeat expiry cancels
 waypoint mode. Pausing retains it unless the heartbeat expires.
 
 For headless use, construct `GoToWaypoint(Waypoint(east_m=20, north_m=20))` and
@@ -261,7 +270,7 @@ needing fresh observations should check `navigation.time_s`.
 browser, renderer, or real-time pacing and prints one JSON record per simulated
 second. Resetting the simulator resets the sensor RNG; reset any stateful custom
 controller separately. In the browser, the heading command creates `HeadingHold`
-inside `HelmSession.receive`; replace that construction to try your own controller.
+by default or `RLHeadingHold` with `"controller": "rl"` inside `HelmSession.receive`.
 
 ```sh
 .venv/bin/python examples/heading_hold.py

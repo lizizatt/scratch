@@ -137,7 +137,7 @@
       && Array.isArray(state.water.components) && state.water.components.length === 2
       && state.water.components.every((wave) => numbers(wave, ["amplitude_m", "wave_number_rad_m", "omega_rad_s", "east", "north", "phase_rad"]))
       && typeof state.paused === "boolean" && typeof state.watchdog === "boolean"
-      && ["manual", "heading", "waypoint"].includes(state.mode)
+      && ["manual", "heading", "rl_heading", "waypoint"].includes(state.mode)
       && (state.mode !== "waypoint" || (
         numbers(state.waypoint, ["east_m", "north_m", "max_throttle", "arrival_radius_m", "distance_m"])
         && ["navigating", "arrived"].includes(state.waypoint.status)
@@ -215,7 +215,11 @@
     }
     connection("live", document.hidden ? "Connected · tab inactive" : neutralPending ? "Connected · neutralizing" : "Helm connected");
     $("reconnect").hidden = true;
-    text("mode", neutralPending ? "NEUTRALIZING" : state.mode === "waypoint" ? (state.waypoint.status === "arrived" ? "ARRIVED" : "WAYPOINT") : state.mode === "heading" ? "HEADING HOLD" : "MANUAL");
+    const modeLabel = {
+      waypoint: state.waypoint?.status === "arrived" ? "ARRIVED" : "WAYPOINT",
+      heading: "HEADING HOLD", rl_heading: "RL AUTOPILOT", manual: "MANUAL",
+    };
+    text("mode", neutralPending ? "NEUTRALIZING" : modeLabel[state.mode]);
     text("waypoint-status", state.mode === "waypoint"
       ? `${state.waypoint.status === "arrived" ? "Arrived · neutral, may drift" : "Navigating"} · ${fixed(state.waypoint.distance_m)} m to active target (${fixed(state.waypoint.east_m)} E, ${fixed(state.waypoint.north_m)} N)`
       : "No active waypoint");
@@ -390,8 +394,9 @@
     event.preventDefault();
     if (!canControl() || !event.currentTarget.reportValidity()) return;
     held.clear();
-    send({ type: "heading", heading_deg: Number($("target-heading").value), throttle: Number($("cruise-throttle").value) / 100 });
-    notice("Demo heading hold requested · manual input or Neutral cancels it.");
+    const controller = event.submitter?.value === "rl" ? "rl" : "pd";
+    send({ type: "heading", controller, heading_deg: Number($("target-heading").value), throttle: Number($("cruise-throttle").value) / 100 });
+    notice(`${controller === "rl" ? "RL autopilot" : "Demo heading hold"} requested · manual input or Neutral cancels it.`);
   });
   $("current-form").addEventListener("submit", (event) => {
     event.preventDefault();
