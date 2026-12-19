@@ -142,6 +142,12 @@ function updateSettings() {
   }
   syncBoundary();
 }
+window.addEventListener('pageshow', () => {
+  // History can restore native form values after this module created its shape.
+  // Keep geometry as the source of truth rather than showing a different size.
+  $('radius').value = Math.max(...footprintSize()) / 2;
+  updateSettings();
+});
 $('radius').addEventListener('input', () => {
   const factor = Number($('radius').value) * 2 / Math.max(...footprintSize());
   if (!Number.isFinite(factor)) return;
@@ -214,11 +220,11 @@ function showGeometry(geometry) {
   mesh = new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.92, metalness:0, flatShading:true, wireframe:$('wireframe').getAttribute('aria-pressed')==='true' }));
   mesh.position.y = size.z / 2 - 20;
   scene.add(mesh);
-  cameraTarget.set(0, Math.min(size.z / 3, 30) - 12, 0);
+  cameraTarget.copy(mesh.position);
   cameraDistance = Math.max(size.x,size.y,size.z) * 1.95;
   resetCamera();
 }
-function resetCamera() { if(!renderer)return; controls.target.copy(cameraTarget); const distance=cameraDistance * Math.max(1, 1/camera.aspect); camera.position.set(distance*.7,distance*.68,distance*.8); controls.update(); }
+function resetCamera() { if(!renderer)return; controls.target.copy(cameraTarget); const distance=cameraDistance * Math.max(1, 1/camera.aspect); controls.maxDistance=Math.max(1000,distance*10); camera.far=Math.max(5000,distance*20); camera.updateProjectionMatrix(); camera.position.set(distance*.7,distance*.68,distance*.8).add(cameraTarget); controls.update(); }
 $('reset-view').addEventListener('click',resetCamera);
 $('wireframe').addEventListener('click',() => { const on=$('wireframe').getAttribute('aria-pressed')!=='true'; $('wireframe').setAttribute('aria-pressed',String(on)); if(mesh)mesh.material.wireframe=on; });
 initViewer();
