@@ -168,24 +168,29 @@ test("keeps bright guitar triads and piano inversions accurate without false sev
   }
 });
 
-test("rejects room noise and 60/120/180 Hz mains hum during pauses while tracking quiet chords", () => {
+test("rejects room noise and 50/60/100/120 Hz mains hum during pauses while tracking quiet chords", () => {
   const tracker = new ChordTracker();
   const rng = makeRng(19);
-  const humPartials = [[60, -24], [120, -28], [180, -34], [240, -40]];
+  const hum60 = [[60, -24], [120, -28], [180, -34], [240, -40]];
+  const buzz100 = Array.from({ length: 12 }, (_, i) => [100 * (i + 1), -24 - 20 * Math.log10(i + 1)]);
+  const buzz50 = Array.from({ length: 12 }, (_, i) => [50 * (i + 1), -24 - 20 * Math.log10(i + 1)]);
   const threshold = 0.005;
 
-  // 20 frames of pure room noise + mains hum above the RMS threshold must not hallucinate a chord.
-  for (let i = 0; i < 20; i++) {
-    const noisy = makeSpectrum(humPartials, -52, rng);
-    const chord = tracker.update(noisy, BIN_HZ, 0.025, threshold, i * 0.036);
-    assert.equal(chord, null, `Unexpected hallucinated chord ${chord?.name} during room noise`);
+  // 20 frames of pure room noise + mains hum/buzz above the RMS threshold must not hallucinate a chord.
+  for (const humPartials of [hum60, buzz100, buzz50]) {
+    tracker.reset();
+    for (let i = 0; i < 20; i++) {
+      const noisy = makeSpectrum(humPartials, -52, rng);
+      const chord = tracker.update(noisy, BIN_HZ, 0.025, threshold, i * 0.036);
+      assert.equal(chord, null, `Unexpected hallucinated chord ${chord?.name} during room noise`);
+    }
   }
 
   // Quiet C major guitar chord over the same noise + hum should lock in cleanly.
   const quietC = instrumentPartials([48, 52, 55, 60, 64], [0.55, 0.45, 0.32, 0.2], -52);
   let detected = null;
   for (let i = 20; i < 28; i++) {
-    const noisyChord = makeSpectrum([...humPartials, ...quietC], -52, rng);
+    const noisyChord = makeSpectrum([...hum60, ...quietC], -52, rng);
     detected = tracker.update(noisyChord, BIN_HZ, 0.04, threshold, i * 0.036);
   }
   assert.equal(detected?.name, "C");

@@ -47,6 +47,8 @@ export function extractChroma(spectrum, binHz) {
   const floorAmp = 10 ** (floorDb / 20);
   const minPeakDb = Math.max(-88, floorDb + 11);
   let maxExcessDb = 0;
+  let inTuneEnergy = 0;
+  let totalPeakEnergy = 0;
 
   for (let bin = startBin; bin <= endBin; bin++) {
     const peak = spectrum[bin];
@@ -61,14 +63,16 @@ export function extractChroma(spectrum, binHz) {
       : 0;
     const frequency = (bin + offset) * binHz;
     if (frequency < 65 || frequency > 1250) continue;
+    const amp = Math.max(0, 10 ** (peak / 20) - floorAmp);
+    totalPeakEnergy += amp;
     const midiFloat = 69 + 12 * Math.log2(frequency / 440);
     const midi = Math.round(midiFloat);
     const detune = Math.abs(midiFloat - midi);
-    // Reject quarter-tone peaks (such as 120 Hz / 180 Hz mains hum) while tolerating ±20¢ tuning drift.
+    // Reject out-of-tune peaks (such as 50/60/100/120 Hz mains hum harmonics) while tolerating ±25¢ tuning drift.
     const tuningWeight = Math.cos(Math.PI * detune) ** 2;
-    if (tuningWeight < 0.15) continue;
+    if (detune > 0.3) continue;
 
-    const amp = Math.max(0, 10 ** (peak / 20) - floorAmp);
+    inTuneEnergy += amp;
     const weighted = amp * tuningWeight * Math.min(1, 360 / frequency);
     const pitchClass = ((midi % 12) + 12) % 12;
     chroma[pitchClass] += weighted;
@@ -76,6 +80,13 @@ export function extractChroma(spectrum, binHz) {
       bass[pitchClass] += amp * tuningWeight * (120 / frequency) ** 2;
     }
     maxExcessDb = Math.max(maxExcessDb, peak - floorDb);
+  }
+  // When most tonal peak energy is out of tune (e.g. 50/60/100/120 Hz power-supply buzz),
+  // ignore accidental in-tune upper harmonics so pauses stay silent.
+  if (totalPeakEnergy > 0 && inTuneEnergy / totalPeakEnergy < 0.45) {
+    chroma.fill(0);
+    bass.fill(0);
+    return { chroma, bass, snrDb: 0 };
   }
   return { chroma, bass, snrDb: maxExcessDb };
 }
