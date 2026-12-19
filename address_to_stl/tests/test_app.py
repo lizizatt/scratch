@@ -9,10 +9,16 @@ from unittest.mock import patch
 import numpy as np
 
 import web
-from address_to_stl import generate_model, heightfield_solid, write_stl
+from address_to_stl import build_dsm, generate_model, heightfield_solid, write_stl
 
 
 class MeshTests(unittest.TestCase):
+    def test_near_boundary_returns_populate_both_boundary_vertices(self):
+        x, y = np.meshgrid([0.1, 1., 1.9], [0.1, 1., 1.9])
+        z = x + y
+        grid = build_dsm(x.ravel(), y.ravel(), z.ravel(), 0, 0, 3, 3, 1)
+        np.testing.assert_allclose(grid, z)
+
     def test_solid_is_closed_outward_and_has_requested_footprint(self):
         h = np.array([[0., 1., 2.], [3., 4., 2.], [0., 1., 2.]])
         tris = heightfield_solid(h, 60, 2)

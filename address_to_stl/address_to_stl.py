@@ -113,8 +113,10 @@ class Ept:
 
 
 def build_dsm(x, y, z, x0, y0, nx, ny, res):
-    ix = np.clip(((x - x0) / res).astype(int), 0, nx - 1)
-    iy = np.clip(((y - y0) / res).astype(int), 0, ny - 1)
+    # Heights are mesh vertices, not lower-left cell corners: boundary vertices
+    # collect nearby returns rather than needing a return exactly on the edge.
+    ix = np.clip(np.floor((x - x0) / res + 0.5).astype(int), 0, nx - 1)
+    iy = np.clip(np.floor((y - y0) / res + 0.5).astype(int), 0, ny - 1)
     grid = np.full((ny, nx), -np.inf)
     np.maximum.at(grid, (iy, ix), z)
     empty = ~np.isfinite(grid)
