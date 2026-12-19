@@ -109,7 +109,7 @@ input[type=range] { width: 100%; height: 4px; margin: 0; display: block; cursor:
   #coordinates { white-space: nowrap; }
   .settings { margin-top: 18px; padding-top: 18px; }
   .settings-bottom { margin-top: 22px; }
-  .viewer-wrap { min-height: 400px; }
+  .viewer-wrap { min-height: 400px; margin-inline: 16px; }
   .preview-kind { left: 16px; }
   .viewer-toolbar { right: 16px; }
   .preview-bottom { padding: 16px; }
