@@ -1,4 +1,8 @@
-import { beatCorrection, estimateTempo, matchChord, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { ATTACK_PEAK_WINDOW, beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+
+function missedBeatTimeout(bpm) {
+  return Math.max(2, 120 / bpm + 0.06);
+}
 
 export class Band {
   constructor(context, volume, onUpdate) {
@@ -13,7 +17,7 @@ export class Band {
     this.pitch.smoothingTimeConstant = 0;
     this.spectrum = new Float32Array(this.pitch.frequencyBinCount);
     this.energy = context.createAnalyser();
-    this.energy.fftSize = 512;
+    this.energy.fftSize = 1024;
     this.samples = new Float32Array(this.energy.fftSize);
     this.detector = new OnsetDetector();
     this.onsets = [];
@@ -28,12 +32,21 @@ export class Band {
     this.output.gain.setTargetAtTime(volume, this.context.currentTime, 0.02);
   }
 
-  setTempo(mode, bpm) {
+  setTempo(mode, bpm, tapTime) {
     this.mode = mode;
     this.bpm = bpm;
     this.locked = false;
     this.onsets = [];
-    this.nudge = 0;
+    this.attack = null;
+    this.lastPulse = -Infinity;
+    this.detector = new OnsetDetector();
+    const now = this.context.currentTime;
+    const period = 60 / bpm;
+    if (tapTime !== undefined) {
+      this.nextBeat = nextPulse(tapTime, now, this.lastScheduledBeat, period);
+    } else if (this.lastScheduledBeat !== undefined) {
+      this.nextBeat = Math.max(now + 0.02, this.lastScheduledBeat + period);
+    }
   }
 
   start(stream, sensitivity) {
@@ -83,8 +96,8 @@ export class Band {
       const period = 60 / this.bpm;
       this.playBeat(this.nextBeat, beat, period);
       this.beats.push({ time: this.nextBeat, beat: beat % 4 });
-      this.nextBeat += period + this.nudge;
-      this.nudge = 0;
+      this.lastScheduledBeat = this.nextBeat;
+      this.nextBeat += period;
     }
     while (this.beats.length && this.beats[0].time <= now) {
       this.shownBeat = this.beats.shift().beat;
@@ -97,16 +110,33 @@ export class Band {
     this.level = rms(this.samples);
     const threshold = 0.034 * 0.08 ** (this.sensitivity / 100);
     if (this.mode === "auto") {
-      this.onsets = this.onsets.filter((onset) => now - onset < 5).slice(-7);
-      if (now - (this.onsets.at(-1) ?? -Infinity) > 2) this.locked = false;
+      if (now - (this.lastPulse ?? -Infinity) > missedBeatTimeout(this.bpm)) this.locked = false;
       if (this.detector.update(this.level, now, threshold)) {
-        this.onsets.push(now);
-        const estimate = estimateTempo(this.onsets, this.bpm);
+        this.attack = { time: now, level: this.level };
+      }
+      if (this.attack && (this.level < this.attack.level * 0.75 || now - this.attack.time >= ATTACK_PEAK_WINDOW)) {
+        const attack = this.attack;
+        this.attack = null;
+        if (attack.time - (this.onsets.at(-1)?.time ?? -Infinity) > missedBeatTimeout(MIN_BPM)) this.onsets = [];
+        this.onsets = this.onsets.filter(({ time }) => now - time < 5);
+        this.onsets.push(attack);
+        const estimate = estimatePulse(this.onsets, this.bpm, this.locked ? this.lastPulse : undefined);
         if (estimate !== null) {
-          this.bpm = this.locked ? this.bpm * 0.65 + estimate * 0.35 : estimate;
+          const relock = !this.locked || Math.abs(estimate - this.bpm) > this.bpm * 0.12;
+          const smoothing = Math.abs(estimate - this.bpm) < 2 ? 0.35 : 0.65;
+          this.bpm = relock ? estimate : this.bpm + (estimate - this.bpm) * smoothing;
+          const period = 60 / this.bpm;
+          if (relock) {
+            this.nextBeat = nextPulse(attack.time, now, this.lastScheduledBeat, period);
+          } else if (this.lastScheduledBeat !== undefined) {
+            const next = this.lastScheduledBeat + period;
+            this.nextBeat = Math.max(now + 0.02, next + beatCorrection(attack.time, next, period, 0.45, 0.055));
+          }
           this.locked = true;
-          this.nudge = beatCorrection(now, this.nextBeat, 60 / this.bpm);
+          this.lastPulse = attack.time;
         }
+      } else if (this.attack) {
+        this.attack.level = Math.max(this.attack.level, this.level);
       }
     }
 

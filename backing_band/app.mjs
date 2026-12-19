@@ -114,9 +114,9 @@ function readBpm() {
   return Number.isFinite(bpm) ? Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(bpm))) : 100;
 }
 
-function updateTempo() {
+function updateTempo(tapTime) {
   ui.bpm.value = readBpm();
-  session?.band?.setTempo(ui.mode.value, Number(ui.bpm.value));
+  session?.band?.setTempo(ui.mode.value, Number(ui.bpm.value), tapTime);
   render(session?.band);
 }
 
@@ -134,12 +134,12 @@ ui.tap.addEventListener("click", () => {
   const time = performance.now() / 1000;
   if (time - (taps.at(-1) ?? -Infinity) > 1.35) taps = [];
   taps.push(time);
-  taps = taps.slice(-7);
+  taps = taps.slice(-4);
   const bpm = estimateTempo(taps, readBpm(), false);
   if (bpm !== null) {
     ui.mode.value = "manual";
     ui.bpm.value = bpm;
-    updateTempo();
+    updateTempo(session?.context.currentTime);
   } else {
     ui.tap.setAttribute("title", "Tap at least four steady beats");
   }

@@ -19,7 +19,8 @@ node --test backing_band/*.test.mjs
 Wear headphones, choose **Start microphone**, allow access, and strum clean
 major or minor chords at a regular pulse. The drums start at the BPM you set
 while the band listens for at least four attacks. If Auto locks to the wrong
-pulse, tap four or more beats or select **Manual / tap** and enter 55–200 BPM.
+pulse, tap four or more beats to set the tempo and align the beat to your taps,
+or select **Manual / tap** and enter 55–200 BPM.
 Increase listening sensitivity for quiet instruments; decrease it if room noise
 triggers the meter or tempo. Bass rests if the chord is unclear.
 
@@ -33,10 +34,12 @@ Like [Jam Assistant](../jam_assistant), the detector folds spectrum energy into
 12 pitch classes and compares that chroma with root-weighted chord templates.
 This standalone version uses Web Audio FFT peaks in place of Meyda, with no
 dependencies. Repeated confident frames stabilize the chord. Short-window
-amplitude rises mark attacks, and consistent intervals estimate the BPM and
-nudge the beat grid toward the player's pulse. A lookahead scheduler places
-drums and bass on the Web Audio clock; bass picks up chord changes on the next
-scheduled beat. The microphone is never connected to the speakers.
+amplitude rises mark attacks. Auto favors stronger accents over quieter strums,
+uses recent intervals to estimate BPM, and steers the next unscheduled beat
+toward the player's pulse. During rests the band holds the last tempo. A
+lookahead scheduler places drums and bass on the Web Audio clock; bass picks
+up chord changes on the next scheduled beat. The microphone is never connected
+to the speakers.
 
 The MVP assumes one instrument and 4/4. Complex voicings, very legato playing,
 room noise, and busy subdivisions can confuse the detector. Keep the tab
