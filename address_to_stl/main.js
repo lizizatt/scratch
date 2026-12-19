@@ -86,14 +86,9 @@ $('search-form').addEventListener('submit', async (event) => {
 function updateSettings() {
   const width = Number($('radius').value) * 2;
   $('area-value').textContent = `${width} × ${width} m`;
-  $('vscale-value').textContent = `${Number($('vscale').value).toFixed(1)}×`;
   boundary.setBounds(areaBounds());
 }
-['radius', 'vscale', 'resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', () => { updateSettings(); changed(); }));
-$('reset-settings').addEventListener('click', () => {
-  $('radius').value = 150; $('vscale').value = 1.5; $('resolution').value = 2; $('size').value = 120; $('vegetation').checked = false;
-  updateSettings(); changed();
-});
+['radius', 'resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', () => { updateSettings(); changed(); }));
 
 function initViewer() {
   const element = $('viewer');
@@ -169,7 +164,7 @@ initViewer();
 
 $('generate').addEventListener('click', async () => {
   if (working) return;
-  const options = { lat: selected.lat, lon: selected.lon, radius:Number($('radius').value), res:Number($('resolution').value), size:Number($('size').value), vscale:Number($('vscale').value), vegetation:$('vegetation').checked };
+  const options = { lat: selected.lat, lon: selected.lon, radius:Number($('radius').value), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
   if (options.radius * 2 / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail for an area this wide.'; $('error').hidden=false; return; }
   working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';

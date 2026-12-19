@@ -16,7 +16,7 @@ bash setup.sh
 
 Open <http://localhost:8080>. Search for a place, click a search result, or click
 the map / drag its pin. The outlined square is the selected footprint. Choose
-area, surface detail, print width, height exaggeration, and whether to keep trees.
+area, surface detail, print width, and whether to keep trees.
 Generate the model, orbit the 3D preview, and download the same binary STL mesh.
 Right-drag pans, scrolling zooms, and Reset view restores the camera.
 
