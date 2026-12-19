@@ -133,8 +133,10 @@ function updateSettings() {
   const dimensions = footprintSize(), span = Math.max(...dimensions);
   $('area-value').textContent = `${dimensions.map(Math.round).join(' × ')} m`;
   const detail = $('resolution');
-  [...detail.options].forEach((option) => { option.disabled = span > Number(option.value) * 400 + 2; });
-  if (span > Number(detail.value) * 400 + 2) {
+  // API tolerance covers projection differences, not extra selectable map area.
+  // Reserve it here; only ignore floating-point noise at exact size boundaries.
+  [...detail.options].forEach((option) => { option.disabled = span > Number(option.value) * 400 + 1e-6; });
+  if (span > Number(detail.value) * 400 + 1e-6) {
     const valid = [...detail.options].find((option) => !option.disabled);
     if (valid) detail.value = valid.value;
   }
@@ -226,8 +228,8 @@ $('generate').addEventListener('click', async () => {
   const dimensions = footprintSize();
   const options = { lat: selected.lat, lon: selected.lon, footprint: footprint.map(([lat, lon]) => [lon, lat]), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
-  if (Math.max(...dimensions) > 4002) { $('error').textContent='Keep the footprint within 4 km across.'; $('error').hidden=false; return; }
-  if (Math.max(...dimensions) > 400 * options.res + 2) { $('error').textContent='Choose coarser detail or a smaller area.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) > 4000 + 1e-6) { $('error').textContent='Keep the footprint within 4 km across.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) > 400 * options.res + 1e-6) { $('error').textContent='Choose coarser detail or a smaller area.'; $('error').hidden=false; return; }
   working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
   const version = selectionVersion;
   const name = selected.name;
