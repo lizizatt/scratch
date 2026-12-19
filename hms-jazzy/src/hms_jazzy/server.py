@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from .autopilot import RLHeadingHold, load_weights
 from .config import SimulationConfig
 from .controllers import Controller, GoToWaypoint, HeadingHold, Waypoint
 from .navigation import ThrusterCommand
@@ -31,6 +32,7 @@ class HeadingMessage(Message):
     type: Literal["heading"]
     heading_deg: float = Field(ge=0, le=360)
     throttle: float = Field(ge=-1, le=1)
+    controller: Literal["pd", "rl"] = "pd"
 
 
 class WaypointMessage(Message):
@@ -107,7 +109,12 @@ class HelmSession:
             self.command = ThrusterCommand(message.port, message.starboard)
             self.last_heartbeat, self.watchdog = now, False
         elif isinstance(message, HeadingMessage):
-            self.controller = HeadingHold(message.heading_deg, message.throttle)
+            if message.controller == "rl":
+                self.controller = RLHeadingHold(
+                    message.heading_deg, message.throttle, load_weights()
+                )
+            else:
+                self.controller = HeadingHold(message.heading_deg, message.throttle)
             self.target_heading_deg = message.heading_deg % 360
             self.throttle = message.throttle
             self.last_heartbeat, self.watchdog = now, False
@@ -167,18 +174,24 @@ class HelmSession:
                 self.sim.step(self.command)
 
     def snapshot(self) -> dict:
+        mode = "manual"
         waypoint = None
         if isinstance(self.controller, GoToWaypoint):
+            mode = "waypoint"
             waypoint = {
                 **asdict(self.controller.target),
                 "distance_m": self.controller.target.distance(self.sim.navigation),
                 "status": "arrived" if self.controller.arrived else "navigating",
             }
+        elif isinstance(self.controller, RLHeadingHold):
+            mode = "rl_heading"
+        elif isinstance(self.controller, HeadingHold):
+            mode = "heading"
         return {
             "type": "state", "time_s": self.sim.time_s, "paused": self.paused,
             "revision": self.revision,
             "water": self.sim.water.snapshot(),
-            "mode": "waypoint" if waypoint else "heading" if self.controller else "manual",
+            "mode": mode,
             "waypoint": waypoint,
             "navigation": asdict(self.sim.navigation), "truth": asdict(self.sim.truth),
             "command": asdict(self.command),

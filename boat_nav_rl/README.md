@@ -28,6 +28,38 @@ Open pages **via the server** (not `file://`):
 
 GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 
+## HMS Jazzy helm policy
+
+The [HMS Jazzy browser helm](../hms-jazzy/README.md#driving) runs a small
+heading controller trained on its own 6-DOF wave simulator. This is separate from
+the PPO route policy above: the values consumed by the helm are differential
+thrust commands, not the planar simulator's desired heading/speed.
+
+From the repository root, after installing HMS Jazzy in its virtual environment:
+
+```sh
+hms-jazzy/.venv/bin/python boat_nav_rl/scripts/train_helm.py
+hms-jazzy/.venv/bin/python boat_nav_rl/scripts/train_helm.py --eval-only
+```
+
+Training uses CPU cross-entropy policy search: sample candidate steering and yaw
+damping weights, roll out all candidates in the same seeded wave conditions, and
+update the search distribution toward high-return candidates. The reward favors
+acquiring and holding the requested heading with less differential thrust. The
+first command writes the bundled JSON weights and evaluates them; the second
+only evaluates. Evaluation compares against the original PD heading hold on
+eight separate seeded wave trials, using identical targets, throttle settings and
+sensor noise for each controller.
+
+| Controller | Mean absolute heading error | Error in second half | Mean squared differential effort |
+|---|---:|---:|---:|
+| Original PD | 18.36° | 3.07° | 0.118 |
+| Bundled RL policy | 13.39° | 0.30° | 0.201 |
+
+In these trials the learned policy tracked more closely at the cost of more
+differential thrust. This benchmark covers simulated heading hold, not real-world
+handling or other board configurations.
+
 ---
 
 ## System overview

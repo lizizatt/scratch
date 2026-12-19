@@ -283,15 +283,17 @@ class TestBoatNavEnv(unittest.TestCase):
         self.assertGreater(W_HOLD_SPEED, 0.0)
 
     def test_cross_track_penalizes_lateral_offset(self):
-        from rewards import apply_reward_overrides
+        from rewards import RewardConfig
         from train import BoatNavEnv
 
-        apply_reward_overrides({"cross_track": 1.0, "cross_track_scale_m": 100.0})
         env = BoatNavEnv(
             mode="navigate",
             training_randomize=False,
             goal_hold_sec=5,
             current_enabled=False,
+            reward_config=RewardConfig(
+                w_cross_track=1.0, cross_track_scale_m=100.0, w_goal_progress=0.0,
+            ),
         )
         env.reset(seed=4)
         env.goal_x = 0.0
@@ -300,17 +302,14 @@ class TestBoatNavEnv(unittest.TestCase):
         env.leg_start_y = 0.0
         env.own.x_m = 0.0
         env.own.y_m = 100.0
-        env.prev_goal_range = 400.0
         env.own.speed_mps = 4.0
         _, reward_on_track, _, _, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
 
         env.own.x_m = 100.0
         env.own.y_m = 100.0
-        env.prev_goal_range = P.goal_range(env.own, env.goal_x, env.goal_y) + 5.0
         _, reward_offset, _, _, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
 
         self.assertGreater(reward_on_track, reward_offset)
-        apply_reward_overrides({"cross_track": 0.0})
 
     def test_approach_zone_favors_slowing_down(self):
         from train import APPROACH_SLOW_RANGE_M, BoatNavEnv
