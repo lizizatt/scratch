@@ -5,5 +5,5 @@
   "type": "module",
   "scripts": {"build": "vite build", "dev": "vite --host 0.0.0.0"},
   "dependencies": {"leaflet": "1.9.4", "three": "0.180.0"},
-  "devDependencies": {"vite": "6.4.1"}
+  "devDependencies": {"vite": "6.4.6"}
 }

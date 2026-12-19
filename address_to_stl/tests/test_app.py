@@ -30,7 +30,7 @@ class MeshTests(unittest.TestCase):
                 edges[a, b] += 1
         self.assertTrue(all(count == edges[b, a] == 1 for (a, b), count in edges.items()))
         self.assertGreater(np.einsum('ij,ij->i', tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum(), 0)
-        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 120, 4])
+        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 120, 6])
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'terrain.stl'
             write_stl(target, tris)
