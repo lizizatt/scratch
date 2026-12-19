@@ -113,7 +113,6 @@ function initViewer() {
   const resize = () => {
     const { width, height } = element.getBoundingClientRect();
     camera.aspect = width / height; camera.updateProjectionMatrix(); renderer.setSize(width, height);
-    if (mesh) resetCamera();
   };
   new ResizeObserver(resize).observe(element); resize();
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
