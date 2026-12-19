@@ -265,6 +265,21 @@ test("locks promptly and holds phase across 70–160 BPM", () => {
   }
 });
 
+test("holds a locked 120 BPM pulse when every other strum is accented", () => {
+  const { band, played, run } = simulateBand();
+  const straight = pulse(120, 0.32, 8);
+  run(straight.at(-1)[0] + 0.02, straight);
+  assertTempo(band, 120);
+
+  const alternating = pulse(120, straight.at(-1)[0] + 0.5, 17)
+    .map(([time, level], i) => [time, i % 2 ? 0.052 : level]);
+  for (const attack of alternating) {
+    run(attack[0] + 0.02, [attack]);
+    assertTempo(band, 120);
+  }
+  assertPhase(played, alternating, 0.045);
+});
+
 test("weighs strum accents by peak energy rather than the first sampled frame", () => {
   const { band, played, run } = simulateBand();
   const beats = pulse(70, 0.32, 8);

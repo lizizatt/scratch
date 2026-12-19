@@ -344,6 +344,8 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
       const start = last - 4 * period;
       const beats = Array(5).fill(null);
       let offbeatStrength = 0;
+      let lockedBeatMisses = 0;
+      const halfTempo = referenceBeat !== undefined && Math.abs(tempoDistance + 1) < 0.12;
       for (const attack of attacks) {
         if (attack.time < start - tolerance) continue;
         const position = (attack.time - start) / period;
@@ -357,6 +359,10 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
           }
         } else if (position > 0 && position < beats.length - 1) {
           offbeatStrength += strength ** 6;
+          const referencePosition = (attack.time - referenceBeat) / referencePeriod;
+          if (halfTempo && Math.abs(referencePosition - Math.round(referencePosition)) <= 0.15) {
+            lockedBeatMisses++;
+          }
         }
       }
       const hits = beats.filter(Boolean);
@@ -367,7 +373,7 @@ export function estimatePulse(attacks, referenceBpm, referenceBeat) {
       const gapCost = Math.max(...gaps.map((gap) => Math.abs(gap / period - 1))) * 0.65;
       const missing = attacks[0].time <= start + tolerance ? 5 - hits.length : 0;
       const beatScore = hits.reduce((total, hit) => total + hit.weight, 0) / hits.length;
-      const subdivisionCost = offbeatStrength * 0.42 / hits.length;
+      const subdivisionCost = (offbeatStrength * 0.42 + lockedBeatMisses * 0.55) / hits.length;
       const accentCost = Math.max(0, -tempoDistance) * (1 - Math.min(...hits.map((hit) => hit.strength))) * 0.24;
       const phase = referenceBeat === undefined ? 0 : (hits.at(-1).time - referenceBeat) / referencePeriod;
       const phaseCost = Math.abs(phase - Math.round(phase)) * Math.max(0, 1 - 2 * Math.abs(tempoDistance)) * 0.32;
