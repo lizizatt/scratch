@@ -15,7 +15,7 @@ from pyproj import Geod, Transformer
 from shapely.geometry import Polygon, box, mapping
 
 import web
-from address_to_stl import build_dsm, clipped_heightfield_solid, footprint_polygon, generate_model, heightfield_solid, main, project_candidates, square_crs, write_stl
+from address_to_stl import build_dsm, clipped_heightfield_solid, footprint_polygon, generate_model, heightfield_solid, main, project_candidates, square_crs, supported_returns, write_stl
 
 
 def geographic_footprint(offsets, lat=37, lon=-122):
@@ -25,6 +25,19 @@ def geographic_footprint(offsets, lat=37, lon=-122):
 
 
 class MeshTests(unittest.TestCase):
+    def test_isolated_noise_is_removed_without_flattening_roofs_or_sparse_returns(self):
+        x, y = np.meshgrid(np.arange(30.), np.arange(30.))
+        terrain = np.column_stack([x.ravel(), y.ravel(), (x * .1).ravel()])
+        rx, ry = np.meshgrid(np.arange(3.), np.arange(3.))
+        roof = np.column_stack([rx.ravel(), ry.ravel(), np.full(9, 150.)])
+        noisy = np.array([[10., 10., 450.], [10., 10., -200.]])
+        cloud = np.concatenate([terrain, roof, noisy])
+        mask = supported_returns(*cloud.T, 1)
+        self.assertTrue(mask[:-2].all())
+        self.assertFalse(mask[-2:].any())
+        sparse = np.array([[0., 0., 400.], [200., 200., 0.]])
+        self.assertTrue(supported_returns(*sparse.T, 1).all())
+
     def test_near_boundary_returns_populate_both_boundary_vertices(self):
         x, y = np.meshgrid([0.1, 1., 1.9], [0.1, 1., 1.9])
         z = x + y

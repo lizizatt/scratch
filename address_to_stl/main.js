@@ -268,7 +268,7 @@ $('generate').addEventListener('click', async () => {
     $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
     $('source').hidden=false;
     if (result.project) {
-      const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(' · 2 mm base'));
+      const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(` · 2 mm base${result.outlier_points ? ` · ${result.outlier_points.toLocaleString()} isolated returns removed` : ''}`));
     } else { $('source').textContent='2 mm base · No measured terrain'; }
   } catch(error) { $('error').textContent=error.message; $('error').hidden=false; }
   finally { working=false; $('generate').disabled=false; $('generate').textContent='Generate'; $('progress').hidden=true; }

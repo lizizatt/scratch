@@ -16,6 +16,7 @@ import requests
 import shapely
 from pyproj import CRS, Transformer
 from scipy import ndimage
+from scipy.spatial import cKDTree
 from shapely.geometry import Point, Polygon, box, shape
 
 UA = {"User-Agent": "address-to-stl/2.0"}
@@ -146,7 +147,28 @@ class Ept:
         cls = np.asarray(las.classification)
         m = (x >= bbox[0]) & (x <= bbox[2]) & (y >= bbox[1]) & (y <= bbox[3])
         m &= ~np.isin(cls, list(NOISE | (set() if keep_veg else VEG)))
+        m &= ~np.asarray(las.withheld).astype(bool)
         return x[m], y[m], z[m]
+
+
+def supported_returns(x, y, z, res):
+    """Conservatively reject isolated 3D noise without flattening supported roofs.
+
+    Use eight-neighbor mean distances and a generous density-relative cutoff.
+    Small/sparse selections are retained. Query in batches to bound temporary
+    memory even for Fine jobs with millions of returns.
+    """
+    if len(x) < 9:
+        return np.ones(len(x), dtype=bool)
+    cloud = np.column_stack([x, y, z])
+    tree = cKDTree(cloud)
+    distances = np.empty(len(cloud))
+    for start in range(0, len(cloud), 50_000):
+        stop = start + 50_000
+        near, _ = tree.query(cloud[start:stop], k=9, workers=2)
+        distances[start:stop] = near[:, 1:].mean(axis=1)
+    threshold = max(3 * res, 6 * np.percentile(distances, 90), 1)
+    return distances <= threshold
 
 
 def build_dsm(x, y, z, x0, y0, nx, ny, res, *, with_coverage=False, coverage_mask=None):
@@ -256,7 +278,7 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
     dx, dy = xs[1] - xs[0], ys[1] - ys[0]
     coverage_mask = shapely.intersects_xy(polygon, *np.meshgrid(xs, ys))
     h = np.zeros((ny, nx))
-    filled_fraction, points, attempted, failed_tiles = 1.0, 0, 0, 0
+    filled_fraction, points, attempted, failed_tiles, outlier_points = 1.0, 0, 0, 0, 0
     project, last_error = None, None
     local = square_crs(lat, lon)
     for candidate in project_candidates(lat, lon, radius, footprint)[:3]:
@@ -295,6 +317,10 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
             if not len(x):
                 progress("No usable returns in this survey; trying another…")
                 continue
+            progress("Filtering isolated lidar returns…")
+            supported = supported_returns(x, y, z, res)
+            outlier_points = int((~supported).sum())
+            x, y, z = x[supported], y[supported], z[supported]
             progress(f"Building surface from {len(x):,} points…")
             h, filled_fraction = build_dsm(x, y, z, x0, y0, nx, ny, (dx, dy), with_coverage=True, coverage_mask=coverage_mask)
             h = h - h.min()
@@ -317,6 +343,7 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
                   "radius": radius, "resolution": res, "size": size,
                   "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
                   "filled_fraction": filled_fraction, "failed_tiles": failed_tiles,
+                  "outlier_points": outlier_points,
                   "north_axis": "+Y", "footprint": footprint}
 
 

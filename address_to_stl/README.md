@@ -60,6 +60,10 @@ the previous model.
   Large regions trade small buildings/trees for terrain coverage. At a 120 mm
   print size, a 4 km region's 10 m cells are 0.3 mm wide on the print. A 1 m grid
   over the same region would have 16 million cells, beyond the current budget.
+- Withheld/classified noise points are excluded. A conservative eight-neighbor
+  3D filter rejects isolated returns far from other data; removed counts appear
+  by the source link. Supported roofs/trees and sparse selections are retained,
+  but very isolated real features can be removed and clustered noise can remain.
 - Model files live in `.data/` (ignored by git), not in the frontend build. Set
   `STL_DATA_DIR` to a durable writable directory if needed. Keep the latest 24
   results; older download URLs expire. Do not place private files in this directory.
