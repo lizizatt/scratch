@@ -14,7 +14,7 @@ import requests
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from address_to_stl import generate_model, get, write_stl
+from address_to_stl import footprint_polygon, generate_model, get, write_stl
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("STL_DATA_DIR", ROOT / ".data"))
@@ -129,7 +129,18 @@ def create_model():
         if not isinstance(data.get("vegetation", False), bool):
             raise ValueError("vegetation must be true or false.")
         options["keep_veg"] = data.get("vegetation", False)
-        if 2 * options["radius"] / options["res"] > 400:
+        if "footprint" in data:
+            options["footprint"] = data["footprint"]
+            if options["footprint"] is None:
+                raise ValueError("Choose exactly four footprint corners.")
+        polygon = footprint_polygon(options["lat"], options["lon"], options["radius"], options.get("footprint"))
+        x0, y0, x1, y1 = polygon.bounds
+        extent = max(x1 - x0, y1 - y0)
+        if extent > 801 or max(abs(value) for value in polygon.bounds) > 801:
+            raise ValueError("Keep the footprint within 800 m across and near the center pin.")
+        # Map corners use a local meter approximation; allow sub-meter projection
+        # differences at the 800 m limit while retaining a hard 400-cell grid.
+        if extent > 400 * options["res"] + (1 if options.get("footprint") is not None else 0):
             raise ValueError("Choose a coarser detail level for this area (maximum 400 cells per side).")
     except ValueError as error:
         return jsonify(error=str(error)), 400

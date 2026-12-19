@@ -10,11 +10,18 @@ from unittest.mock import patch
 
 import numpy as np
 import requests
+import shapely
 from pyproj import Geod, Transformer
-from shapely.geometry import box, mapping
+from shapely.geometry import Polygon, box, mapping
 
 import web
-from address_to_stl import build_dsm, generate_model, heightfield_solid, main, project_candidates, write_stl
+from address_to_stl import build_dsm, clipped_heightfield_solid, footprint_polygon, generate_model, heightfield_solid, main, project_candidates, square_crs, write_stl
+
+
+def geographic_footprint(offsets, lat=37, lon=-122):
+    x, y = np.asarray(offsets).T
+    lng, latitude = Transformer.from_crs(square_crs(lat, lon), 4326, always_xy=True).transform(x, y)
+    return np.column_stack([lng, latitude]).tolist()
 
 
 class MeshTests(unittest.TestCase):
@@ -75,6 +82,64 @@ class MeshTests(unittest.TestCase):
         self.assertEqual(vertices[np.isclose(vertices[:, 1], 120), 2].max(), 38)
         self.assertEqual(info['north_axis'], '+Y')
         self.assertEqual(info['filled_fraction'], 0)
+
+
+class FootprintTests(unittest.TestCase):
+    def test_angled_and_concave_shapes_are_closed_outward_without_extra_base(self):
+        shapes = [
+            [(0, 0), (100, 0), (80, 70), (20, 100)],
+            [(0, 0), (100, 0), (25, 25), (0, 100)],
+            [(0, 100), (25, 25), (100, 0), (0, 0)],
+            [(0, 0), (100, 1), (99, 2), (1, 1)],
+        ]
+        for corners in shapes:
+            with self.subTest(corners=corners):
+                polygon = Polygon(corners)
+                x0, y0, x1, y1 = polygon.bounds
+                xs, ys = np.linspace(x0, x1, 13), np.linspace(y0, y1, 11)
+                X, Y = np.meshgrid(xs, ys)
+                h = 1 + (X - x0) * .01 + (Y - y0) * .02
+                tris = clipped_heightfield_solid(h, polygon, xs, ys, 1)
+                edges = Counter()
+                for tri in tris:
+                    for i in range(3):
+                        edges[tuple(tri[i]), tuple(tri[(i + 1) % 3])] += 1
+                self.assertTrue(all(count == edges[b, a] == 1 for (a, b), count in edges.items()))
+                volume = np.einsum('ij,ij->i', tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum() / 6
+                expected = polygon.area * (3 + (polygon.centroid.x - x0) * .01 + (polygon.centroid.y - y0) * .02)
+                self.assertAlmostEqual(volume, expected, places=4)
+                top = tris[(tris[:, :, 2] > 0).all(axis=1)]
+                outline = shapely.union_all(shapely.polygons(top[:, :, :2] + [x0, y0]))
+                self.assertLess(outline.symmetric_difference(polygon).area, 1e-4)
+
+    @patch('address_to_stl.project_candidates', return_value=['survey'])
+    @patch('address_to_stl.Ept')
+    def test_generation_uses_only_returns_in_the_shape_and_preserves_north(self, ept, _projects):
+        footprint = geographic_footprint([(-25, -25), (25, -25), (0, 0), (-25, 25)])
+        xy = np.array([[-20., -20.], [-20., 20.], [10., -20.], [20., 20.]])
+        x, y = Transformer.from_crs(square_crs(37, -122), 3857, always_xy=True).transform(*xy.T)
+        survey = ept.return_value
+        survey.crs, survey.unit = 3857, 1
+        survey.nodes.return_value = ['tile']
+        survey.points.return_value = (x, y, np.array([10., 20., 15., 999.]))
+        tris, info = generate_model(37, -122, res=4, footprint=footprint, progress=lambda _: None)
+        self.assertEqual(info['points'], 3)
+        self.assertEqual(info['north_axis'], '+Y')
+        self.assertEqual(info['footprint'], footprint)
+        self.assertAlmostEqual(info['relief_m'], 10)
+        self.assertAlmostEqual(info['width_mm'], 120, places=6)
+        self.assertAlmostEqual(info['depth_mm'], 120, places=6)
+        north = tris[:, :, 1] > 100
+        south = tris[:, :, 1] < 10
+        self.assertGreater(tris[:, :, 2][north].max(), tris[:, :, 2][south].max())
+
+    @patch('address_to_stl.project_candidates', return_value=[])
+    def test_empty_shape_still_exports_its_exact_outline_as_a_flat_base(self, _projects):
+        footprint = geographic_footprint([(-25, -10), (25, -10), (10, 10), (-10, 10)])
+        tris, info = generate_model(37, -122, res=4, footprint=footprint, progress=lambda _: None)
+        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 48, 2], atol=1e-6)
+        self.assertEqual(info['points'], 0)
+        self.assertEqual(info['filled_fraction'], 1)
 
 
 class CoverageTests(unittest.TestCase):
@@ -188,6 +253,24 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f'/api/models/{job_id}/model.stl').status_code, 409)
         self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 202)
         self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 429)
+
+    def test_rejects_invalid_shapes_and_excessive_footprints_before_queuing(self):
+        footprint = geographic_footprint([(-100, -100), (100, -100), (100, 100), (-100, 100)], self.options['lat'], self.options['lon'])
+        invalid = [None, [], footprint[:3], footprint + [footprint[0]], [footprint[0]] * 4,
+                   [footprint[i] for i in (0, 2, 1, 3)], [[True, 37]] * 4,
+                   [[float('nan'), 37]] * 4, [[-130, 37]] * 4,
+                   geographic_footprint([(-500, -100), (500, -100), (500, 100), (-500, 100)], self.options['lat'], self.options['lon'])]
+        for corners in invalid:
+            with self.subTest(corners=corners):
+                response = self.client.post('/api/models', json=self.options | {'footprint': corners, 'res': 4})
+                self.assertEqual(response.status_code, 400, response.json)
+        self.submit.assert_not_called()
+
+    def test_valid_max_size_shape_is_forwarded_to_the_generator(self):
+        footprint = geographic_footprint([(-400, -400), (400, -400), (300, 400), (-400, 200)], self.options['lat'], self.options['lon'])
+        response = self.client.post('/api/models', json=self.options | {'footprint': footprint})
+        self.assertEqual(response.status_code, 202, response.json)
+        self.assertEqual(self.submit.call_args.args[2]['footprint'], footprint)
 
     def test_restart_restores_results_and_keeps_disk_retention_bounded(self):
         for index in range(26):

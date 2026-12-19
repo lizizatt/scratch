@@ -21,7 +21,7 @@
         <button id="search-button" type="submit">Find</button>
       </form>
       <div id="search-results" class="search-results" aria-live="polite"></div>
-      <div id="map" aria-label="Click or drag the pin to move the square; drag its corners to resize" title="Drag corners to resize · Drag pin to move"></div>
+      <div id="map" aria-label="Drag corners to reshape; drag the center pin to move the entire shape" title="Drag corners to reshape · Drag pin to move"></div>
       <div class="map-caption"><span id="place-name">Oakland City Hall</span><span id="coordinates">37.8052, −122.2726</span></div>
       <div class="quick-places" aria-label="Example places">
         <button type="button" data-place="oakland">Oakland</button>
@@ -30,11 +30,11 @@
         <button type="button" data-place="griffith">Griffith</button>
       </div>
       <div class="settings">
-        <div class="range-label"><label for="radius">Area width</label><output id="area-value" for="radius">300 × 300 m</output></div>
+        <div class="range-label"><label for="radius">Area size</label><output id="area-value" for="radius">300 × 300 m</output></div>
         <input id="radius" type="range" min="25" max="400" step="1" value="150" />
         <div class="field-row">
           <label for="resolution">Detail<select id="resolution"><option value="1">1 m · Fine</option><option value="2" selected>2 m · Balanced</option><option value="4">4 m · Quick</option></select></label>
-          <label for="size">Print width<select id="size"><option value="80">80 mm</option><option value="120" selected>120 mm</option><option value="180">180 mm</option><option value="240">240 mm</option></select></label>
+          <label for="size">Print size<select id="size"><option value="80">80 mm</option><option value="120" selected>120 mm</option><option value="180">180 mm</option><option value="240">240 mm</option></select></label>
         </div>
         <div class="settings-bottom"><label class="checkbox-label"><input type="checkbox" id="vegetation" />Trees & vegetation</label></div>
         <button type="button" id="generate" class="primary">Generate</button>

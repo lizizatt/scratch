@@ -13,9 +13,10 @@ from functools import lru_cache
 import laspy
 import numpy as np
 import requests
+import shapely
 from pyproj import CRS, Transformer
 from scipy import ndimage
-from shapely.geometry import Point, box, shape
+from shapely.geometry import Point, Polygon, box, shape
 
 UA = {"User-Agent": "address-to-stl/2.0"}
 BOUNDARIES = "https://usgs.entwine.io/boundaries/resources.geojson"
@@ -47,9 +48,30 @@ def square_crs(lat, lon):
     return CRS.from_proj4(f"+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m")
 
 
-def project_candidates(lat, lon, radius=0):
+def footprint_polygon(lat, lon, radius, footprint=None):
+    """Validate four [longitude, latitude] corners and project them to local meters."""
+    if footprint is None:
+        return box(-radius, -radius, radius, radius)
+    if not isinstance(footprint, (list, tuple)) or len(footprint) != 4:
+        raise ValueError("Choose exactly four footprint corners.")
+    for point in footprint:
+        if not isinstance(point, (list, tuple)) or len(point) != 2 or any(
+            isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) for value in point
+        ) or not (-125 <= point[0] <= -66 and 24 <= point[1] <= 50):
+            raise ValueError("Footprint corners must be longitude/latitude pairs within the contiguous US.")
+    lon_values, lat_values = np.asarray(footprint).T
+    x, y = Transformer.from_crs(4326, square_crs(lat, lon), always_xy=True).transform(lon_values, lat_values)
+    polygon = Polygon(np.column_stack([x, y]))
+    if not polygon.is_valid or polygon.area < 1:
+        raise ValueError("Move the corners to form a non-crossing shape with some area.")
+    return polygon
+
+
+def project_candidates(lat, lon, radius=0, footprint=None):
     """Prefer recent, dense surveys intersecting any part of the footprint."""
-    if radius:
+    if footprint is not None:
+        area = Polygon(footprint)
+    elif radius:
         bounds = Transformer.from_crs(square_crs(lat, lon), 4326, always_xy=True).transform_bounds(-radius, -radius, radius, radius)
         area = box(*bounds)
     else:
@@ -127,15 +149,17 @@ class Ept:
         return x[m], y[m], z[m]
 
 
-def build_dsm(x, y, z, x0, y0, nx, ny, res, *, with_coverage=False):
+def build_dsm(x, y, z, x0, y0, nx, ny, res, *, with_coverage=False, coverage_mask=None):
     # Heights are mesh vertices, not lower-left cell corners: boundary vertices
     # collect nearby returns rather than needing a return exactly on the edge.
-    ix = np.clip(np.floor((x - x0) / res + 0.5).astype(int), 0, nx - 1)
-    iy = np.clip(np.floor((y - y0) / res + 0.5).astype(int), 0, ny - 1)
+    dx, dy = np.broadcast_to(res, (2,))
+    ix = np.clip(np.floor((x - x0) / dx + 0.5).astype(int), 0, nx - 1)
+    iy = np.clip(np.floor((y - y0) / dy + 0.5).astype(int), 0, ny - 1)
     grid = np.full((ny, nx), -np.inf)
     np.maximum.at(grid, (iy, ix), z)
     empty = ~np.isfinite(grid)
-    filled_fraction = float(empty.mean())
+    measured = empty if coverage_mask is None else empty[coverage_mask]
+    filled_fraction = float(measured.mean()) if measured.size else 1.0
     if empty.all():
         grid.fill(0)  # Honest empty result: a flat printable base, not invented terrain.
     elif empty.any():  # fill holes (water, shadows, removed trees) from nearest cell
@@ -177,24 +201,64 @@ def heightfield_solid(h, cell, base):
     return np.concatenate(tris)
 
 
+def clipped_heightfield_solid(h, polygon, xs, ys, scale, base=2):
+    """Clip grid triangles to the exact footprint, then close its sides and bottom."""
+    X, Y = np.meshgrid(xs, ys)
+    grid = np.stack([X, Y], -1)
+    a, b, c, d = grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]
+    cells = np.concatenate([np.stack([a, b, c], 2).reshape(-1, 3, 2), np.stack([a, c, d], 2).reshape(-1, 3, 2)])
+    triangles = shapely.polygons(cells)
+    inside = shapely.covers(polygon, triangles)
+    boundary = ~inside & shapely.intersects(polygon, triangles)
+    clipped = shapely.get_parts(shapely.intersection(triangles[boundary], polygon))
+    parts = shapely.get_parts(shapely.constrained_delaunay_triangles(clipped))
+    edge_triangles = shapely.get_coordinates(parts).reshape(-1, 4, 2)[:, :3]
+    xy = np.concatenate([cells[inside], edge_triangles])
+    # Weld shared intersections before interpolation so every edge is identical.
+    xy, indices = np.unique(np.round(xy.reshape(-1, 2), 7), axis=0, return_inverse=True)
+    indices = indices.reshape(-1, 3)
+    sample = ndimage.map_coordinates(h, [(xy[:, 1] - ys[0]) / (ys[1] - ys[0]), (xy[:, 0] - xs[0]) / (xs[1] - xs[0])], order=1, mode='nearest')
+    vertices = np.column_stack([(xy - [xs[0], ys[0]]) * scale, sample + base])
+    top = vertices[indices]
+    clockwise = np.cross(top[:, 1] - top[:, 0], top[:, 2] - top[:, 0])[:, 2] < 0
+    indices[clockwise] = indices[clockwise, ::-1]
+    top = vertices[indices]
+    edges = np.concatenate([indices[:, [0, 1]], indices[:, [1, 2]], indices[:, [2, 0]]])
+    _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
+    edge = vertices[edges[first[counts == 1]]]
+    low = edge.copy()
+    low[:, :, 2] = 0
+    walls = [np.stack([edge[:, 0], low[:, 0], low[:, 1]], 1), np.stack([edge[:, 0], low[:, 1], edge[:, 1]], 1)]
+    bottom = top[:, ::-1].copy()
+    bottom[:, :, 2] = 0
+    return np.concatenate([top, bottom, *walls])
+
+
 def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
-                   keep_veg=False, progress=print, max_nodes=None):
+                   keep_veg=False, progress=print, max_nodes=None, footprint=None):
     """Use available lidar, estimate gaps, and label a flat base if none is found."""
     progress("Finding USGS lidar coverage…")
     # Include both boundaries so the exported model is exactly `size` mm wide.
-    n = max(2, int(np.ceil(2 * radius / res)) + 1)
-    step = 2 * radius / (n - 1)
-    h = np.zeros((n, n))
+    polygon = footprint_polygon(lat, lon, radius, footprint)
+    x0, y0, x1, y1 = polygon.bounds
+    width, depth = x1 - x0, y1 - y0
+    nx, ny = (max(2, int(np.ceil(span / res)) + 1) for span in (width, depth))
+    if footprint is not None:
+        nx, ny = min(nx, 401), min(ny, 401)
+    xs, ys = np.linspace(x0, x1, nx), np.linspace(y0, y1, ny)
+    dx, dy = xs[1] - xs[0], ys[1] - ys[0]
+    coverage_mask = shapely.intersects_xy(polygon, *np.meshgrid(xs, ys))
+    h = np.zeros((ny, nx))
     filled_fraction, points, attempted, failed_tiles = 1.0, 0, 0, 0
     project, last_error = None, None
     local = square_crs(lat, lon)
-    for candidate in project_candidates(lat, lon, radius)[:3]:
+    for candidate in project_candidates(lat, lon, radius, footprint)[:3]:
         remaining = None if max_nodes is None else max_nodes - attempted
         if remaining is not None and remaining <= 0:
             break
         try:
             ept = Ept(candidate)
-            bbox = Transformer.from_crs(local, ept.crs, always_xy=True).transform_bounds(-radius, -radius, radius, radius)
+            bbox = Transformer.from_crs(local, ept.crs, always_xy=True).transform_bounds(x0, y0, x1, y1)
             keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
             attempted += len(keys)
             if not keys:
@@ -219,13 +283,13 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
                 continue
             x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
             x, y = Transformer.from_crs(ept.crs, local, always_xy=True).transform(x, y)
-            keep = (np.abs(x) <= radius + 1e-5) & (np.abs(y) <= radius + 1e-5) & np.isfinite(z)
+            keep = shapely.intersects_xy(polygon.buffer(1e-5), x, y) & np.isfinite(z)
             x, y, z = x[keep], y[keep], z[keep] * ept.unit
             if not len(x):
                 progress("No usable returns in this survey; trying another…")
                 continue
             progress(f"Building surface from {len(x):,} points…")
-            h, filled_fraction = build_dsm(x, y, z, -radius, -radius, n, n, step, with_coverage=True)
+            h, filled_fraction = build_dsm(x, y, z, x0, y0, nx, ny, (dx, dy), with_coverage=True, coverage_mask=coverage_mask)
             h = h - h.min()
             project, points = candidate, len(x)
             break
@@ -235,15 +299,18 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
         if last_error is not None:
             raise ValueError("Lidar service unavailable. Try again in a moment.") from last_error
         progress("No usable lidar found; creating a flat base…")
-    scale = size / (2 * radius)
-    tris = heightfield_solid(h * vscale * scale, step * scale, 2.0)
-    return tris, {"points": points, "triangles": len(tris), "width_mm": size,
-                  "height_mm": float(h.max() * vscale * scale + 2),
+    scale = size / max(width, depth)
+    if footprint is None:
+        tris = heightfield_solid(h * vscale * scale, dx * scale, 2.0)
+    else:
+        tris = clipped_heightfield_solid(h * vscale * scale, polygon, xs, ys, scale)
+    return tris, {"points": points, "triangles": len(tris), "width_mm": width * scale, "depth_mm": depth * scale,
+                  "height_mm": float(tris[:, :, 2].max()),
                   "relief_m": float(h.max()), "project": project,
                   "radius": radius, "resolution": res, "size": size,
                   "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
                   "filled_fraction": filled_fraction, "failed_tiles": failed_tiles,
-                  "north_axis": "+Y"}
+                  "north_axis": "+Y", "footprint": footprint}
 
 
 def main():

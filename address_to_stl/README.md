@@ -15,14 +15,19 @@ bash setup.sh
 ```
 
 Open <http://localhost:8080>. Search for a place, click a search result, or click
-the map / drag its pin. Drag a corner to resize the square around the opposite
-corner (50–800 m wide), or use Area width. The box never rotates. Choose
-area, surface detail, print width, and whether to keep trees.
+the map / drag its pin. The initial footprint is square; drag each corner
+independently to make a convex or concave four-sided shape. Drag the center pin
+to move the whole footprint without changing its shape. Area size scales the
+edited shape uniformly. Crossing edges or collapsed footprints need correcting
+before generation. Choose surface detail, print size, and whether to keep trees.
 Generate the model, orbit the 3D preview, and download the same binary STL mesh.
 Right-drag pans, scrolling zooms, and Reset view restores the camera.
 The STL always uses **+Y north, +X east, +Z up**, regardless of the preview's
 camera angle or the lidar survey's coordinate system. A local meter projection
-keeps the footprint square and its ground width consistent with the map.
+keeps ground distances consistent with the map. The STL follows the exact
+footprint boundary, including angled edges and concave corners, with closed
+sides and a flat bottom. Print size sets the longer east/west or north/south
+dimension; the other dimension keeps its proportions.
 
 The initial mountain is **illustrative, not lidar**, and cannot be downloaded.
 Only a successful USGS generation enables Download STL. If settings change after
@@ -45,6 +50,9 @@ the previous model.
 - One background generation runs at a time; a second may wait in the queue.
 - Area half-width: 25–400 m; resolution: 1–10 m; at most 400 cells per side.
   The page offers 1, 2, or 4 m detail and 80–240 mm prints.
+- Edited footprints can be up to 800 m across. The API accepts four
+  `[longitude, latitude]` pairs as `footprint`; omitting it preserves the
+  center/half-width square API. Validation happens before queueing work.
 - Print width: 50–250 mm; height scale: 0.5–5×; base thickness: 2 mm.
 - Downloads are limited to 256 intersecting EPT nodes per job. A too-large request
   asks for a smaller footprint or coarser detail instead of running indefinitely.

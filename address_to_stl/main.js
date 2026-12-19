@@ -12,6 +12,7 @@ const places = {
   griffith: { lat: 34.1184, lon: -118.3004, name: 'Griffith Observatory' },
 };
 let selected = { ...places.oakland };
+let footprint = squarePositions();
 let selectionVersion = 0;
 let working = false;
 let activeModel = null;
@@ -27,7 +28,7 @@ const pin = L.marker([selected.lat, selected.lon], {
   draggable: true,
   icon: L.divIcon({ html: '<div class="map-pin"></div>', className: '', iconSize: [24, 30], iconAnchor: [12, 27] }),
 }).addTo(map);
-const boundary = L.rectangle(areaBounds(), { color: '#f4c95d', weight: 1.5, fillOpacity: 0.08, interactive: false }).addTo(map);
+const boundary = L.polygon(footprint, { color: '#f4c95d', weight: 1.5, fillOpacity: 0.08, interactive: false }).addTo(map);
 const corners = [];
 let draggedCorner = null;
 function metersPerDegree(lat) {
@@ -36,20 +37,19 @@ function metersPerDegree(lat) {
   return { lat: Math.PI / 180 * 6378137 * (1 - 0.00669437999014) / w ** 3,
     lon: Math.PI / 180 * 6378137 * Math.cos(phi) / w };
 }
-function areaBounds() {
+function squarePositions() {
   const scale = metersPerDegree(selected.lat);
   const dy = Number($('radius').value) / scale.lat;
   const dx = Number($('radius').value) / scale.lon;
-  return [[selected.lat - dy, selected.lon - dx], [selected.lat + dy, selected.lon + dx]];
+  return [[selected.lat - dy, selected.lon - dx], [selected.lat - dy, selected.lon + dx], [selected.lat + dy, selected.lon + dx], [selected.lat + dy, selected.lon - dx]];
 }
-function cornerPositions() {
-  const [[south, west], [north, east]] = areaBounds();
-  return [[south, west], [south, east], [north, east], [north, west]];
+function footprintSize() {
+  const bounds = L.latLngBounds(footprint), scale = metersPerDegree(selected.lat);
+  return [(bounds.getEast() - bounds.getWest()) * scale.lon, (bounds.getNorth() - bounds.getSouth()) * scale.lat];
 }
 function syncBoundary() {
-  boundary.setBounds(areaBounds());
-  const positions = cornerPositions();
-  corners.forEach((corner, index) => { if (corner !== draggedCorner) corner.setLatLng(positions[index]); });
+  boundary.setLatLngs(footprint);
+  corners.forEach((corner, index) => { if (corner !== draggedCorner) corner.setLatLng(footprint[index]); });
 }
 function fitBoundary() { map.fitBounds(boundary.getBounds(), { padding: [24, 24], maxZoom: 17 }); }
 function changed() {
@@ -59,6 +59,8 @@ function changed() {
   }
 }
 function choose(place, pan = true) {
+  const before = metersPerDegree(selected.lat), after = metersPerDegree(place.lat);
+  footprint = footprint.map(([lat, lon]) => [place.lat + (lat - selected.lat) * before.lat / after.lat, place.lon + (lon - selected.lon) * before.lon / after.lon]);
   selected = { ...place };
   pin.setLatLng([place.lat, place.lon]);
   syncBoundary();
@@ -67,34 +69,32 @@ function choose(place, pan = true) {
   $('coordinates').textContent = `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`;
   changed();
 }
-const cornerDirections = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const cornerNames = ['southwest', 'southeast', 'northeast', 'northwest'];
-cornerDirections.forEach(([sx, sy], index) => {
-  const corner = L.marker(cornerPositions()[index], {
+cornerNames.forEach((name, index) => {
+  const corner = L.marker(footprint[index], {
     draggable: true,
-    title: `Resize ${cornerNames[index]} corner`, alt: `Resize ${cornerNames[index]} corner`,
-    icon: L.divIcon({ className: `resize-corner ${sx === sy ? 'nwse' : 'nesw'}`, iconSize: [28, 28], iconAnchor: [14, 14] }),
+    title: `Move ${name} corner`, alt: `Move ${name} corner`,
+    icon: L.divIcon({ className: 'resize-corner', iconSize: [28, 28], iconAnchor: [14, 14] }),
   }).addTo(map);
-  let anchor;
-  corner.on('dragstart', () => { draggedCorner = corner; const p = corners[(index + 2) % 4].getLatLng(); anchor = { lat: p.lat, lng: p.lng }; });
+  corner.on('dragstart', () => { draggedCorner = corner; });
   corner.on('drag', () => {
     // Leaflet preserves the initial grab offset; don't reposition its active handle.
     const point = corner.getLatLng();
-    const scale = metersPerDegree((anchor.lat + point.lat) / 2);
-    const side = Math.max(sx * (point.lng - anchor.lng) * scale.lon, sy * (point.lat - anchor.lat) * scale.lat);
-    const radius = Math.max(25, Math.min(400, Math.round(side / 2)));
-    let lat = anchor.lat + sy * radius / metersPerDegree(anchor.lat).lat;
-    lat = anchor.lat + sy * radius / metersPerDegree(lat).lat;
-    const lon = anchor.lng + sx * radius / metersPerDegree(lat).lon;
-    $('radius').value = radius;
-    choose({ lat, lon, name: 'Selected map location' }, false);
+    footprint[index] = [point.lat, point.lng];
+    const center = L.latLngBounds(footprint).getCenter();
+    selected = { lat: center.lat, lon: center.lng, name: 'Selected map location' };
+    pin.setLatLng(center);
+    $('place-name').textContent = selected.name;
+    $('coordinates').textContent = `${center.lat.toFixed(4)}, ${center.lng.toFixed(4)}`;
+    $('radius').value = Math.max(...footprintSize()) / 2;
     updateSettings();
+    changed();
   });
   corner.on('dragend', () => { draggedCorner = null; syncBoundary(); fitBoundary(); });
   corners.push(corner);
 });
 map.on('click', ({ latlng }) => choose({ lat: latlng.lat, lon: latlng.lng, name: 'Selected map location' }, false));
-pin.on('dragend', () => {
+pin.on('drag', () => {
   const p = pin.getLatLng();
   choose({ lat: p.lat, lon: p.lng, name: 'Selected map location' }, false);
 });
@@ -130,11 +130,16 @@ $('search-form').addEventListener('submit', async (event) => {
   finally { $('search-button').disabled = false; }
 });
 function updateSettings() {
-  const width = Number($('radius').value) * 2;
-  $('area-value').textContent = `${width} × ${width} m`;
+  $('area-value').textContent = `${footprintSize().map(Math.round).join(' × ')} m`;
   syncBoundary();
 }
-['radius', 'resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', () => { updateSettings(); changed(); }));
+$('radius').addEventListener('input', () => {
+  const factor = Number($('radius').value) * 2 / Math.max(...footprintSize());
+  if (!Number.isFinite(factor)) return;
+  footprint = footprint.map(([lat, lon]) => [selected.lat + (lat - selected.lat) * factor, selected.lon + (lon - selected.lon) * factor]);
+  updateSettings(); changed();
+});
+['resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', changed));
 $('radius').addEventListener('change', fitBoundary);
 
 function initViewer() {
@@ -211,9 +216,10 @@ initViewer();
 
 $('generate').addEventListener('click', async () => {
   if (working) return;
-  const options = { lat: selected.lat, lon: selected.lon, radius:Number($('radius').value), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
+  const dimensions = footprintSize();
+  const options = { lat: selected.lat, lon: selected.lon, footprint: footprint.map(([lat, lon]) => [lon, lat]), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
-  if (options.radius * 2 / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail for an area this wide.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail, or a smaller area.'; $('error').hidden=false; return; }
   working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
   const version = selectionVersion;
   const name = selected.name;
@@ -239,8 +245,8 @@ $('generate').addEventListener('click', async () => {
     $('preview-kind').textContent=flat ? 'No lidar · flat base' : partial ? 'Partial lidar · gaps estimated' : 'USGS lidar';
     $('model-title').textContent=selectionVersion===version ? name : 'Settings changed. Preview and download show the previous model.';
     $('model-description').hidden=false;
-    $('model-description').textContent=flat ? 'No usable lidar returns. Flat base only.' : `${options.radius*2} m square · ${result.points.toLocaleString()} points · ${options.res} m detail${partial ? ' · Missing areas estimated from nearby returns.' : ''}`;
-    $('metric-size').textContent=`${result.width_mm} × ${result.width_mm} mm`;
+    $('model-description').textContent=flat ? 'No usable lidar returns. Flat base only.' : `${dimensions.map(Math.round).join(' × ')} m · ${result.points.toLocaleString()} points · ${options.res} m detail${partial ? ' · Missing areas estimated from nearby returns.' : ''}`;
+    $('metric-size').textContent=`${Number(result.width_mm.toFixed(1))} × ${Number((result.depth_mm ?? result.width_mm).toFixed(1))} mm`;
     $('metric-height').textContent=`${result.height_mm.toFixed(1)} mm`;
     $('metric-triangles').textContent=result.triangles.toLocaleString();
     $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
