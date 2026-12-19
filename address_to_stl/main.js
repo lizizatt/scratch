@@ -219,7 +219,7 @@ $('generate').addEventListener('click', async () => {
   const dimensions = footprintSize();
   const options = { lat: selected.lat, lon: selected.lon, footprint: footprint.map(([lat, lon]) => [lon, lat]), res:Number($('resolution').value), size:Number($('size').value), vegetation:$('vegetation').checked };
   $('error').hidden = true;
-  if (Math.max(...dimensions) / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail, or a smaller area.'; $('error').hidden=false; return; }
+  if (Math.max(...dimensions) > 400 * options.res + 1) { $('error').textContent='Choose Balanced or Quick detail, or a smaller area.'; $('error').hidden=false; return; }
   working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
   const version = selectionVersion;
   const name = selected.name;
