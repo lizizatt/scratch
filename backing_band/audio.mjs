@@ -1,4 +1,8 @@
-import { beatCorrection, estimatePulse, matchChord, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { beatCorrection, estimatePulse, matchChord, MIN_BPM, nextPulse, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+
+function missedBeatTimeout(bpm) {
+  return Math.max(2, 120 / bpm + 0.06);
+}
 
 export class Band {
   constructor(context, volume, onUpdate) {
@@ -105,14 +109,14 @@ export class Band {
     this.level = rms(this.samples);
     const threshold = 0.034 * 0.08 ** (this.sensitivity / 100);
     if (this.mode === "auto") {
-      if (now - (this.lastPulse ?? -Infinity) > 2) this.locked = false;
+      if (now - (this.lastPulse ?? -Infinity) > missedBeatTimeout(this.bpm)) this.locked = false;
       if (this.detector.update(this.level, now, threshold)) {
         this.attack = { time: now, level: this.level };
       }
       if (this.attack && (this.level < this.attack.level * 0.75 || now - this.attack.time >= 0.045)) {
         const attack = this.attack;
         this.attack = null;
-        if (attack.time - (this.onsets.at(-1)?.time ?? -Infinity) > 2) this.onsets = [];
+        if (attack.time - (this.onsets.at(-1)?.time ?? -Infinity) > missedBeatTimeout(MIN_BPM)) this.onsets = [];
         this.onsets = this.onsets.filter(({ time }) => now - time < 5).slice(-9);
         this.onsets.push(attack);
         const estimate = estimatePulse(this.onsets, this.bpm);

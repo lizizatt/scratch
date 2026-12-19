@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { beatCorrection, estimateTempo, matchChord, OnsetDetector, spectrumToChroma } from "./analysis.mjs";
+import { beatCorrection, estimateTempo, matchChord, MIN_BPM, OnsetDetector, spectrumToChroma } from "./analysis.mjs";
 import { Band } from "./audio.mjs";
 
 test("folds spectral peaks to pitch classes and recognizes major and minor triads", () => {
@@ -151,6 +151,19 @@ test("follows alternating loud and soft beat strums when the accents are too far
   run(attacks.at(-1)[0] + 0.02, attacks);
   assertTempo(band, 90);
   assertPhase(played, attacks.slice(8), 0.045);
+});
+
+test("keeps the pulse across one omitted beat at the slowest supported tempo", () => {
+  const { band, played, run } = simulateBand();
+  const beats = pulse(MIN_BPM, 0.32, 13);
+  const attacks = beats.filter((_, i) => i % 4 !== 3);
+  run(attacks[3][0] + 0.02, attacks.slice(0, 4));
+  assertTempo(band, MIN_BPM);
+  run(beats[8][0] - 0.02, attacks.slice(4, 6));
+  assertTempo(band, MIN_BPM);
+  run(beats.at(-1)[0] + 0.12, attacks.slice(6));
+  assertTempo(band, MIN_BPM);
+  assertPhase(played, beats.slice(6), 0.05);
 });
 
 test("relocks within four new beats on acceleration and deceleration", () => {
