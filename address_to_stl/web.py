@@ -29,6 +29,32 @@ search_cache = {}
 last_search = 0.0
 
 
+def restore_results():
+    """Include previous-process results in the same bounded retention policy."""
+    saved = sorted(DATA.glob("*.json"), key=lambda path: path.stat().st_mtime)
+    for path in saved:
+        if not re.fullmatch(r"[a-f0-9]{32}", path.stem):
+            continue
+        try:
+            result = json.loads(path.read_text())
+            if result.get("status") == "ready" and path.with_suffix(".stl").is_file():
+                jobs[path.stem] = dict(result, id=path.stem)
+        except (ValueError, OSError):
+            logging.warning("Ignoring incomplete result %s", path.name)
+    while len(jobs) > 24:
+        job_id = next(iter(jobs))
+        jobs.pop(job_id)
+        (DATA / f"{job_id}.json").unlink(missing_ok=True)
+        (DATA / f"{job_id}.stl").unlink(missing_ok=True)
+    # An interrupted write must not leave an orphaned mesh indefinitely.
+    for path in DATA.glob("*.stl"):
+        if re.fullmatch(r"[a-f0-9]{32}", path.stem) and path.stem not in jobs:
+            path.unlink(missing_ok=True)
+
+
+restore_results()
+
+
 @app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")

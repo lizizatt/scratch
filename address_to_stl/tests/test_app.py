@@ -1,5 +1,6 @@
 """Offline contract and mesh tests; live USGS requests are checked separately."""
 import struct
+import json
 import tempfile
 import unittest
 from collections import Counter
@@ -81,6 +82,18 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f'/api/models/{job_id}/model.stl').status_code, 409)
         self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 202)
         self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 429)
+
+    def test_restart_restores_results_and_keeps_disk_retention_bounded(self):
+        for index in range(26):
+            job_id = f'{index:032x}'
+            (web.DATA / f'{job_id}.json').write_text(json.dumps({'status':'ready'}))
+            (web.DATA / f'{job_id}.stl').write_bytes(b'mesh')
+        web.restore_results()
+        self.assertEqual(len(web.jobs), 24)
+        self.assertEqual(len(list(web.DATA.glob('*.stl'))), 24)
+        self.client.post('/api/models', json=self.options)
+        self.assertEqual(len(web.jobs), 24)
+        self.assertEqual(len(list(web.DATA.glob('*.stl'))), 23)
 
     @patch('web.generate_model')
     def test_completed_job_downloads_and_survives_in_memory_state_loss(self, generate):
