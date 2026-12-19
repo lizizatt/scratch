@@ -160,6 +160,19 @@ test("follows alternating loud and soft beat strums when the accents are too far
   assertPhase(played, attacks.slice(8), 0.045);
 });
 
+test("does not double the tempo of eighth-note strums with 3-3-2 accents", () => {
+  const { band, played, run } = simulateBand();
+  const straight = pulse(90, 0.32, 8);
+  run(straight.at(-1)[0] + 0.02, straight);
+  assertTempo(band, 90);
+
+  const eighths = pulse(180, straight.at(-1)[0] + 60 / 90, 33)
+    .map(([time, level], i) => [time, [0, 3, 6].includes(i % 8) ? level : 0.052]);
+  run(eighths.at(-1)[0] + 0.12, eighths);
+  assert.ok(Math.abs(band.bpm - 90) < 2, `Expected 90 BPM, got ${band.bpm}`);
+  assertPhase(played, eighths.filter((_, i) => i % 2 === 0), 0.05);
+});
+
 test("keeps the pulse across one omitted beat at the slowest supported tempo", () => {
   const { band, played, run } = simulateBand();
   const beats = pulse(MIN_BPM, 0.32, 13);
