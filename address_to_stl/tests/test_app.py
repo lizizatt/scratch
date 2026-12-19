@@ -107,10 +107,30 @@ class FootprintTests(unittest.TestCase):
                 self.assertTrue(all(count == edges[b, a] == 1 for (a, b), count in edges.items()))
                 volume = np.einsum('ij,ij->i', tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum() / 6
                 expected = polygon.area * (3 + (polygon.centroid.x - x0) * .01 + (polygon.centroid.y - y0) * .02)
-                self.assertAlmostEqual(volume, expected, places=4)
+                np.testing.assert_allclose(volume, expected, rtol=1e-6)
                 top = tris[(tris[:, :, 2] > 0).all(axis=1)]
                 outline = shapely.union_all(shapely.polygons(top[:, :, :2] + [x0, y0]))
-                self.assertLess(outline.symmetric_difference(polygon).area, 1e-4)
+                self.assertLess(outline.symmetric_difference(polygon).area, 1e-3)
+
+    def test_small_corner_drags_have_no_degenerate_faces_in_the_stl(self):
+        for shift in (1e-3, 1e-5, 1e-7):
+            polygon = Polygon([(0, 0), (300, shift), (373, 320), (0, 300)])
+            xs, ys = np.linspace(0, 373, 188), np.linspace(0, 320, 161)
+            X, Y = np.meshgrid(xs, ys)
+            tris = clipped_heightfield_solid(1 + X * .2 + Y * .3, polygon, xs, ys, 120 / 373)
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / 'edited.stl'
+                write_stl(target, tris)
+                records = np.frombuffer(target.read_bytes(), dtype=[('n', '<f4', 3), ('v', '<f4', (3, 3)), ('a', '<u2')], offset=84)
+                exported = records['v'].astype(float)
+            cross = np.cross(exported[:, 1] - exported[:, 0], exported[:, 2] - exported[:, 0])
+            self.assertTrue((np.linalg.norm(cross, axis=1) > 0).all(), shift)
+            vertices, indices = np.unique(exported.reshape(-1, 3), axis=0, return_inverse=True)
+            ids = indices.reshape(-1, 3)
+            edges = np.concatenate([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]])
+            directed, counts = np.unique(edges, axis=0, return_counts=True)
+            self.assertTrue((counts == 1).all(), shift)
+            np.testing.assert_array_equal(directed, np.unique(edges[:, ::-1], axis=0))
 
     @patch('address_to_stl.project_candidates', return_value=['survey'])
     @patch('address_to_stl.Ept')

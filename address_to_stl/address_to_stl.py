@@ -214,11 +214,18 @@ def clipped_heightfield_solid(h, polygon, xs, ys, scale, base=2):
     parts = shapely.get_parts(shapely.constrained_delaunay_triangles(clipped))
     edge_triangles = shapely.get_coordinates(parts).reshape(-1, 4, 2)[:, :3]
     xy = np.concatenate([cells[inside], edge_triangles])
-    # Weld shared intersections before interpolation so every edge is identical.
-    xy, indices = np.unique(np.round(xy.reshape(-1, 2), 7), axis=0, return_inverse=True)
+    # Weld in the STL's actual float32 XY precision before sampling heights or
+    # finding walls. Otherwise near-identical intersections can collapse only
+    # on export, leaving vertical/zero-area top faces and unmatched boundaries.
+    printed = ((xy.reshape(-1, 2) - [xs[0], ys[0]]) * scale).astype(np.float32)
+    xy, indices = np.unique(printed, axis=0, return_inverse=True)
+    xy = xy.astype(float)
     indices = indices.reshape(-1, 3)
-    sample = ndimage.map_coordinates(h, [(xy[:, 1] - ys[0]) / (ys[1] - ys[0]), (xy[:, 0] - xs[0]) / (xs[1] - xs[0])], order=1, mode='nearest')
-    vertices = np.column_stack([(xy - [xs[0], ys[0]]) * scale, sample + base])
+    edge1, edge2 = xy[indices[:, 1]] - xy[indices[:, 0]], xy[indices[:, 2]] - xy[indices[:, 0]]
+    area = edge1[:, 0] * edge2[:, 1] - edge1[:, 1] * edge2[:, 0]
+    indices = indices[area != 0]
+    sample = ndimage.map_coordinates(h, [xy[:, 1] / scale / (ys[1] - ys[0]), xy[:, 0] / scale / (xs[1] - xs[0])], order=1, mode='nearest')
+    vertices = np.column_stack([xy, sample + base]).astype(np.float32).astype(float)
     top = vertices[indices]
     clockwise = np.cross(top[:, 1] - top[:, 0], top[:, 2] - top[:, 0])[:, 2] < 0
     indices[clockwise] = indices[clockwise, ::-1]
