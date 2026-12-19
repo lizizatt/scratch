@@ -29,6 +29,13 @@ test("detects attacks, not sustained levels or repeated transients within one at
     [false, true, false, false, false, false, true]);
 });
 
+test("compares close transients with the peak of the previous strum", () => {
+  const detector = new OnsetDetector();
+  const levels = [0.02, 0.12, 0.085, 0.006, 0.006, 0.06, 0.006, 0.19];
+  assert.deepEqual(levels.map((level, i) => detector.update(level, i * 0.016, 0.008)),
+    [true, false, false, false, false, false, false, true]);
+});
+
 test("estimates steady tempo, tolerates a missed attack, and rejects irregular input", () => {
   assert.equal(estimateTempo([0, 0.5, 1.01, 1.49], 100, false), 120);
   assert.equal(estimateTempo([0, 0.56, 1.12, 2.23, 2.78, 3.34], 100), 107);

@@ -1,5 +1,6 @@
 export const MIN_BPM = 55;
 export const MAX_BPM = 200;
+export const ATTACK_PEAK_WINDOW = 0.045;
 
 const names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const templates = names.flatMap((name, root) =>
@@ -72,6 +73,8 @@ export class OnsetDetector {
     if (hit) {
       this.last = time;
       this.strength = level;
+    } else if (elapsed < ATTACK_PEAK_WINDOW) {
+      this.strength = Math.max(this.strength, level);
     }
     return hit;
   }
