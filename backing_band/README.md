@@ -1,8 +1,11 @@
 # Backing Band
 
 A browser jam room: play into the microphone and the band adds synthesized drums
-and a root/fifth bass line. Audio stays on your device; no account, external
-assets, or installation required.
+and bass. The two-bar groove keeps a steady backbeat with lightly swung hats
+and alternating kick pickups. Bass anchors chord changes on the root and uses
+shorter notes, fifths, and an occasional major or minor third when the chord
+holds. Audio stays on your device; no account, external assets, or installation
+required.
 
 ## Try it
 
