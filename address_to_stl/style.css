@@ -35,9 +35,10 @@ a { color: inherit; }
 header { padding: 19px 24px; border-bottom: 1px solid var(--border); }
 h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: calc(100dvh - 61px); }
-.location { padding: 20px; border-right: 1px solid var(--border); }
+.location { min-width: 0; padding: 20px; border-right: 1px solid var(--border); }
 .search-form { display: flex; gap: 7px; }
 .search-form input { width: 100%; min-width: 0; padding: 9px 10px; }
+.search-results { overflow-wrap: anywhere; }
 .search-results:not(:empty) { padding: 8px 0; }
 .search-results button { display: block; width: 100%; text-align: left; margin-top: 5px; }
 .search-results p { margin: 4px 0; }
@@ -79,6 +80,7 @@ input[type=range] { width: 100%; height: 4px; margin: 0; display: block; cursor:
 .viewer-toolbar button { font-size: 11px; }
 .viewer-toolbar button[aria-pressed=true] { color: var(--accent-fg); background: var(--accent); }
 .preview-bottom { border-top: 1px solid var(--border); padding: 18px 22px; }
+.model-status { overflow-wrap: anywhere; }
 .model-status h2 { font-size: 13px; margin: 0; font-weight: 400; }
 .model-status p { font-size: 11px; color: var(--text-muted); margin: 5px 0 0; }
 .model-details { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-top: 16px; }
@@ -101,7 +103,7 @@ input[type=range] { width: 100%; height: 4px; margin: 0; display: block; cursor:
 @media (max-width: 1000px) { .model-details { align-items: stretch; flex-direction: column; gap: 16px; } .download { text-align: center; } .metrics { justify-content: space-between; gap: 14px; } }
 @media (max-width: 700px) {
   header { padding: 16px; }
-  .workspace { grid-template-columns: 1fr; min-height: auto; }
+  .workspace { grid-template-columns: minmax(0, 1fr); min-height: auto; }
   .location { border-right: 0; border-bottom: 1px solid var(--border); padding: 16px; }
   #map { height: 230px; }
   .map-caption { display: flex; justify-content: space-between; gap: 12px; }
