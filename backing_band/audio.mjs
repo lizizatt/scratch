@@ -1,4 +1,4 @@
-import { beatCorrection, estimateTempo, matchChord, OnsetDetector, rms, spectrumToChroma } from "./analysis.mjs";
+import { beatCorrection, ChordTracker, estimateTempo, OnsetDetector, rms } from "./analysis.mjs";
 
 export class Band {
   constructor(context, volume, onUpdate) {
@@ -16,6 +16,7 @@ export class Band {
     this.energy.fftSize = 512;
     this.samples = new Float32Array(this.energy.fftSize);
     this.detector = new OnsetDetector();
+    this.chordTracker = new ChordTracker();
     this.onsets = [];
     this.beats = [];
 
@@ -50,7 +51,8 @@ export class Band {
     }
     this.source.connect(this.pitch);
     this.source.connect(this.energy);
-    this.lastChordAt = -Infinity;
+    this.chordTracker.reset();
+    this.chord = null;
     this.nextAnalysis = now;
     this.nextBeat = now + 0.10;
     this.beatIndex = 0;
@@ -110,19 +112,15 @@ export class Band {
     }
 
     if (now < this.nextAnalysis) return;
-    this.nextAnalysis = now + 0.045;
+    this.nextAnalysis = now + 0.036;
     this.pitch.getFloatFrequencyData(this.spectrum);
-    const candidate = this.level >= threshold * 0.65
-      ? matchChord(spectrumToChroma(this.spectrum, this.context.sampleRate / this.pitch.fftSize))
-      : null;
-    this.hits = candidate && candidate === this.candidate ? this.hits + 1 : 1;
-    this.candidate = candidate;
-    if (candidate && this.hits >= 2) {
-      this.chord = candidate;
-      this.lastChordAt = now;
-    } else if (now - this.lastChordAt > 0.8) {
-      this.chord = null;
-    }
+    this.chord = this.chordTracker.update(
+      this.spectrum,
+      this.context.sampleRate / this.pitch.fftSize,
+      this.level,
+      threshold,
+      now,
+    );
   }
 
   tone(time, frequency, type, volume, duration, destination, endFrequency = frequency) {
