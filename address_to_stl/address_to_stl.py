@@ -8,6 +8,7 @@ import io
 import re
 import struct
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import laspy
 import numpy as np
@@ -36,10 +37,15 @@ def geocode(address):
     return float(r[0]["lat"]), float(r[0]["lon"])
 
 
+@lru_cache(maxsize=1)
+def project_boundaries():
+    return get(BOUNDARIES).json()["features"]
+
+
 def pick_project(lat, lon):
     pt = Point(lon, lat)
     hits = []
-    for f in get(BOUNDARIES).json()["features"]:
+    for f in project_boundaries():
         name = f["properties"]["name"]
         if shape(f["geometry"]).contains(pt):
             m = re.search(r"(20\d\d|19\d\d)$", name)
@@ -66,7 +72,7 @@ class Ept:
     def load_hier(self, key):
         self.hier.update(get(f"{self.base}/ept-hierarchy/{key}.json").json())
 
-    def nodes(self, bbox, spacing_target):
+    def nodes(self, bbox, spacing_target, max_nodes=None):
         """Octree keys intersecting bbox (native units), descending to the needed density."""
         b = self.bounds
         width = b[3] - b[0]
@@ -87,6 +93,8 @@ class Ept:
                 n = self.hier.get(key, 0)
             if n > 0:
                 out.append(key)
+                if max_nodes and len(out) > max_nodes:
+                    raise ValueError("This area needs too much lidar data. Try a smaller area or coarser detail.")
             if size / self.span * self.unit > spacing_target:
                 for dx in (0, 1):
                     for dy in (0, 1):
@@ -151,6 +159,40 @@ def heightfield_solid(h, cell, base):
     return np.concatenate(tris)
 
 
+def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
+                   keep_veg=False, progress=print, max_nodes=None):
+    """Fetch real lidar and return a millimeter-scale solid and its metadata."""
+    progress("Finding USGS lidar coverage…")
+    project = pick_project(lat, lon)
+    ept = Ept(project)
+    cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
+    r = radius / ept.unit
+    bbox = (cx - r, cy - r, cx + r, cy + r)
+    keys = ept.nodes(bbox, res * 0.5, max_nodes=max_nodes)
+    if not keys:
+        raise ValueError("No lidar nodes in this area. Try another location.")
+    progress(f"Downloading {len(keys)} lidar tiles…")
+    parts = []
+    with ThreadPoolExecutor(8) as ex:
+        for index, part in enumerate(ex.map(lambda k: ept.points(k, bbox, keep_veg), keys)):
+            parts.append(part)
+            progress(f"Reading lidar tiles: {index + 1} / {len(keys)}")
+    x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
+    progress(f"Building surface from {len(x):,} points…")
+    # Include both boundaries so the exported model is exactly `size` mm wide.
+    n = max(2, int(np.ceil(2 * radius / res)) + 1)
+    step = 2 * radius / (n - 1)
+    h = build_dsm(x, y, z, bbox[0], bbox[1], n, n, step / ept.unit)
+    h = (h - h.min()) * ept.unit
+    scale = size / (2 * radius)
+    tris = heightfield_solid(h * vscale * scale, step * scale, 2.0)
+    return tris, {"points": len(x), "triangles": len(tris), "width_mm": size,
+                  "height_mm": float(h.max() * vscale * scale + 2),
+                  "relief_m": float(h.max()), "project": project,
+                  "radius": radius, "resolution": res, "size": size,
+                  "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("address")
@@ -164,28 +206,12 @@ def main():
 
     lat, lon = geocode(a.address)
     print(f"Geocoded: {lat:.6f}, {lon:.6f}")
-    ept = Ept(pick_project(lat, lon))
-    cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
-    r = a.radius / ept.unit
-    bbox = (cx - r, cy - r, cx + r, cy + r)
-
-    keys = ept.nodes(bbox, a.res * 0.5)
-    print(f"Downloading {len(keys)} lidar nodes...")
-    with ThreadPoolExecutor(8) as ex:
-        parts = list(ex.map(lambda k: ept.points(k, bbox, a.veg), keys))
-    x = np.concatenate([p[0] for p in parts])
-    y = np.concatenate([p[1] for p in parts])
-    z = np.concatenate([p[2] for p in parts])
-    print(f"{len(x):,} points")
-
-    n = int(2 * a.radius / a.res)
-    h = build_dsm(x, y, z, bbox[0], bbox[1], n, n, a.res / ept.unit)
-    h = (h - h.min()) * ept.unit  # meters above lowest point
-    s = a.size / (2 * a.radius)   # mm per meter
-    tris = heightfield_solid(h * a.vscale * s, a.res * s, 2.0)
+    if min(a.radius, a.res, a.size, a.vscale) <= 0:
+        ap.error("radius, resolution, size, and vertical scale must be positive")
+    tris, info = generate_model(lat, lon, a.radius, a.res, a.size, a.vscale, a.veg)
     write_stl(a.output, tris)
     print(f"Wrote {a.output}: {len(tris):,} triangles, {a.size:.0f} mm wide, "
-          f"{h.max() * a.vscale * s + 2:.1f} mm tall")
+          f"{info['height_mm']:.1f} mm tall")
 
 
 if __name__ == "__main__":

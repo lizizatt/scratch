@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#214c40" />
+  <meta name="description" content="Turn a favorite place into a printable terrain model, using real USGS lidar." />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+  <title>Terrain press — Address to STL</title>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="Terrain press home"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m3 29 9-15 7 9 7-16 11 22M3 34h34M8 29h25"/></svg><span>Terrain press<span class="brand-sub">ADDRESS → STL</span></span></a>
+    <div class="mast-note">Real places. Small-scale wonders.</div>
+    <a class="text-link" href="#how-it-works">How it works <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">A LITTLE PIECE OF SOMEWHERE</p><h1>From a place to a keepsake.</h1><p>Find your corner of the world. Shape it in 3D. Make it real.</p></div><p class="data-note"><span class="status-dot"></span> Built with open USGS lidar<br><span>No account. No API key.</span></p></section>
+    <div class="workspace">
+      <section class="location-card card" aria-labelledby="location-title">
+        <div class="section-heading"><h2 id="location-title"><span class="step">01</span> Find your place</h2><span class="muted small">US lidar coverage</span></div>
+        <form id="search-form" class="search-form"><label class="sr-only" for="address">Address or place name</label><input id="address" type="search" placeholder="Search an address or a favorite place" value="Oakland City Hall, California" maxlength="200" required /><button id="search-button" type="submit" aria-label="Search address"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button></form>
+        <div id="search-results" class="search-results" aria-live="polite"></div>
+        <div id="map" aria-label="Location map; click to choose the center of your model"></div>
+        <div class="map-caption"><span><span class="pin-dot"></span> <span id="place-name">Oakland City Hall</span></span><span id="coordinates">37.8052, −122.2726</span></div>
+        <p class="map-help">Click anywhere on the map or drag the pin to move your model.</p>
+        <div class="quick-places" aria-label="Example places"><span>Try a place</span><button type="button" data-place="oakland">Oakland</button><button type="button" data-place="tamalpais">Mt. Tamalpais</button><button type="button" data-place="griffith">Griffith Observatory</button></div>
+        <div class="settings">
+          <div class="section-heading"><h2><span class="step">02</span> Shape your model</h2><button type="button" id="reset-settings" class="text-link">Reset</button></div>
+          <div class="range-label"><label for="radius">Area width</label><output id="area-value" for="radius">300 m × 300 m</output></div><input id="radius" type="range" min="25" max="400" step="25" value="150"/><div class="range-ticks"><span>One building</span><span>A neighborhood</span></div>
+          <div class="field-row"><label for="resolution">Surface detail<select id="resolution"><option value="1">Fine · 1 m</option><option value="2" selected>Balanced · 2 m</option><option value="4">Quick · 4 m</option></select></label><label for="size">Print width<select id="size"><option value="80">80 mm</option><option value="120" selected>120 mm</option><option value="180">180 mm</option><option value="240">240 mm</option></select></label></div>
+          <div class="range-label"><label for="vscale">Height exaggeration</label><output id="vscale-value" for="vscale">1.5×</output></div><input id="vscale" type="range" min="0.5" max="5" step="0.1" value="1.5" />
+          <label class="checkbox-label"><input type="checkbox" id="vegetation"/><span>Keep trees & vegetation</span></label>
+          <button type="button" id="generate" class="primary">Generate my model <span aria-hidden="true">↗</span></button>
+          <p class="generation-hint">Real lidar can take a few minutes. Includes a solid 2 mm base.</p>
+        </div>
+      </section>
+      <section class="preview-card card" aria-labelledby="preview-title">
+        <div class="section-heading preview-heading"><h2 id="preview-title"><span class="step">03</span> A new perspective</h2><span id="preview-kind" class="preview-kind">Illustrative sample</span></div>
+        <div class="viewer-wrap"><div id="viewer" role="img" aria-label="Interactive 3D terrain preview; drag to rotate, scroll to zoom"></div><div class="viewer-toolbar"><button type="button" id="reset-view" title="Reset camera">↺ <span>Reset view</span></button><button type="button" id="wireframe" aria-pressed="false">▧ <span>Wireframe</span></button></div><div class="compass" aria-label="North is toward the top of the unrotated model"><span>N</span>↑</div><div class="viewer-instructions">DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM <span>·</span> RIGHT-DRAG TO PAN</div></div>
+        <div class="preview-bottom"><div class="model-status"><span id="model-dot" class="status-dot"></span><div><h3 id="model-title">Your next favorite place, in miniature.</h3><p id="model-description">This is an illustrative terrain. Pick a place and generate its real surface.</p></div></div>
+          <div id="progress" class="progress" hidden><div class="progress-track"><div></div></div><p id="progress-text" role="status" aria-live="polite"></p></div>
+          <p id="error" class="error" role="alert" hidden></p>
+          <div class="metrics"><div><span>PRINT SIZE</span><strong id="metric-size">— <small>mm</small></strong></div><div><span>MODEL HEIGHT</span><strong id="metric-height">— <small>mm</small></strong></div><div><span>TRIANGLES</span><strong id="metric-triangles">—</strong></div></div>
+          <a id="download" class="download disabled" aria-disabled="true" tabindex="-1"><span aria-hidden="true">↓</span> Download STL <span class="download-type">3D PRINT READY</span></a>
+          <p id="source" class="source-note">Your generated preview and download use the exact same mesh.</p>
+        </div>
+      </section>
+    </div>
+    <section id="how-it-works" class="how"><div><p class="eyebrow">FROM DIGITAL TO PHYSICAL</p><h2>A place worth keeping.</h2></div><p>We turn public USGS 3DEP laser scans into a solid, printable surface — buildings, hills, and all. Coverage varies by location; start with California. Lidar is a snapshot in time, not a live view.</p><p>Download your model as an STL and open it in your favorite slicer. The footprint is square, the base is flat, and the possibilities are yours.</p></section>
+  </main>
+  <footer><span>Terrain press <span class="footer-divider">/</span> A small experiment in making places tangible.</span><a href="https://app.devin.ai/sessions/03d18dfa0d8240b7b3c8b64727f72e5a" target="_blank" rel="noopener">Request changes ↗</a></footer>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

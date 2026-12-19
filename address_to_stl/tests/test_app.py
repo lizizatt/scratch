@@ -1,0 +1,117 @@
+"""Offline contract and mesh tests; live USGS requests are checked separately."""
+import struct
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+import web
+from address_to_stl import generate_model, heightfield_solid, write_stl
+
+
+class MeshTests(unittest.TestCase):
+    def test_solid_is_closed_outward_and_has_requested_footprint(self):
+        h = np.array([[0., 1., 2.], [3., 4., 2.], [0., 1., 2.]])
+        tris = heightfield_solid(h, 60, 2)
+        edges = Counter()
+        for triangle in tris:
+            for i in range(3):
+                a, b = tuple(triangle[i]), tuple(triangle[(i + 1) % 3])
+                edges[a, b] += 1
+        self.assertTrue(all(count == edges[b, a] == 1 for (a, b), count in edges.items()))
+        self.assertGreater(np.einsum('ij,ij->i', tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum(), 0)
+        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 120, 4])
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'terrain.stl'
+            write_stl(target, tris)
+            data = target.read_bytes()
+            self.assertEqual(struct.unpack('<I', data[80:84])[0], len(tris))
+            self.assertEqual(len(data), 84 + 50 * len(tris))
+
+    @patch('address_to_stl.pick_project', return_value='https://example.test/lidar')
+    @patch('address_to_stl.Ept')
+    def test_generation_width_is_exact_even_with_nondivisible_resolution(self, ept, _pick):
+        instance = ept.return_value
+        instance.crs, instance.unit = 3857, 1
+        instance.nodes.return_value = ['0-0-0-0']
+        instance.points.return_value = (np.array([0.]), np.array([0.]), np.array([10.]))
+        with patch('address_to_stl.build_dsm', side_effect=lambda x, y, z, x0, y0, nx, ny, res: np.zeros((ny, nx))):
+            tris, info = generate_model(37, -122, radius=25, res=4, size=120)
+        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0)[:2], [120, 120])
+        self.assertEqual(info['height_mm'], 2)
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.old_data = web.DATA
+        web.DATA = Path(self.directory.name)
+        web.jobs.clear()
+        self.client = web.app.test_client()
+        self.submit = patch.object(web.pool, 'submit').start()
+        self.options = dict(lat=37.8052, lon=-122.2726, radius=150, res=2)
+
+    def tearDown(self):
+        patch.stopall()
+        web.DATA = self.old_data
+        web.jobs.clear()
+        self.directory.cleanup()
+
+    def test_rejects_invalid_and_excessive_work_before_queuing(self):
+        for change in ({'lat':True}, {'lon':float('nan')}, {'radius':401}, {'radius':400, 'res':1}, {'vegetation':'false'}, {'res':0}):
+            response = self.client.post('/api/models', json=self.options | change)
+            self.assertEqual(response.status_code, 400, response.json)
+        self.assertEqual(self.client.post('/api/models', json=[]).status_code, 400)
+        self.submit.assert_not_called()
+
+    def test_queue_is_bounded_and_download_waits_for_ready(self):
+        first = self.client.post('/api/models', json=self.options)
+        self.assertEqual(first.status_code, 202)
+        job_id = first.json['id']
+        self.assertEqual(self.client.get(f'/api/models/{job_id}').json['status'], 'queued')
+        self.assertEqual(self.client.get(f'/api/models/{job_id}/model.stl').status_code, 409)
+        self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 202)
+        self.assertEqual(self.client.post('/api/models', json=self.options).status_code, 429)
+
+    @patch('web.generate_model')
+    def test_completed_job_downloads_and_survives_in_memory_state_loss(self, generate):
+        tris = heightfield_solid(np.zeros((3, 3)), 60, 2)
+        generate.return_value = (tris, dict(lat=37.8052, lon=-122.2726, triangles=len(tris)))
+        job_id = self.client.post('/api/models', json=self.options).json['id']
+        web.run_job(job_id, self.options)
+        self.assertEqual(self.client.get(f'/api/models/{job_id}').json['status'], 'ready')
+        web.jobs.clear()
+        with self.client.get(f'/api/models/{job_id}/model.stl') as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, 'model/stl')
+            self.assertEqual(len(response.data), 84 + 50 * len(tris))
+            self.assertIn('attachment;', response.headers['Content-Disposition'])
+
+    @patch('web.generate_model', side_effect=SystemExit('No USGS 3DEP lidar coverage at this location'))
+    def test_no_coverage_is_a_visible_failure_not_process_exit(self, _generate):
+        job_id = self.client.post('/api/models', json=self.options).json['id']
+        web.run_job(job_id, self.options)
+        result = self.client.get(f'/api/models/{job_id}').json
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('coverage', result['message'])
+
+    def test_unknown_model_and_path_traversal_do_not_expose_files(self):
+        self.assertEqual(self.client.get('/api/models/' + 'a' * 32).status_code, 404)
+        self.assertIsNone(web.model_status('../web.py'))
+
+    @patch('web.get')
+    def test_search_is_explicit_validated_and_cached(self, get):
+        web.search_cache.clear()
+        get.return_value.json.return_value = [{'display_name':'Oakland, California', 'lat':'37.8', 'lon':'-122.2'}]
+        self.assertEqual(self.client.get('/api/search?q=x').status_code, 400)
+        for _ in range(2):
+            response = self.client.get('/api/search?q=Oakland')
+            self.assertEqual(response.json['results'][0]['lat'], 37.8)
+        get.assert_called_once()
+
+
+if __name__ == '__main__':
+    unittest.main()

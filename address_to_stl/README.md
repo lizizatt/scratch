@@ -1,9 +1,69 @@
 # address_to_stl
 
-California address -> STL using USGS 3DEP lidar (public AWS EPT, no API key).
+Turn an address or a point on a map into a solid, printable terrain model using
+public USGS 3DEP lidar. No API key is needed. California is a good starting point;
+coverage elsewhere in the contiguous US varies.
 
-```n pip install -r requirements.txt
+## Web app — Terrain press
+
+Requires Python 3.10+, Node 20.19+ (or 22.12+), and internet access.
+
+```bash
+cd address_to_stl
+bash setup.sh
+.venv/bin/gunicorn --workers 1 --threads 4 --timeout 180 --bind 0.0.0.0:8080 web:app
+```
+
+Open <http://localhost:8080>. Search for a place, click a search result, or click
+the map / drag its pin. The outlined square is the selected footprint. Choose
+area, surface detail, print width, height exaggeration, and whether to keep trees.
+Generate the model, orbit the 3D preview, and download the same binary STL mesh.
+Right-drag pans, scrolling zooms, and Reset view restores the camera.
+
+The initial mountain is **illustrative, not lidar**, and cannot be downloaded.
+Only a successful USGS generation enables Download STL. If settings change after
+generation, the app labels the preview/download as the previous model until a
+new generation finishes. A failed generation preserves the previous download.
+
+Generation can take several minutes and depends on third-party service availability.
+Buildings and hills are included; lidar surveys are historical, not live imagery.
+Empty coverage and upstream errors are shown in the page. Water and gaps in the
+surface are filled from nearest valid cells, as in the original CLI.
+
+### Limits and operation
+
+- One process is required: job state and geocoder throttling are process-local.
+  Use the command above, not multiple gunicorn workers.
+- One background generation runs at a time; a second may wait in the queue.
+- Area half-width: 25–400 m; resolution: 1–10 m; at most 400 cells per side.
+  The page offers 1, 2, or 4 m detail and 80–240 mm prints.
+- Print width: 50–250 mm; height scale: 0.5–5×; base thickness: 2 mm.
+- Downloads are limited to 256 intersecting EPT nodes per job. A too-large request
+  asks for a smaller footprint or coarser detail instead of running indefinitely.
+- Model files live in `.data/` (ignored by git), not in the frontend build. Set
+  `STL_DATA_DIR` to a durable writable directory if needed. Keep the latest 24
+  results; older download URLs expire. Do not place private files in this directory.
+- Address search uses Nominatim on explicit form submission only (no autocomplete),
+  cached and throttled to one upstream request per 1.1 seconds. Map tiles use
+  OpenStreetMap. Attribution stays visible. Lidar uses the USGS Entwine index and
+  public EPT data. Heavy/public deployments should arrange their own map/geocoding
+  services rather than depending on community-operated endpoints.
+- Frontend dependencies are bundled locally by Vite; no runtime CDN scripts or
+  service worker. `npm ci && npm run build` rebuilds `dist/`.
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+npm run build
+```
+
+## Original command line
+
+```bash
+pip install -r requirements.txt
 python address_to_stl.py "Oakland City Hall, Oakland CA" -r 200 -o city_hall.stl
 ```
 
--r = half-width in meters (square area). Also: --res, --size, --vscale, --veg.
+`-r` is half-width in meters (square area). Also: `--res` (meter grid spacing),
+`--size` (millimeter print width), `--vscale` (height exaggeration), `--veg` (keep
+vegetation). The shared pipeline now includes both footprint boundaries, so the
+exported width matches `--size` exactly. STL coordinates are in millimeters.

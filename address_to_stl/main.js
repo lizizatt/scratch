@@ -1,0 +1,206 @@
+import './style.css';
+import L from 'leaflet';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const $ = (id) => document.getElementById(id);
+const places = {
+  oakland: { lat: 37.8052, lon: -122.2726, name: 'Oakland City Hall' },
+  tamalpais: { lat: 37.9235, lon: -122.5965, name: 'Mount Tamalpais' },
+  griffith: { lat: 34.1184, lon: -118.3004, name: 'Griffith Observatory' },
+};
+let selected = { ...places.oakland };
+let selectionVersion = 0;
+let working = false;
+let activeModel = null;
+let renderer, camera, scene, controls, mesh;
+let cameraDistance = 200;
+
+const map = L.map('map', { scrollWheelZoom: false }).setView([selected.lat, selected.lon], 16);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(map);
+const pin = L.marker([selected.lat, selected.lon], {
+  draggable: true,
+  icon: L.divIcon({ html: '<div class="map-pin"></div>', className: '', iconSize: [24, 30], iconAnchor: [12, 27] }),
+}).addTo(map);
+const boundary = L.rectangle(areaBounds(), { color: '#285646', weight: 1.5, fillOpacity: 0.1, interactive: false }).addTo(map);
+function areaBounds() {
+  const dy = Number($('radius').value) / 111320;
+  const dx = dy / Math.cos(selected.lat * Math.PI / 180);
+  return [[selected.lat - dy, selected.lon - dx], [selected.lat + dy, selected.lon + dx]];
+}
+function changed() {
+  selectionVersion += 1;
+  if (activeModel) {
+    $('model-title').textContent = 'Settings changed — generate to update.';
+    $('model-description').textContent = 'The preview and download still show your last generated model.';
+  }
+}
+function choose(place, pan = true) {
+  selected = { ...place };
+  pin.setLatLng([place.lat, place.lon]);
+  boundary.setBounds(areaBounds());
+  if (pan) map.setView([place.lat, place.lon], 16);
+  $('place-name').textContent = place.name;
+  $('coordinates').textContent = `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`;
+  changed();
+}
+map.on('click', ({ latlng }) => choose({ lat: latlng.lat, lon: latlng.lng, name: 'Selected map location' }, false));
+pin.on('dragend', () => {
+  const p = pin.getLatLng();
+  choose({ lat: p.lat, lon: p.lng, name: 'Selected map location' }, false);
+});
+document.querySelectorAll('[data-place]').forEach((button) => button.addEventListener('click', () => {
+  const place = places[button.dataset.place];
+  choose(place);
+  $('address').value = place.name;
+  $('search-results').replaceChildren();
+}));
+
+async function api(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'The service could not complete this request.');
+  return data;
+}
+$('search-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const container = $('search-results');
+  container.textContent = '';
+  $('search-button').disabled = true;
+  try {
+    const { results } = await api(`/api/search?q=${encodeURIComponent($('address').value)}`);
+    if (!results.length) { const p = document.createElement('p'); p.textContent = 'No places found. Try a city and state, or click the map.'; container.append(p); }
+    results.forEach((place) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = place.name;
+      button.addEventListener('click', () => { choose(place); $('address').value = place.name.split(',').slice(0, 2).join(','); container.replaceChildren(); });
+      container.append(button);
+    });
+  } catch (error) { const p = document.createElement('p'); p.textContent = error.message; container.append(p); }
+  finally { $('search-button').disabled = false; }
+});
+function updateSettings() {
+  const width = Number($('radius').value) * 2;
+  $('area-value').textContent = `${width} m × ${width} m`;
+  $('vscale-value').textContent = `${Number($('vscale').value).toFixed(1)}×`;
+  boundary.setBounds(areaBounds());
+}
+['radius', 'vscale', 'resolution', 'size', 'vegetation'].forEach((id) => $(id).addEventListener('input', () => { updateSettings(); changed(); }));
+$('reset-settings').addEventListener('click', () => {
+  $('radius').value = 150; $('vscale').value = 1.5; $('resolution').value = 2; $('size').value = 120; $('vegetation').checked = false;
+  updateSettings(); changed();
+});
+
+function initViewer() {
+  const element = $('viewer');
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+  catch { element.textContent = '3D preview needs WebGL. You can still generate and download your STL.'; element.style.padding = '90px 30px'; return; }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0xeaf0e8, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  element.append(renderer.domElement);
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.49;
+  controls.minDistance = 30; controls.maxDistance = 1000;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8e9e88, 2.6));
+  const light = new THREE.DirectionalLight(0xfff4df, 3.2); light.position.set(-100, 180, 80); scene.add(light);
+  const grid = new THREE.GridHelper(450, 30, 0xcbd6ca, 0xdde5da); grid.position.y = -21; scene.add(grid);
+  const resize = () => {
+    const { width, height } = element.getBoundingClientRect();
+    camera.aspect = width / height; camera.updateProjectionMatrix(); renderer.setSize(width, height);
+  };
+  new ResizeObserver(resize).observe(element); resize();
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+  showGeometry(sampleGeometry());
+}
+function sampleGeometry() {
+  // Deliberately illustrative, never downloadable or represented as lidar.
+  const count = 90, verts = [], heights = [];
+  for (let y = 0; y <= count; y++) {
+    heights[y] = [];
+    for (let x = 0; x <= count; x++) {
+      const a = x / count, b = y / count;
+      const mountain = 26 * Math.exp(-((a - .56) ** 2 * 13 + (b - .55) ** 2 * 9));
+      const ridges = Math.sin(a * 24 + b * 11) * Math.cos(b * 17 - a * 9) * 2.4 + Math.sin(a * 46 + b * 31) * .7;
+      heights[y][x] = 4 + Math.max(0, mountain + ridges * Math.sin(a * Math.PI) * Math.sin(b * Math.PI));
+    }
+  }
+  const vertex = (x, y, bottom = false) => [x / count * 120, y / count * 120, bottom ? 0 : heights[y][x]];
+  const tri = (a,b,c) => verts.push(...a,...b,...c);
+  for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) {
+    tri(vertex(x,y),vertex(x+1,y),vertex(x+1,y+1)); tri(vertex(x,y),vertex(x+1,y+1),vertex(x,y+1));
+  }
+  const edges = [Array.from({length:count+1},(_,x)=>[x,0]),Array.from({length:count+1},(_,y)=>[count,y]),Array.from({length:count+1},(_,x)=>[count-x,count]),Array.from({length:count+1},(_,y)=>[0,count-y])];
+  for (const edge of edges) for(let i=0;i<count;i++) {
+    const [x,y]=edge[i], [u,v]=edge[i+1];
+    tri(vertex(x,y),vertex(x,y,true),vertex(u,v,true));tri(vertex(x,y),vertex(u,v,true),vertex(u,v));
+    tri([60,60,0],vertex(u,v,true),vertex(x,y,true));
+  }
+  const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position',new THREE.Float32BufferAttribute(verts,3)); geometry.computeVertexNormals(); return geometry;
+}
+function showGeometry(geometry) {
+  if (!renderer) { geometry.dispose(); return; }
+  if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); }
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const size = box.getSize(new THREE.Vector3());
+  const colors = [], point = geometry.getAttribute('position');
+  const low = new THREE.Color(0x9cae90), high = new THREE.Color(0xf0e6c8);
+  for (let i=0;i<point.count;i++) { const color = low.clone().lerp(high,Math.max(0,Math.min(1,(point.getZ(i)-box.min.z)/Math.max(size.z,1)))); colors.push(color.r,color.g,color.b); }
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.center(); geometry.rotateX(-Math.PI/2);
+  mesh = new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.92, metalness:0, flatShading:true, wireframe:$('wireframe').getAttribute('aria-pressed')==='true' }));
+  mesh.position.y = size.z / 2 - 20;
+  scene.add(mesh);
+  controls.target.set(0, Math.min(size.z / 3, 30) - 12, 0);
+  cameraDistance = Math.max(size.x,size.y,size.z) * 1.95;
+  resetCamera();
+}
+function resetCamera() { if(!renderer)return; const distance=cameraDistance * Math.max(1, 1/camera.aspect); camera.position.set(distance*.7,distance*.68,distance*.8); controls.update(); }
+$('reset-view').addEventListener('click',resetCamera);
+$('wireframe').addEventListener('click',() => { const on=$('wireframe').getAttribute('aria-pressed')!=='true'; $('wireframe').setAttribute('aria-pressed',String(on)); if(mesh)mesh.material.wireframe=on; });
+initViewer();
+
+$('generate').addEventListener('click', async () => {
+  if (working) return;
+  const options = { lat: selected.lat, lon: selected.lon, radius:Number($('radius').value), res:Number($('resolution').value), size:Number($('size').value), vscale:Number($('vscale').value), vegetation:$('vegetation').checked };
+  $('error').hidden = true;
+  if (options.radius * 2 / options.res > 400) { $('error').textContent='Choose Balanced or Quick detail for an area this wide.'; $('error').hidden=false; return; }
+  working=true; $('generate').disabled=true; $('generate').textContent='Building your model…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
+  const version = selectionVersion;
+  const name = selected.name;
+  try {
+    const {id} = await api('/api/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(options)});
+    let result;
+    for (let attempt=0;attempt<600;attempt++) {
+      result = await api(`/api/models/${id}`);
+      $('progress-text').textContent=result.message;
+      if(result.status==='error')throw new Error(result.message);
+      if(result.status==='ready')break;
+      await new Promise(resolve=>setTimeout(resolve,2000));
+    }
+    if(result.status!=='ready')throw new Error('This model is taking longer than expected. Please try again with a smaller area.');
+    const url=`/api/models/${id}/model.stl`;
+    const response=await fetch(url);
+    if(!response.ok)throw new Error('Could not load the generated STL. Try generating it again.');
+    const geometry=new STLLoader().parse(await response.arrayBuffer());
+    showGeometry(geometry);
+    activeModel=result;
+    $('preview-kind').textContent='Real USGS lidar';
+    $('model-title').textContent=selectionVersion===version ? `${name}, in miniature.` : 'Model ready — settings have since changed.';
+    $('model-description').textContent=`${options.radius*2} m square · ${result.points.toLocaleString()} lidar points · ${options.res} m detail${selectionVersion!==version?' · Generate again to use your new settings.':''}`;
+    $('metric-size').textContent=`${result.width_mm} × ${result.width_mm} mm`;
+    $('metric-height').textContent=`${result.height_mm.toFixed(1)} mm`;
+    $('metric-triangles').textContent=result.triangles.toLocaleString();
+    $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
+    const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(' · Solid 2 mm base · Dimensions in millimeters'));
+  } catch(error) { $('error').textContent=error.message; $('error').hidden=false; }
+  finally { working=false; $('generate').disabled=false; $('generate').innerHTML='Generate my model <span aria-hidden="true">↗</span>'; $('progress').hidden=true; }
+});
