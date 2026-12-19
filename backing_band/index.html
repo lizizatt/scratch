@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151813">
+  <title>Backing Band — browser jam room</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="kicker">◈ &nbsp; BROWSER JAM ROOM</p>
+      <h1>Backing <em>Band</em></h1>
+      <p class="intro">Play a chord. Set a pulse. Hear drums and bass follow you in real time.</p>
+    </header>
+
+    <section class="deck" aria-label="Band controls">
+      <div class="transport">
+        <p class="status" role="status" id="status">Ready to play</p>
+        <div class="actions">
+          <button type="button" id="mic">Start microphone</button>
+          <button type="button" class="secondary" id="demo">Try without a mic</button>
+        </div>
+      </div>
+      <div class="readouts">
+        <div class="readout">
+          <span class="label">HEARD CHORD</span>
+          <output id="chord">—</output>
+        </div>
+        <div class="readout">
+          <span class="label">TEMPO · BPM</span>
+          <output id="tempo">100</output>
+        </div>
+        <div class="readout">
+          <span class="label">BEAT · 4/4</span>
+          <div class="beats" id="beats" role="img" aria-label="Not playing">
+            <span>1</span><span>2</span><span>3</span><span>4</span>
+          </div>
+        </div>
+      </div>
+      <div class="settings">
+        <div>
+          <label for="mode">Tempo source</label>
+          <select id="mode">
+            <option value="auto">Follow playing</option>
+            <option value="manual">Manual / tap</option>
+          </select>
+        </div>
+        <div>
+          <label for="bpm">Starting / manual BPM</label>
+          <div class="tempo-controls">
+            <input id="bpm" type="number" min="55" max="200" value="100">
+            <button type="button" class="secondary" id="tap">Tap tempo</button>
+          </div>
+        </div>
+        <div>
+          <label for="sensitivity">Listening sensitivity</label>
+          <input id="sensitivity" type="range" min="0" max="100" value="65">
+          <meter id="level" aria-label="Input level" min="0" max="1" value="0"></meter>
+        </div>
+        <div>
+          <label for="volume">Band volume</label>
+          <input id="volume" type="range" min="0" max="100" value="55">
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p><strong>Headphones recommended.</strong> They keep the band out of your microphone. Your mic audio stays in your browser.</p>
+      <p>Try clear major or minor chords and steady, distinct attacks. Bass rests when no chord is clear. If the groove lands at half or double speed, use Tap tempo.</p>
+    </footer>
+  </main>
+</body>
+</html>
