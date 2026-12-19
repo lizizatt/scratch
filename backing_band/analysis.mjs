@@ -130,7 +130,9 @@ export function estimatePulse(attacks, referenceBpm) {
   const accentFloor = Math.max(...attacks.map(({ level }) => level)) * 0.65;
   if (attacks.at(-1).level < accentFloor) return null;
   const accents = attacks.filter(({ level }) => level >= accentFloor).slice(-4);
-  const gaps = matchingBeatGaps(accents.map(({ time }) => time), referenceBpm, true, 0.17);
+  if (accents.length < 4) return null;
+  const gaps = matchingBeatGaps(accents.map(({ time }) => time), referenceBpm, true, 0.17)
+    ?? matchingBeatGaps(attacks.slice(-4).map(({ time }) => time), referenceBpm, false);
   if (gaps === null) return null;
   const middle = median(gaps);
   const recent = gaps.at(-1) - middle;

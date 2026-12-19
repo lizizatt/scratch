@@ -145,6 +145,14 @@ test("weighs strum accents by peak energy rather than the first sampled frame", 
   assertPhase(played, beats.slice(5), 0.045);
 });
 
+test("follows alternating loud and soft beat strums when the accents are too far apart", () => {
+  const { band, played, run } = simulateBand();
+  const attacks = pulse(90, 0.32, 13).map(([time, level], i) => [time, i % 2 ? 0.052 : level]);
+  run(attacks.at(-1)[0] + 0.02, attacks);
+  assertTempo(band, 90);
+  assertPhase(played, attacks.slice(8), 0.045);
+});
+
 test("relocks within four new beats on acceleration and deceleration", () => {
   for (const [from, to] of [[90, 140], [150, 75], [75, 150]]) {
     const { band, played, run } = simulateBand();
