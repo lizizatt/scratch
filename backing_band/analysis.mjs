@@ -59,14 +59,20 @@ export class OnsetDetector {
   previous = 0;
   baseline = 0;
   last = -Infinity;
+  strength = 0;
 
   update(level, time, threshold) {
-    const hit = time - this.last > 0.17 && level > threshold
+    const elapsed = time - this.last;
+    const distinct = elapsed > 0.17 || (elapsed > 0.06 && level > this.strength * 1.5);
+    const hit = distinct && level > threshold
       && level > this.previous * 1.25 && level > this.baseline * 1.35
       && level - this.previous > threshold * 0.35;
     this.baseline += (level - this.baseline) * 0.06;
     this.previous = level;
-    if (hit) this.last = time;
+    if (hit) {
+      this.last = time;
+      this.strength = level;
+    }
     return hit;
   }
 }
@@ -78,6 +84,15 @@ function median(values) {
 }
 
 export function estimateTempo(onsets, referenceBpm, allowMissedBeats = true) {
+  const gaps = matchingBeatGaps(onsets, referenceBpm, allowMissedBeats);
+  return gaps === null ? null : Math.round(bpmForPeriod(median(gaps)));
+}
+
+function bpmForPeriod(period) {
+  return Math.min(MAX_BPM, Math.max(MIN_BPM, 60 / period));
+}
+
+function matchingBeatGaps(onsets, referenceBpm, allowMissedBeats, tolerance = 0.12) {
   if (onsets.length < 4) return null;
   const intervals = onsets.slice(1).map((time, index) => time - onsets[index]);
   let best = null;
@@ -94,7 +109,7 @@ export function estimateTempo(onsets, referenceBpm, allowMissedBeats = true) {
         const multiple = Math.round(gap / period);
         if (multiple < 1 || multiple > (allowMissedBeats ? 2 : 1)) continue;
         const normalized = gap / multiple;
-        if (Math.abs(normalized - period) > period * 0.12) continue;
+        if (Math.abs(normalized - period) > period * tolerance) continue;
         matches.push(normalized);
         score += multiple === 1 ? 1 : 0.6;
         if (multiple === 1) singleBeats++;
@@ -103,14 +118,32 @@ export function estimateTempo(onsets, referenceBpm, allowMissedBeats = true) {
       score -= 0.08 * Math.abs(Math.log2(bpm / referenceBpm));
       if (score > bestScore) {
         bestScore = score;
-        best = Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(60 / median(matches))));
+        best = matches;
       }
     }
   }
   return best;
 }
 
+export function estimatePulse(attacks, referenceBpm) {
+  if (attacks.length < 4) return null;
+  const accentFloor = Math.max(...attacks.map(({ level }) => level)) * 0.65;
+  if (attacks.at(-1).level < accentFloor) return null;
+  const accents = attacks.filter(({ level }) => level >= accentFloor).slice(-4);
+  const gaps = matchingBeatGaps(accents.map(({ time }) => time), referenceBpm, true, 0.17);
+  if (gaps === null) return null;
+  const middle = median(gaps);
+  const recent = gaps.at(-1) - middle;
+  const trend = Math.max(-0.07 * middle, Math.min(0.07 * middle, recent));
+  return bpmForPeriod(middle + trend * 0.65);
+}
+
 export function beatCorrection(onset, nextBeat, period) {
   const nearestBeat = nextBeat + Math.round((onset - nextBeat) / period) * period;
   return Math.max(-0.04, Math.min(0.04, (onset - nearestBeat) * 0.28));
+}
+
+export function nextPulse(anchor, now, lastBeat, period) {
+  const earliest = Math.max(now + 0.02, (lastBeat ?? -Infinity) + period * 0.62);
+  return anchor + Math.ceil((earliest - anchor) / period) * period;
 }

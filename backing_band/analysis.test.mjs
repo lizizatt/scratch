@@ -70,3 +70,142 @@ test("a locked band converges on a one-BPM change and keeps the tempo through a 
   assert.equal(band.locked, false);
   assert.equal(band.bpm, bpm);
 });
+
+function simulateBand(bpm = 100) {
+  const played = [];
+  const band = Object.assign(Object.create(Band.prototype), {
+    context: { currentTime: 0 },
+    detector: new OnsetDetector(),
+    energy: { getFloatTimeDomainData: (samples) => samples.fill(level) },
+    samples: new Float32Array(512),
+    sensitivity: 65,
+    nextAnalysis: Infinity,
+    nextBeat: 0.1,
+    beatIndex: 0,
+    beats: [],
+    playBeat: (time, beat) => played.push({ time, beat }),
+    onUpdate: () => {},
+  });
+  let tick = 0;
+  let level = 0;
+  band.setTempo("auto", bpm);
+
+  function run(until, attacks = []) {
+    let index = 0;
+    for (; tick / 200 <= until; tick++) {
+      const now = tick / 200;
+      while (attacks[index] && attacks[index][0] + 0.014 < now) index++;
+      const [onset, peak, initial = peak] = attacks[index] ?? [];
+      level = onset <= now ? (now - onset < 0.007 ? initial : peak) : 0;
+      band.context.currentTime = now;
+      band.tick();
+    }
+  }
+
+  return { band, played, run };
+}
+
+function pulse(bpm, start, count) {
+  return Array.from({ length: count }, (_, i) => [start + i * 60 / bpm, 0.12]);
+}
+
+function assertTempo(band, bpm, tolerance = 2) {
+  assert.equal(band.locked, true);
+  assert.ok(Math.abs(band.bpm - bpm) < tolerance, `Expected ${bpm} BPM, got ${band.bpm}`);
+}
+
+function assertPhase(played, attacks, maxError) {
+  for (const [time] of attacks) {
+    const error = Math.min(...played.map((beat) => Math.abs(beat.time - time)));
+    assert.ok(error < maxError, `Attack at ${time.toFixed(3)}s missed by ${error.toFixed(3)}s`);
+  }
+}
+
+test("locks promptly and holds phase across 70–160 BPM", () => {
+  for (const bpm of [70, 90, 108, 130, 160]) {
+    const { band, played, run } = simulateBand();
+    const attacks = pulse(bpm, 0.32, 14);
+    run(attacks[3][0] + 0.02, attacks.slice(0, 4));
+    assertTempo(band, bpm);
+    run(attacks.at(-1)[0] + 0.12, attacks.slice(4));
+    assertPhase(played, attacks.slice(5), 0.045);
+    assert.ok(played.every(({ beat }, i) => beat === i % 4));
+  }
+});
+
+test("weighs strum accents by peak energy rather than the first sampled frame", () => {
+  const { band, played, run } = simulateBand();
+  const beats = pulse(70, 0.32, 8);
+  const attacks = beats.flatMap(([time, peak], i) => [
+    [time, peak, [0.025, 0.073, 0.034, 0.052][i % 4]],
+    [time + 30 / 70, 0.052, 0.038],
+  ]);
+  run(attacks.at(-1)[0], attacks);
+  assertTempo(band, 70);
+  assertPhase(played, beats.slice(5), 0.045);
+});
+
+test("relocks within four new beats on acceleration and deceleration", () => {
+  for (const [from, to] of [[90, 140], [150, 75], [75, 150]]) {
+    const { band, played, run } = simulateBand();
+    const initial = pulse(from, 0.32, 12);
+    const changed = pulse(to, initial.at(-1)[0] + 60 / to, 9);
+    run(initial.at(-1)[0] + 0.025, initial);
+    assertTempo(band, from);
+    run(changed[3][0] + 0.02, changed.slice(0, 4));
+    assertTempo(band, to, 3);
+    run(changed.at(-1)[0] + 0.12, changed.slice(4));
+    assertPhase(played, changed.slice(5), 0.06);
+    assert.ok(played.every(({ time }, i) => i === 0 || time - played[i - 1].time > 0.23));
+  }
+});
+
+test("tracks rubato and accented strums without chasing subdivisions", () => {
+  const { band, played, run } = simulateBand();
+  const attacks = [];
+  const downbeats = [];
+  let time = 0.32;
+  const tempos = [88, 88, 88, 88, 91, 94, 97, 100, 103, 106, 109, 109, 106, 103, 100, 97, 94, 91, 88, 88, 88, 88];
+  for (const [i, bpm] of tempos.entries()) {
+    const period = 60 / bpm;
+    const onset = time + [0, 0.013, -0.01, 0.005][i % 4];
+    downbeats.push([onset, 0.12]);
+    if (i !== 9) attacks.push([onset, 0.12]);
+    attacks.push([time + period * (i % 2 ? 0.75 : 0.5), i % 3 ? 0.045 : 0.065]);
+    time += period;
+  }
+  run(attacks[21][0] + 0.02, attacks.slice(0, 22));
+  assertTempo(band, 109, 7);
+  run(time, attacks.slice(22));
+  assertTempo(band, 88, 3);
+  assertPhase(played, downbeats.slice(5), 0.115);
+});
+
+test("keeps the last pulse through a rest and retimes uncommitted beats when switching modes", () => {
+  const { band, played, run } = simulateBand(70);
+  const initial = pulse(70, 0.32, 7);
+  run(initial.at(-1)[0] + 0.25, initial);
+  assertTempo(band, 70);
+  run(initial.at(-1)[0] + 2.15);
+  assert.equal(band.locked, false);
+  assert.ok(Math.abs(band.bpm - 70) < 1);
+
+  const beforeManual = played.at(-1).time;
+  band.setTempo("manual", 160);
+  run(beforeManual + 0.82);
+  assert.ok(played.find(({ time }) => time > beforeManual).time - beforeManual < 0.54);
+  assert.equal(band.bpm, 160);
+
+  const tapTime = band.context.currentTime;
+  band.setTempo("manual", 110, tapTime);
+  run(tapTime + 2.2, pulse(150, tapTime + 0.02, 5));
+  assert.equal(band.bpm, 110);
+  assertPhase(played, pulse(110, tapTime + 60 / 110, 4), 0.03);
+
+  band.setTempo("auto", 110);
+  const fresh = pulse(150, band.context.currentTime + 0.04, 4);
+  run(fresh[2][0] + 0.02, fresh.slice(0, 3));
+  assert.equal(band.locked, false);
+  run(fresh[3][0] + 0.02, fresh.slice(3));
+  assertTempo(band, 150);
+});
