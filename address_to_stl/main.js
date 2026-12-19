@@ -70,14 +70,15 @@ const cornerDirections = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 const cornerNames = ['southwest', 'southeast', 'northeast', 'northwest'];
 cornerDirections.forEach(([sx, sy], index) => {
   const corner = L.marker(cornerPositions()[index], {
-    draggable: true, autoPan: true,
+    draggable: true,
     title: `Resize ${cornerNames[index]} corner`, alt: `Resize ${cornerNames[index]} corner`,
     icon: L.divIcon({ className: `resize-corner ${sx === sy ? 'nwse' : 'nesw'}`, iconSize: [28, 28], iconAnchor: [14, 14] }),
   }).addTo(map);
   let anchor;
-  corner.on('dragstart', () => { anchor = corners[(index + 2) % 4].getLatLng(); });
-  corner.on('drag', () => {
-    const point = corner.getLatLng();
+  corner.on('dragstart', () => { const p = corners[(index + 2) % 4].getLatLng(); anchor = { lat: p.lat, lng: p.lng }; });
+  corner.on('drag', ({ originalEvent }) => {
+    // Use the pointer, not the handle position that syncBoundary constrains.
+    const point = map.mouseEventToLatLng(originalEvent.touches?.[0] || originalEvent);
     const scale = metersPerDegree((anchor.lat + point.lat) / 2);
     const side = Math.max(sx * (point.lng - anchor.lng) * scale.lon, sy * (point.lat - anchor.lat) * scale.lat);
     const radius = Math.max(25, Math.min(400, Math.round(side / 2)));
