@@ -27,8 +27,12 @@ new generation finishes. A failed generation preserves the previous download.
 
 Generation can take several minutes and depends on third-party service availability.
 Buildings and hills are included; lidar surveys are historical, not live imagery.
-Empty coverage and upstream errors are shown in the page. Water and gaps in the
-surface are filled from nearest valid cells, as in the original CLI.
+Partial coverage is rendered from available returns; missing cells are estimated
+from their nearest valid neighbor and labeled in the preview. If a survey has no
+usable returns, the app tries other intersecting surveys (up to three, within the
+same tile budget). With no usable lidar, it exports a clearly labeled **flat base
+only**, not invented terrain. Service outages still show an error and preserve
+the previous model.
 
 ### Limits and operation
 

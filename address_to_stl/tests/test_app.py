@@ -3,14 +3,18 @@ import struct
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import requests
+from pyproj import Transformer
+from shapely.geometry import box, mapping
 
 import web
-from address_to_stl import build_dsm, generate_model, heightfield_solid, write_stl
+from address_to_stl import build_dsm, generate_model, heightfield_solid, project_candidates, write_stl
 
 
 class MeshTests(unittest.TestCase):
@@ -38,17 +42,77 @@ class MeshTests(unittest.TestCase):
             self.assertEqual(struct.unpack('<I', data[80:84])[0], len(tris))
             self.assertEqual(len(data), 84 + 50 * len(tris))
 
-    @patch('address_to_stl.pick_project', return_value='https://example.test/lidar')
+    @patch('address_to_stl.project_candidates', return_value=['https://example.test/lidar'])
     @patch('address_to_stl.Ept')
     def test_generation_width_is_exact_even_with_nondivisible_resolution(self, ept, _pick):
         instance = ept.return_value
         instance.crs, instance.unit = 3857, 1
         instance.nodes.return_value = ['0-0-0-0']
         instance.points.return_value = (np.array([0.]), np.array([0.]), np.array([10.]))
-        with patch('address_to_stl.build_dsm', side_effect=lambda x, y, z, x0, y0, nx, ny, res: np.zeros((ny, nx))):
-            tris, info = generate_model(37, -122, radius=25, res=4, size=120)
+        tris, info = generate_model(37, -122, radius=25, res=4, size=120)
         np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0)[:2], [120, 120])
         self.assertEqual(info['height_mm'], 2)
+
+
+class CoverageTests(unittest.TestCase):
+    def survey(self, keys=('tile',), empty=False):
+        cx, cy = Transformer.from_crs(4326, 3857, always_xy=True).transform(-122, 37)
+        arrays = tuple(np.array([]) for _ in range(3)) if empty else (np.array([cx]), np.array([cy]), np.array([10.]))
+        return SimpleNamespace(crs=3857, unit=1, nodes=lambda *a, **kw: list(keys), points=lambda *a: arrays)
+
+    def test_partial_surface_preserves_returns_and_fills_gaps(self):
+        grid, fraction = build_dsm(np.array([0., 2.]), np.array([0., 2.]), np.array([10., 20.]), 0, 0, 3, 3, 1, with_coverage=True)
+        self.assertEqual(grid[0, 0], 10)
+        self.assertEqual(grid[2, 2], 20)
+        self.assertTrue(np.isfinite(grid).all())
+        self.assertAlmostEqual(fraction, 7 / 9)
+
+    def test_empty_surface_is_a_flat_base_with_explicit_coverage(self):
+        grid, fraction = build_dsm(*[np.array([])] * 3, 0, 0, 3, 3, 1, with_coverage=True)
+        np.testing.assert_array_equal(grid, np.zeros((3, 3)))
+        self.assertEqual(fraction, 1)
+
+    @patch('address_to_stl.project_boundaries')
+    def test_survey_intersecting_only_the_edge_of_the_square_is_considered(self, boundaries):
+        boundaries.return_value = [dict(geometry=mapping(box(.0001, -.0001, .0005, .0001)), properties=dict(name='Coast_2020', count=2000000, url='https://example.test/coast/ept.json'))]
+        self.assertEqual(project_candidates(0, 0), [])
+        self.assertEqual(project_candidates(0, 0, radius=100), ['https://example.test/coast'])
+
+    @patch('address_to_stl.project_candidates', return_value=['empty', 'usable'])
+    @patch('address_to_stl.Ept')
+    def test_empty_survey_falls_back_to_another_overlapping_survey(self, ept, _projects):
+        ept.side_effect = [self.survey(empty=True), self.survey()]
+        tris, info = generate_model(37, -122, radius=25, res=4, progress=lambda _: None)
+        self.assertEqual(info['project'], 'usable')
+        self.assertEqual(info['points'], 1)
+        self.assertGreater(info['filled_fraction'], 0)
+        self.assertTrue(np.isfinite(tris).all())
+
+    @patch('address_to_stl.project_candidates', return_value=[])
+    def test_no_coverage_still_exports_a_labeled_flat_printable_base(self, _projects):
+        tris, info = generate_model(37, -122, radius=25, res=4, progress=lambda _: None)
+        self.assertEqual(info['points'], 0)
+        self.assertIsNone(info['project'])
+        self.assertEqual(info['filled_fraction'], 1)
+        np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 120, 2])
+
+    @patch('address_to_stl.project_candidates', return_value=['survey'])
+    @patch('address_to_stl.Ept')
+    def test_failed_tile_preserves_other_tiles_but_a_service_outage_is_not_flat_terrain(self, ept, _projects):
+        survey = self.survey(keys=['missing', 'usable'])
+        read = survey.points
+        def points(key, *args):
+            if key == 'missing':
+                raise requests.HTTPError('unavailable tile')
+            return read(key, *args)
+        survey.points = points
+        ept.return_value = survey
+        _tris, info = generate_model(37, -122, radius=25, res=4, progress=lambda _: None)
+        self.assertEqual(info['points'], 1)
+        self.assertEqual(info['failed_tiles'], 1)
+        survey.nodes = lambda *a, **kw: ['missing']
+        with self.assertRaisesRegex(ValueError, 'service unavailable'):
+            generate_model(37, -122, radius=25, res=4, progress=lambda _: None)
 
 
 class ApiTests(unittest.TestCase):

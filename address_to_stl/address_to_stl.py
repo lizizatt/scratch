@@ -5,6 +5,7 @@ python address_to_stl.py "Oakland City Hall, Oakland CA" -r 200 -o city_hall.stl
 """
 import argparse
 import io
+import math
 import re
 import struct
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +16,7 @@ import numpy as np
 import requests
 from pyproj import CRS, Transformer
 from scipy import ndimage
-from shapely.geometry import Point, shape
+from shapely.geometry import Point, box, shape
 
 UA = {"User-Agent": "address-to-stl/2.0"}
 BOUNDARIES = "https://usgs.entwine.io/boundaries/resources.geojson"
@@ -42,20 +43,26 @@ def project_boundaries():
     return get(BOUNDARIES).json()["features"]
 
 
-def pick_project(lat, lon):
-    pt = Point(lon, lat)
+def project_candidates(lat, lon, radius=0):
+    """Prefer recent, dense surveys intersecting any part of the footprint."""
+    dy = radius / 111320
+    dx = dy / math.cos(math.radians(lat))
+    area = box(lon - dx, lat - dy, lon + dx, lat + dy) if radius else Point(lon, lat)
     hits = []
     for f in project_boundaries():
         name = f["properties"]["name"]
-        if shape(f["geometry"]).contains(pt):
+        if shape(f["geometry"]).intersects(area):
             m = re.search(r"(20\d\d|19\d\d)$", name)
             hits.append((int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
-    if not hits:
+    hits.sort(key=lambda h: (h[1] > 1_000_000, h[0], h[1], h[2]), reverse=True)
+    return list(dict.fromkeys(h[3].rsplit("/", 1)[0] for h in hits))
+
+
+def pick_project(lat, lon):
+    projects = project_candidates(lat, lon)
+    if not projects:
         raise SystemExit("No USGS 3DEP lidar coverage at this location")
-    hits = [h for h in hits if h[1] > 1_000_000] or hits  # skip sparse legacy sets
-    hits.sort(reverse=True)
-    print("Using lidar project:", hits[0][2])
-    return hits[0][3].rsplit("/", 1)[0]
+    return projects[0]
 
 
 class Ept:
@@ -112,7 +119,7 @@ class Ept:
         return x[m], y[m], z[m]
 
 
-def build_dsm(x, y, z, x0, y0, nx, ny, res):
+def build_dsm(x, y, z, x0, y0, nx, ny, res, *, with_coverage=False):
     # Heights are mesh vertices, not lower-left cell corners: boundary vertices
     # collect nearby returns rather than needing a return exactly on the edge.
     ix = np.clip(np.floor((x - x0) / res + 0.5).astype(int), 0, nx - 1)
@@ -120,12 +127,13 @@ def build_dsm(x, y, z, x0, y0, nx, ny, res):
     grid = np.full((ny, nx), -np.inf)
     np.maximum.at(grid, (iy, ix), z)
     empty = ~np.isfinite(grid)
+    filled_fraction = float(empty.mean())
     if empty.all():
-        raise SystemExit("No lidar points in area")
-    if empty.any():  # fill holes (water, shadows, removed trees) from nearest cell
+        grid.fill(0)  # Honest empty result: a flat printable base, not invented terrain.
+    elif empty.any():  # fill holes (water, shadows, removed trees) from nearest cell
         idx = ndimage.distance_transform_edt(empty, return_distances=False, return_indices=True)
         grid = grid[tuple(idx)]
-    return grid
+    return (grid, filled_fraction) if with_coverage else grid
 
 
 def write_stl(path, tris):
@@ -163,36 +171,68 @@ def heightfield_solid(h, cell, base):
 
 def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
                    keep_veg=False, progress=print, max_nodes=None):
-    """Fetch real lidar and return a millimeter-scale solid and its metadata."""
+    """Use available lidar, estimate gaps, and label a flat base if none is found."""
     progress("Finding USGS lidar coverage…")
-    project = pick_project(lat, lon)
-    ept = Ept(project)
-    cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
-    r = radius / ept.unit
-    bbox = (cx - r, cy - r, cx + r, cy + r)
-    keys = ept.nodes(bbox, res * 0.5, max_nodes=max_nodes)
-    if not keys:
-        raise ValueError("No lidar nodes in this area. Try another location.")
-    progress(f"Downloading {len(keys)} lidar tiles…")
-    parts = []
-    with ThreadPoolExecutor(8) as ex:
-        for index, part in enumerate(ex.map(lambda k: ept.points(k, bbox, keep_veg), keys)):
-            parts.append(part)
-            progress(f"Reading lidar tiles: {index + 1} / {len(keys)}")
-    x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
-    progress(f"Building surface from {len(x):,} points…")
     # Include both boundaries so the exported model is exactly `size` mm wide.
     n = max(2, int(np.ceil(2 * radius / res)) + 1)
     step = 2 * radius / (n - 1)
-    h = build_dsm(x, y, z, bbox[0], bbox[1], n, n, step / ept.unit)
-    h = (h - h.min()) * ept.unit
+    h = np.zeros((n, n))
+    filled_fraction, points, attempted, failed_tiles = 1.0, 0, 0, 0
+    project, last_error = None, None
+    for candidate in project_candidates(lat, lon, radius)[:3]:
+        remaining = None if max_nodes is None else max_nodes - attempted
+        if remaining is not None and remaining <= 0:
+            break
+        try:
+            ept = Ept(candidate)
+            cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
+            r = radius / ept.unit
+            bbox = (cx - r, cy - r, cx + r, cy + r)
+            keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
+            attempted += len(keys)
+            if not keys:
+                continue
+            progress(f"Downloading {len(keys)} lidar tiles…")
+            parts = []
+            # One unavailable tile must not discard the usable part of a survey.
+            def read_tile(key):
+                try:
+                    return ept.points(key, bbox, keep_veg), None
+                except requests.RequestException as error:
+                    return None, error
+            with ThreadPoolExecutor(8) as ex:
+                for index, (part, error) in enumerate(ex.map(read_tile, keys)):
+                    if error is None:
+                        parts.append(part)
+                    else:
+                        failed_tiles += 1
+                        last_error = error
+                    progress(f"Reading lidar tiles: {index + 1} / {len(keys)}")
+            if not parts:
+                continue
+            x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
+            if not len(x):
+                progress("No usable returns in this survey; trying another…")
+                continue
+            progress(f"Building surface from {len(x):,} points…")
+            h, filled_fraction = build_dsm(x, y, z, bbox[0], bbox[1], n, n, step / ept.unit, with_coverage=True)
+            h = (h - h.min()) * ept.unit
+            project, points = candidate, len(x)
+            break
+        except requests.RequestException as error:
+            last_error = error
+    if not points:
+        if last_error is not None:
+            raise ValueError("Lidar service unavailable. Try again in a moment.") from last_error
+        progress("No usable lidar found; creating a flat base…")
     scale = size / (2 * radius)
     tris = heightfield_solid(h * vscale * scale, step * scale, 2.0)
-    return tris, {"points": len(x), "triangles": len(tris), "width_mm": size,
+    return tris, {"points": points, "triangles": len(tris), "width_mm": size,
                   "height_mm": float(h.max() * vscale * scale + 2),
                   "relief_m": float(h.max()), "project": project,
                   "radius": radius, "resolution": res, "size": size,
-                  "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon}
+                  "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
+                  "filled_fraction": filled_fraction, "failed_tiles": failed_tiles}
 
 
 def main():
