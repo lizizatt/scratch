@@ -154,7 +154,8 @@ class Ept:
 def supported_returns(x, y, z, res):
     """Conservatively reject isolated 3D noise without flattening supported roofs.
 
-    Use eight-neighbor mean distances and a generous density-relative cutoff.
+    Compare eight-neighbor 3D distances with local horizontal spacing, so dense
+    data elsewhere cannot cause a genuinely sparse terrain patch to be removed.
     Small/sparse selections are retained. Query in batches to bound temporary
     memory even for Fine jobs with millions of returns.
     """
@@ -162,12 +163,16 @@ def supported_returns(x, y, z, res):
         return np.ones(len(x), dtype=bool)
     cloud = np.column_stack([x, y, z])
     tree = cKDTree(cloud)
+    horizontal = cKDTree(cloud[:, :2])
     distances = np.empty(len(cloud))
+    spacing = np.empty(len(cloud))
     for start in range(0, len(cloud), 50_000):
         stop = start + 50_000
         near, _ = tree.query(cloud[start:stop], k=9, workers=2)
         distances[start:stop] = near[:, 1:].mean(axis=1)
-    threshold = max(3 * res, 6 * np.percentile(distances, 90), 1)
+        near_xy, _ = horizontal.query(cloud[start:stop, :2], k=9, workers=2)
+        spacing[start:stop] = near_xy[:, 1:].mean(axis=1)
+    threshold = np.maximum(max(3 * res, 30), 6 * spacing)
     return distances <= threshold
 
 

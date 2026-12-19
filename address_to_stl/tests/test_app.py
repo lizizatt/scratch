@@ -38,6 +38,16 @@ class MeshTests(unittest.TestCase):
         sparse = np.array([[0., 0., 400.], [200., 200., 0.]])
         self.assertTrue(supported_returns(*sparse.T, 1).all())
 
+    def test_mixed_density_preserves_a_sparsely_sampled_slope(self):
+        x, y = np.meshgrid(np.arange(100.) * .1, np.arange(100.) * .1)
+        dense = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])
+        sx, sy = np.meshgrid(np.arange(5.) * 30 + 100, np.arange(5.) * 30)
+        sparse = np.column_stack([sx.ravel(), sy.ravel(), (sx * .4).ravel()])
+        cloud = np.concatenate([dense, sparse, [[5., 5., 450.]]])
+        mask = supported_returns(*cloud.T, 1)
+        self.assertTrue(mask[:-1].all())
+        self.assertFalse(mask[-1])
+
     def test_near_boundary_returns_populate_both_boundary_vertices(self):
         x, y = np.meshgrid([0.1, 1., 1.9], [0.1, 1., 1.9])
         z = x + y
