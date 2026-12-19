@@ -75,3 +75,5 @@ python address_to_stl.py "Oakland City Hall, Oakland CA" -r 200 -o city_hall.stl
 `--size` (millimeter print width), `--vscale` (height exaggeration), `--veg` (keep
 vegetation). The shared pipeline now includes both footprint boundaries, so the
 exported width matches `--size` exactly. STL coordinates are in millimeters.
+Unlike the web preview's labeled flat-base fallback, the CLI exits without
+writing when no usable lidar returns exist, preserving any previous output file.

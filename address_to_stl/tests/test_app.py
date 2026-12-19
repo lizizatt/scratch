@@ -14,7 +14,7 @@ from pyproj import Geod, Transformer
 from shapely.geometry import box, mapping
 
 import web
-from address_to_stl import build_dsm, generate_model, heightfield_solid, project_candidates, write_stl
+from address_to_stl import build_dsm, generate_model, heightfield_solid, main, project_candidates, write_stl
 
 
 class MeshTests(unittest.TestCase):
@@ -126,6 +126,17 @@ class CoverageTests(unittest.TestCase):
         self.assertIsNone(info['project'])
         self.assertEqual(info['filled_fraction'], 1)
         np.testing.assert_allclose(np.ptp(tris.reshape(-1, 3), axis=0), [120, 120, 2])
+
+    @patch('address_to_stl.geocode', return_value=(37, -122))
+    @patch('address_to_stl.generate_model', return_value=(None, {'points': 0}))
+    def test_cli_does_not_replace_existing_stl_with_an_empty_base(self, _generate, _geocode):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'saved.stl'
+            output.write_bytes(b'existing terrain')
+            with patch('sys.argv', ['address_to_stl.py', 'Oakland', '-o', str(output)]):
+                with self.assertRaisesRegex(SystemExit, 'left unchanged'):
+                    main()
+            self.assertEqual(output.read_bytes(), b'existing terrain')
 
     @patch('address_to_stl.project_candidates', return_value=['survey'])
     @patch('address_to_stl.Ept')

@@ -262,6 +262,8 @@ def main():
     if min(a.radius, a.res, a.size, a.vscale) <= 0:
         ap.error("radius, resolution, size, and vertical scale must be positive")
     tris, info = generate_model(lat, lon, a.radius, a.res, a.size, a.vscale, a.veg)
+    if not info["points"]:
+        raise SystemExit("No usable lidar returns. Output file left unchanged.")
     write_stl(a.output, tris)
     print(f"Wrote {a.output}: {len(tris):,} triangles, {a.size:.0f} mm wide, "
           f"{info['height_mm']:.1f} mm tall")
