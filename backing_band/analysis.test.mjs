@@ -87,6 +87,29 @@ test("accepts the wider spectral peaks of a browser analyser", () => {
   assert.equal(matchChord(spectrumToChroma(spectrum, BIN_HZ))?.name, "Am");
 });
 
+test("recognizes a 48 kHz Blackman-windowed E2–G2–B2 chord", () => {
+  const phases = [40, 43, 47].map((note) => 2 * Math.PI * 440 * 2 ** ((note - 69) / 12) / SR);
+  const signal = Float64Array.from({ length: FFT_SIZE }, (_, i) => {
+    const phase = 2 * Math.PI * i / FFT_SIZE;
+    const window = 0.42 - 0.5 * Math.cos(phase) + 0.08 * Math.cos(2 * phase);
+    return window * 0.1 * phases.reduce((sum, step) => sum + Math.sin(step * i), 0);
+  });
+  const spectrum = new Float32Array(FFT_SIZE / 2).fill(-160);
+  for (let bin = 1; bin <= 24; bin++) {
+    let real = 0;
+    let imaginary = 0;
+    for (let i = 0; i < FFT_SIZE; i++) {
+      const phase = 2 * Math.PI * bin * i / FFT_SIZE;
+      real += signal[i] * Math.cos(phase);
+      imaginary += signal[i] * Math.sin(phase);
+    }
+    spectrum[bin] = 20 * Math.log10(Math.hypot(real, imaginary) / FFT_SIZE);
+  }
+  const tracker = new ChordTracker();
+  tracker.update(spectrum, BIN_HZ, 0.12, 0.01, 0);
+  assert.equal(tracker.update(spectrum, BIN_HZ, 0.12, 0.01, 0.04)?.name, "Em");
+});
+
 test("detects attacks, not sustained levels or repeated transients within one attack", () => {
   const detector = new OnsetDetector();
   const samples = [0.001, 0.08, 0.075, 0.02, 0.08, 0.001, 0.08];

@@ -57,7 +57,9 @@ export function extractChroma(spectrum, binHz) {
     const left = spectrum[bin - 1];
     const right = spectrum[bin + 1];
     if (peak < minPeakDb || peak <= left || peak < right) continue;
-    const localSkirt = Math.min(spectrum[bin - 3], spectrum[bin + 3]);
+    const localSkirt = Math.min(
+      spectrum[bin - 3], spectrum[bin - 2], spectrum[bin + 2], spectrum[bin + 3],
+    );
     if (peak - localSkirt < 6) continue;
     const denom = left - 2 * peak + right;
     const offset = Number.isFinite(left + right) && denom !== 0
