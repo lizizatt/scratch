@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { beatCorrection, estimateTempo, matchChord, OnsetDetector, spectrumToChroma } from "./analysis.mjs";
+import { Band } from "./audio.mjs";
 
 test("folds spectral peaks to pitch classes and recognizes major and minor triads", () => {
   const binHz = 48000 / 8192;
@@ -40,4 +41,32 @@ test("nudges the beat grid toward an onset without jumping by a full beat", () =
   assert.ok(beatCorrection(1.1, 1.5, 0.5) > 0);
   assert.ok(beatCorrection(0.9, 1.5, 0.5) < 0);
   assert.equal(beatCorrection(1.24, 1.5, 0.5), 0.04);
+});
+
+test("a locked band converges on a one-BPM change and keeps the tempo through a rest", () => {
+  let level = 0;
+  const band = {
+    bpm: 74,
+    locked: true,
+    mode: "auto",
+    onsets: [],
+    detector: new OnsetDetector(),
+    energy: { getFloatTimeDomainData: (samples) => samples.fill(level) },
+    samples: new Float32Array(512),
+    nextAnalysis: Infinity,
+    nextBeat: 0.8,
+    sensitivity: 65,
+  };
+  for (let beat = 0; beat < 14; beat++) {
+    const time = beat * 0.8;
+    level = 0.1;
+    Band.prototype.listen.call(band, time);
+    level = 0;
+    Band.prototype.listen.call(band, time + 0.1);
+  }
+  assert.ok(Math.abs(band.bpm - 75) < 0.02, `Expected tempo near 75 BPM, got ${band.bpm}`);
+  const bpm = band.bpm;
+  Band.prototype.listen.call(band, 14);
+  assert.equal(band.locked, false);
+  assert.equal(band.bpm, bpm);
 });

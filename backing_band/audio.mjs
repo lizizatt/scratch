@@ -102,7 +102,7 @@ export class Band {
         this.onsets.push(now);
         const estimate = estimateTempo(this.onsets, this.bpm);
         if (estimate !== null) {
-          this.bpm = this.locked ? Math.round(this.bpm * 0.65 + estimate * 0.35) : estimate;
+          this.bpm = this.locked ? this.bpm * 0.65 + estimate * 0.35 : estimate;
           this.locked = true;
           this.nudge = beatCorrection(now, this.nextBeat, 60 / this.bpm);
         }

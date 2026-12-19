@@ -10,7 +10,7 @@ let session;
 let taps = [];
 
 function render(band) {
-  const bpm = band?.bpm ?? readBpm();
+  const bpm = Math.round(band?.bpm ?? readBpm());
   const chord = band?.chord?.name ?? "—";
   const beat = band?.shownBeat ?? null;
   if (ui.tempo.value !== String(bpm)) ui.tempo.value = bpm;
