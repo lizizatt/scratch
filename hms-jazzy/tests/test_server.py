@@ -57,6 +57,7 @@ def test_pause_freezes_time_but_not_watchdog_and_reset_restores_defaults():
     '{"type":"control","port":"0","starboard":0}',
     '{"type":"pause","paused":"false"}',
     '{"type":"heading","heading_deg":12}',
+    '{"type":"heading","heading_deg":12,"throttle":0.3,"controller":"unknown"}',
     '{"type":"current","east_mps":4,"north_mps":0}',
     '{"type":"reset","extra":1}', 'null', '[]', 'invalid',
 ])
@@ -98,6 +99,22 @@ def test_waypoint_websocket_arrival_and_manual_override():
         state = until(socket, lambda s: s.get("mode") == "manual")
         assert state["waypoint"] is None
         assert state["command"] == {"port": 0.25, "starboard": 0.25}
+
+
+def test_rl_heading_websocket_engagement_and_neutral():
+    with TestClient(create_app()) as client, client.websocket_connect("/ws") as socket:
+        socket.receive_json()
+        socket.send_json({
+            "type": "heading", "controller": "rl", "heading_deg": 60, "throttle": 0.4,
+        })
+        state = until(socket, lambda s: s.get("mode") == "rl_heading")
+        assert state["water"]["height_m"] > 0
+        assert state["target_heading_deg"] == 60
+        assert state["command"]["port"] > state["command"]["starboard"]
+        socket.send_json({"type": "stop"})
+        state = until(socket, lambda s: s.get("mode") == "manual")
+        assert state["command"] == {"port": 0, "starboard": 0}
+        assert state["thrust_n"] == {"port": 0, "starboard": 0}
 
 
 def test_wave_and_mount_websocket_validation_and_rebuild():

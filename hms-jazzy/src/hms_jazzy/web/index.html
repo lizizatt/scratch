@@ -150,15 +150,18 @@
         </section>
 
         <section class="panel" aria-labelledby="heading-title">
-          <div class="panel-heading"><h2 id="heading-title">Heading hold</h2><span class="small-tag warm">Demo controller</span></div>
+          <div class="panel-heading"><h2 id="heading-title">Heading hold</h2><span class="small-tag warm">PD / RL</span></div>
           <form id="heading-form">
             <fieldset id="heading-controls" disabled>
-              <legend class="sr-only">Demo heading controller</legend>
+              <legend class="sr-only">Heading controllers</legend>
               <div class="form-grid"><div><label for="target-heading">Target heading <span>° true</span></label><input id="target-heading" name="heading" type="number" min="0" max="360" step="any" value="0" required></div><div><label for="cruise-throttle">Cruise throttle <span>%</span></label><input id="cruise-throttle" name="throttle" type="number" min="-100" max="100" step="any" value="30" required></div></div>
-              <button class="button primary full-width" type="submit">Engage heading hold <span aria-hidden="true">↗</span></button>
+              <div class="form-grid">
+                <button class="button full-width" type="submit" value="pd">Engage heading hold</button>
+                <button class="button primary full-width" type="submit" value="rl">Engage RL autopilot</button>
+              </div>
             </fieldset>
           </form>
-          <p class="panel-note">A demonstration controller, not a navigation system. Neutral cancels heading hold.</p>
+          <p class="panel-note">The RL policy learned to hold a heading in simulated waves. Neutral cancels either mode.</p>
         </section>
 
         <section class="panel" aria-labelledby="waypoint-title">

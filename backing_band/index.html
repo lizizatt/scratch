@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151813">
+  <title>Backing Band — browser jam room</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23151813'/%3E%3Cpath d='m16 5 11 11-11 11L5 16z' fill='%23ddf891'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23151813'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="kicker">◈ &nbsp; BROWSER JAM ROOM</p>
+      <h1>Backing <em>Band</em></h1>
+      <p class="intro">Play steady chords and hear drums and bass follow along.</p>
+    </header>
+
+    <section class="deck" aria-label="Band controls">
+      <div class="transport">
+        <p class="headphones" id="headphones"><strong>Put on headphones before using the mic.</strong> Speakers can feed the band back into the mic and interfere with chord and tempo detection.</p>
+        <div class="actions">
+          <button type="button" id="mic" aria-describedby="headphones">Start microphone</button>
+          <button type="button" class="secondary" id="demo">Try without a mic</button>
+        </div>
+        <p class="status" role="status" id="status">Allow microphone access when asked, or try the built-in demo. Mic audio stays on your device.</p>
+      </div>
+      <div class="readouts">
+        <div class="readout">
+          <span class="label">HEARD CHORD</span>
+          <output id="chord" aria-label="Heard chord" aria-live="off">—</output>
+        </div>
+        <div class="readout">
+          <span class="label">TEMPO · BPM</span>
+          <output id="tempo" aria-label="Tempo in beats per minute" aria-live="off">100</output>
+        </div>
+        <div class="readout">
+          <span class="label">BEAT · 4/4</span>
+          <div class="beats" id="beats" role="img" aria-label="Not playing">
+            <span>1</span><span>2</span><span>3</span><span>4</span>
+          </div>
+        </div>
+      </div>
+      <div class="settings">
+        <div>
+          <label for="mode">Tempo source</label>
+          <select id="mode">
+            <option value="auto">Follow playing</option>
+            <option value="manual">Manual / tap</option>
+          </select>
+        </div>
+        <div>
+          <label for="bpm">Starting / manual BPM</label>
+          <div class="tempo-controls">
+            <input id="bpm" type="number" min="55" max="200" value="100">
+            <button type="button" class="secondary" id="tap">Tap tempo</button>
+          </div>
+        </div>
+        <div>
+          <label for="sensitivity">Listening sensitivity</label>
+          <input id="sensitivity" type="range" min="0" max="100" value="65">
+          <meter id="level" aria-label="Input level" min="0" max="1" value="0"></meter>
+        </div>
+        <div>
+          <label for="volume">Band volume</label>
+          <input id="volume" type="range" min="0" max="100" value="55">
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p>Try clear major, minor, or seventh chords with steady attacks. A dash means no clear chord, so the bass rests. If the tempo feels off, tap along four or more times on <strong>Tap tempo</strong>.</p>
+    </footer>
+  </main>
+</body>
+</html>
