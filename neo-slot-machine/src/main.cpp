@@ -317,7 +317,10 @@ void setup() {
 
   pinMode(PIN_JOY_SW, INPUT_PULLUP);
   sceneAdsOk = ads.begin(ADS1115_ADDR, &Wire);
-  if (sceneAdsOk) ads.setGain(GAIN_ONE);
+  if (sceneAdsOk) {
+    ads.setGain(GAIN_ONE);
+    ads.setDataRate(RATE_ADS1115_860SPS);
+  }
 
 #if ARDUINO_USB_CDC_ON_BOOT
   Wire1.begin(PIN_NFC_SDA, PIN_NFC_SCL, 100000);
@@ -572,8 +575,15 @@ static void readJoystick(int &x, int &y, bool &pressed) {
     x = virtX; y = virtY; pressed = virtBtn;
     return;
   }
-  x = sceneAdsOk ? ads.readADC_SingleEnded(ADS_CH_X) : 13200;
-  y = sceneAdsOk ? ads.readADC_SingleEnded(ADS_CH_Y) : 13200;
+  static int cachedY = 13200;
+  static uint32_t lastAdcMs = 0;
+  uint32_t now = millis();
+  if (sceneAdsOk && (now - lastAdcMs >= 25)) {
+    lastAdcMs = now;
+    cachedY = ads.readADC_SingleEnded(ADS_CH_Y);
+  }
+  x = 13200;
+  y = cachedY;
   pressed = digitalRead(PIN_JOY_SW) == LOW;
 }
 
