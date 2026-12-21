@@ -640,12 +640,12 @@ void loop() {
   (void)lastHealth;
 #endif
 
-  // Poll PN532 for NeoBand tap (~8 Hz, short 10ms timeout to keep animation smooth)
-  if (sceneNfcOk && now - lastNfcPoll >= 120) {
+  // Poll PN532 for NeoBand tap (~6.5 Hz, 30ms timeout so InListPassiveTarget completes reliably)
+  if (sceneNfcOk && now - lastNfcPoll >= 150) {
     lastNfcPoll = now;
     uint8_t uid[7];
     uint8_t len = 0;
-    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 10)) {
+    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 30)) {
       lastSeen = now;
       String s = hexStr(uid, len, true);
       if (s != lastUid) {
@@ -674,7 +674,7 @@ void loop() {
   if (fpsLastMs == 0) fpsLastMs = now;
   fpsFrames++;
   if (now - fpsLastMs >= 3000) {
-    Serial.printf("fps=%.1f\n", (fpsFrames * 1000.0f) / (now - fpsLastMs));
+    Serial.printf("fps=%.1f nfc=%d ads=%d\n", (fpsFrames * 1000.0f) / (now - fpsLastMs), (int)sceneNfcOk, (int)sceneAdsOk);
     fpsFrames = 0;
     fpsLastMs = now;
   }
