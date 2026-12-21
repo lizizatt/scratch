@@ -224,7 +224,13 @@ void SlotGame::showNotify(const char *msg, bool italic, uint16_t color565, bool 
   rs_.notifyColor565 = color565;
   rs_.showNotify = true;
   notifyPersistent_ = persistent;
-  notifyUntilMs_ = persistent ? 0 : (nowMs + durMs);
+  if (persistent) {
+    notifyUntilMs_ = 0;
+  } else {
+    uint32_t lenDur = 2800u + (uint32_t)strlen(rs_.notifyText) * 80u;
+    uint32_t minDur = durMs * 2u;
+    notifyUntilMs_ = nowMs + (lenDur > minDur ? lenDur : minDur);
+  }
 }
 
 void SlotGame::showLoot(const char *mainText, const char *subText, uint32_t nowMs) {

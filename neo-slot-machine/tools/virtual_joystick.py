@@ -527,11 +527,18 @@ def refresh_console():
         console.configure(state="disabled")
 
 
+_prev_joy_active = False
+
+
 def tick():
+    global _prev_joy_active
     pump_serial()
     x = int((state["x"] + 1) / 2 * RAW_MAX)
     y = int((state["y"] + 1) / 2 * RAW_MAX)
-    send_cmd_bytes(f"J {x} {y} {int(state['btn'])}\n".encode())
+    joy_active = (state["x"] != 0.0 or state["y"] != 0.0 or bool(state["btn"]))
+    if joy_active or _prev_joy_active:
+        send_cmd_bytes(f"J {x} {y} {int(state['btn'])}\n".encode())
+    _prev_joy_active = joy_active
     draw()
     refresh_console()
     label.config(text=f"x={x:5d} y={y:5d} btn={int(state['btn'])}")
