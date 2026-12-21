@@ -273,11 +273,14 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
   if (st.showHud) {
     int nr, ng, nb;
     unpack565(st.nameColor565, nr, ng, nb);
-    char bankBuf[32], luckyBuf[32];
+    char bankBuf[32], bankAddBuf[24], luckyBuf[32];
     snprintf(bankBuf, sizeof(bankBuf), "BANK: %d", (int)st.bankPoints);
+    if (st.potPoints > 0) snprintf(bankAddBuf, sizeof(bankAddBuf), " +%d", (int)st.potPoints);
+    else bankAddBuf[0] = 0;
     snprintf(luckyBuf, sizeof(luckyBuf), "LUCKY SPINS: %d", (int)st.luckySpins);
+    int bankW = measureText(JB_BOLD_16, bankBuf);
     int w1 = measureText(JB_BOLD_16, st.playerName);
-    int w2 = measureText(JB_BOLD_16, bankBuf);
+    int w2 = bankW + (bankAddBuf[0] ? measureText(JB_BOLD_16, bankAddBuf) : 0);
     int w3 = measureText(JB_BOLD_16, luckyBuf);
     int boxW = std::max({w1, w2, w3, 140}) + 28;
     // Top-left box: drop shadow points right & down (+4, +4) toward screen center
@@ -285,6 +288,7 @@ static void renderHudStrip(const SlotRenderState &st, uint16_t *buf, int bufH, i
     fillRoundRectBlend(buf, bufH, yOff, 14, 14, boxW, 74, 10, 6, 8, 12, 224, 90, 125, 165, 115);
     drawText(buf, bufH, yOff, JB_BOLD_16, 28, 18, st.playerName, nr, ng, nb, false);
     drawText(buf, bufH, yOff, JB_BOLD_16, 28, 39, bankBuf, 232, 236, 244, false);
+    if (bankAddBuf[0]) drawText(buf, bufH, yOff, JB_BOLD_16, 28 + bankW, 39, bankAddBuf, nr, ng, nb, false);
     drawText(buf, bufH, yOff, JB_BOLD_16, 28, 59, luckyBuf, 255, 211, 77, false);
 
     char potBuf[32];
