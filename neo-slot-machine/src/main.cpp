@@ -640,12 +640,12 @@ void loop() {
   (void)lastHealth;
 #endif
 
-  // Poll PN532 for NeoBand tap (~12 Hz, short 25ms timeout to keep animation smooth)
-  if (sceneNfcOk && now - lastNfcPoll >= 80) {
+  // Poll PN532 for NeoBand tap (~8 Hz, short 10ms timeout to keep animation smooth)
+  if (sceneNfcOk && now - lastNfcPoll >= 120) {
     lastNfcPoll = now;
     uint8_t uid[7];
     uint8_t len = 0;
-    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 25)) {
+    if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, 10)) {
       lastSeen = now;
       String s = hexStr(uid, len, true);
       if (s != lastUid) {

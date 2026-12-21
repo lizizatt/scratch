@@ -122,13 +122,30 @@ static inline void blendPixel1(uint16_t *buf, int bufH, int x, int y, int r, int
                                 (bb * inv + b * alpha255) >> 8);
 }
 
-static void blendPixel2x2(uint16_t *buf, int bufH, int x2, int y2, int r, int g, int b, int alpha255) {
+static inline void blendPixel2x2(uint16_t *buf, int bufH, int x2, int y2, int r, int g, int b, int alpha255) {
   if (alpha255 <= 0) return;
   int px = x2 * 2, py = y2 * 2;
-  blendPixel1(buf, bufH, px, py, r, g, b, alpha255);
-  blendPixel1(buf, bufH, px + 1, py, r, g, b, alpha255);
-  blendPixel1(buf, bufH, px, py + 1, r, g, b, alpha255);
-  blendPixel1(buf, bufH, px + 1, py + 1, r, g, b, alpha255);
+  if ((unsigned)px >= SLOT_W || (unsigned)(py + 1) >= (unsigned)bufH) {
+    blendPixel1(buf, bufH, px, py, r, g, b, alpha255);
+    blendPixel1(buf, bufH, px + 1, py, r, g, b, alpha255);
+    blendPixel1(buf, bufH, px, py + 1, r, g, b, alpha255);
+    blendPixel1(buf, bufH, px + 1, py + 1, r, g, b, alpha255);
+    return;
+  }
+  uint16_t c;
+  if (alpha255 >= 255) {
+    c = pack565(r, g, b);
+  } else {
+    int br, bg, bb;
+    unpack565(buf[py * SLOT_W + px], br, bg, bb);
+    int inv = 255 - alpha255;
+    c = pack565((br * inv + r * alpha255) >> 8,
+                (bg * inv + g * alpha255) >> 8,
+                (bb * inv + b * alpha255) >> 8);
+  }
+  uint32_t pair = (uint32_t)c | ((uint32_t)c << 16);
+  *(uint32_t *)(buf + py * SLOT_W + px) = pair;
+  *(uint32_t *)(buf + (py + 1) * SLOT_W + px) = pair;
 }
 
 static void fillRoundRectBlend(uint16_t *buf, int bufH, int yOff, int x, int y, int w, int h, int rad,
@@ -546,18 +563,23 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       }
     }
 
-    // Additive Blender light-leak mask (in SRAM)
+    // Additive Blender light-leak mask (4 pixels at a time in SRAM)
     const uint8_t *lm = gLightMask + y0 * SLOT_3D_W;
-    const int nPx = curH * SLOT_3D_W;
-    for (int i = 0; i < nPx; i++) {
-      uint8_t m = lm[i];
-      if (m == 0) continue;
-      int br, bg, bb;
-      unpack565(strip3D[i], br, bg, bb);
-      br += (m * icR) >> 8;
-      bg += (m * icG) >> 8;
-      bb += (m * icB) >> 8;
-      strip3D[i] = pack565(br, bg, bb);
+    const uint32_t *m32 = (const uint32_t *)lm;
+    const int n4 = (curH * SLOT_3D_W) >> 2;
+    for (int i4 = 0; i4 < n4; i4++) {
+      if (m32[i4] == 0) continue;
+      int base = i4 << 2;
+      for (int k = 0; k < 4; k++) {
+        uint8_t m = lm[base + k];
+        if (m == 0) continue;
+        int br, bg, bb;
+        unpack565(strip3D[base + k], br, bg, bb);
+        br += (m * icR) >> 8;
+        bg += (m * icG) >> 8;
+        bb += (m * icB) >> 8;
+        strip3D[base + k] = pack565(br, bg, bb);
+      }
     }
 
     // Pre-rendered 3B celebration FX (160x96 smooth gradient ring + sweeping curtains + reel spotlights)
@@ -614,7 +636,7 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
       }
     }
 
-    // Soft pulsing golden edge-glow in Lucky Mode (synchronized with internal lub-dub heartbeat)
+    // Soft pulsing golden edge-glow in Lucky Mode (edge-only scan skips 88% of interior pixels)
     if (st.luckyBlend > 0.05f) {
       float glowPulse = st.luckyBlend * (0.62f + 0.48f * hb);
       int maxG = (int)(glowPulse * 145.0f);
@@ -625,23 +647,25 @@ void slotRenderBand(const SlotRenderState &st, uint16_t *fb, uint32_t nowMs, int
         int vy = 0;
         if (gy < EY) vy = ((EY - gy) * 255) / EY;
         else if (gy >= SLOT_3D_H - EY) vy = ((gy - (SLOT_3D_H - EY - 1)) * 255) / EY;
-        for (int px = 0; px < SLOT_3D_W; px++) {
+        auto applyEdge = [&](int px) {
           int vx = 0;
           if (px < EX) vx = ((EX - px) * 255) / EX;
           else if (px >= SLOT_3D_W - EX) vx = ((px - (SLOT_3D_W - EX - 1)) * 255) / EX;
           int v = std::max(vx, vy);
-          if (v <= 0) continue;
-          // Quadratic falloff for a soft feathered vignette glow
+          if (v <= 0) return;
           int fall = (v * v) >> 8;
           int addI = (fall * maxG) >> 8;
-          if (addI < 2) continue;
+          if (addI < 2) return;
           int idx = sy * SLOT_3D_W + px;
           int br, bg, bb;
           unpack565(strip3D[idx], br, bg, bb);
-          br += addI;
-          bg += (addI * 195) >> 8;
-          bb += (addI * 45) >> 8;
-          strip3D[idx] = pack565(br, bg, bb);
+          strip3D[idx] = pack565(br + addI, bg + ((addI * 195) >> 8), bb + ((addI * 45) >> 8));
+        };
+        if (vy > 0) {
+          for (int px = 0; px < SLOT_3D_W; px++) applyEdge(px);
+        } else {
+          for (int px = 0; px < EX; px++) applyEdge(px);
+          for (int px = SLOT_3D_W - EX; px < SLOT_3D_W; px++) applyEdge(px);
         }
       }
     }
