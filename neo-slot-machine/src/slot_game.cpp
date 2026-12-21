@@ -173,9 +173,26 @@ static float rand01() {
   return (float)(rand() & 0x7FFF) / 32768.0f;
 }
 
+void SlotGame::pushSfx(SlotSfx s) {
+  if (s == SFX_NONE) return;
+  int next = (sfxTail_ + 1) % MAX_SFX_QUEUE;
+  if (next == sfxHead_) return; // drop if full
+  sfxQueue_[sfxTail_] = s;
+  sfxTail_ = next;
+}
+
+SlotSfx SlotGame::popSfx() {
+  if (sfxHead_ == sfxTail_) return SFX_NONE;
+  SlotSfx s = sfxQueue_[sfxHead_];
+  sfxHead_ = (sfxHead_ + 1) % MAX_SFX_QUEUE;
+  return s;
+}
+
 void SlotGame::init(uint32_t nowMs) {
   srand(nowMs ^ 0x13572468u);
   slotInitDefaultState(rs_);
+  sfxHead_ = 0;
+  sfxTail_ = 0;
   hasBand_ = false;
   potPoints_ = 0;
   potLucky_ = 0;
@@ -362,6 +379,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       potPoints_ += 250;
       potLucky_ += 3;
       showLoot("+250", "+3 LUCKY SPINS", nowMs);
+      pushSfx(SFX_WIN_PRIMARY);
       if ((rand() % 10) == 0) {
         char fmsg[128];
         int pick = rand() % 3;
@@ -383,6 +401,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       potPoints_ += 50;
       potLucky_ += 1;
       showLoot("+50", "+1 LUCKY SPIN", nowMs);
+      pushSfx(SFX_WIN_SECONDARY);
       if ((rand() % 10) == 0) {
         char fmsg[160];
         int pick = rand() % 3;
@@ -416,6 +435,7 @@ void SlotGame::resolveScoredSpin(uint32_t nowMs) {
       char buf[16];
       snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
       showLoot(buf, ownCorp ? "(FACTION BONUS)" : "", nowMs);
+      pushSfx(ownCorp ? SFX_WIN_FACTION : SFX_WIN_TRIVIAL);
       if (currentBand_.corp != CORP_NONE && (rand() % 20) == 0) {
         char fmsg[160];
         int pick = rand() % 3;
@@ -488,11 +508,14 @@ void SlotGame::handleChallengeInput(JoyDir dir, uint32_t nowMs) {
   if (challengeSeq_[challengeProg_] == dir) {
     challengeProg_++;
     if (challengeProg_ >= CHALLENGE_LEN) {
+      pushSfx(SFX_LOGOUT);
       releaseSession(nowMs);
     } else {
+      pushSfx(SFX_CHALLENGE_STEP);
       renderChallenge(nowMs, false);
     }
   } else {
+    pushSfx(SFX_ERROR);
     generateChallenge(challengeWrongBand_, nowMs, true);
   }
 }
@@ -509,6 +532,7 @@ void SlotGame::releaseSession(uint32_t nowMs) {
 
 void SlotGame::commitLogout(ITag *tag, uint32_t nowMs) {
   if (simulateWriteFail_) {
+    pushSfx(SFX_ERROR);
     showNotify("NeoBand write failed - tap again!", false, make565(255, 130, 130), true, nowMs);
     return;
   }
@@ -516,10 +540,12 @@ void SlotGame::commitLogout(ITag *tag, uint32_t nowMs) {
   uint32_t newLucky = currentBand_.luckySpins + potLucky_;
   if (tag && !currentBand_.dmeBlocked) {
     if (!writeBandBalance(tag, newBank, newLucky)) {
+      pushSfx(SFX_ERROR);
       showNotify("NeoBand write failed!", false, make565(255, 130, 130), true, nowMs);
       return;
     }
   }
+  pushSfx(SFX_LOGOUT);
   char msg[160];
   snprintf(msg, sizeof(msg), "Your balance of %lu is on your NeoBand.\nThe Dame will keep her eye on you, %s.",
            (unsigned long)newBank, currentBand_.name);
@@ -547,11 +573,13 @@ void SlotGame::onJoystick(JoyDir dir, bool btnPressedEdge, uint32_t nowMs) {
     } else if (appState_ == STATE_LOGGED_IN) {
       performScoredSpin(nullptr, nowMs);
     } else if (appState_ == STATE_LOGOUT_PENDING) {
+      pushSfx(SFX_CHALLENGE_STEP);
       rs_.showNotify = false;
       notifyPersistent_ = false;
       setAppState(STATE_LOGGED_IN, nowMs);
     }
   } else if (dir == JOY_UP && appState_ == STATE_LOGGED_IN) {
+    pushSfx(SFX_CASHOUT_PROMPT);
     setAppState(STATE_LOGOUT_PENDING, nowMs);
     showNotify("Tap your NeoBand to cash out", false, make565(255, 224, 130), true, nowMs);
   }
@@ -563,6 +591,7 @@ void SlotGame::onBandTapped(const BandInfo &band, ITag *tagForWrite, uint32_t no
     else return;
   }
   if (appState_ == STATE_IDLE) {
+    pushSfx(SFX_LOGIN);
     currentBand_ = band;
     hasBand_ = true;
     potPoints_ = unclaimedPoints_;
@@ -588,6 +617,7 @@ void SlotGame::onBandTapped(const BandInfo &band, ITag *tagForWrite, uint32_t no
     if (sameUid) {
       commitLogout(tagForWrite, nowMs);
     } else {
+      pushSfx(SFX_ERROR);
       if (appState_ == STATE_LOGOUT_PENDING) setAppState(STATE_RECOVERY_CHALLENGE, nowMs);
       generateChallenge(true, nowMs);
     }
@@ -652,7 +682,11 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     }
 
     if (reelSpinning_[i]) {
+      int32_t prevSlot = (int32_t)floorf(rs_.position[i]);
       rs_.position[i] += reelVel_[i] * dt;
+      if ((int32_t)floorf(rs_.position[i]) != prevSlot) {
+        pushSfx(SFX_REEL_TICK);
+      }
       rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
       ticVel_[i] = 0.0f;
     } else if (reelHasTarget_[i]) {
@@ -663,6 +697,7 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
         rs_.position[i] = reelTarget_[i];
         reelHasTarget_[i] = false;
         reelVel_[i] = 0.0f;
+        pushSfx(SFX_REEL_STOP);
       } else {
         float k = dt * 6.0f;
         if (k > 1.0f) k = 1.0f;

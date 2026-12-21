@@ -102,6 +102,7 @@
 <body>
   <div class="header">
     <h1>NEOBAND SLOT MACHINE — ESP32-S3 FIRMWARE (WASM)</h1>
+    <button id="soundBtn" style="flex:0 0 auto;background:#13253a;border-color:#2c5282;color:#9bd8ff;">SOUND: ON</button>
   </div>
 
   <div class="stage">
@@ -156,10 +157,134 @@ const minorBtn = document.getElementById("minorBtn");
 const factionBtn = document.getElementById("factionBtn");
 const nonFactionBtn = document.getElementById("nonFactionBtn");
 const writeFailBtn = document.getElementById("writeFailBtn");
+const soundBtn = document.getElementById("soundBtn");
 const joyTrack = document.getElementById("joyTrack");
 const joyKnob = document.getElementById("joyKnob");
 
 let writeFail = false;
+let soundEnabled = true;
+
+// ---- Web Audio API Cyberpunk Slot Sound Synthesizer ----
+// Driven by the exact same SlotSfx enum that will drive the RP2040 Prop-Maker over I2C.
+let audioCtx = null;
+function ensureAudio() {
+  if (!soundEnabled) return null;
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+window.addEventListener("pointerdown", ensureAudio, { passive: true });
+window.addEventListener("keydown", ensureAudio, { passive: true });
+
+soundBtn.onclick = () => {
+  soundEnabled = !soundEnabled;
+  soundBtn.textContent = `SOUND: ${soundEnabled ? "ON" : "OFF"}`;
+  if (soundEnabled) ensureAudio();
+};
+
+function playTone(freq, dur, type = "triangle", vol = 0.14, delay = 0, endFreq = null) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+}
+
+function playNoiseClick(dur = 0.025, cutoff = 1800, vol = 0.08, delay = 0) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const filt = ctx.createBiquadFilter();
+  filt.type = "bandpass";
+  filt.frequency.value = cutoff;
+  const gain = ctx.createGain();
+  gain.gain.value = vol;
+  src.connect(filt);
+  filt.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(ctx.currentTime + delay);
+}
+
+let lastTickAt = 0;
+function triggerSfx(code) {
+  if (!soundEnabled || code === 0) return;
+  const now = performance.now();
+  switch (code) {
+    case 1: // SFX_LOGIN
+      playTone(440, 0.10, "sine", 0.12, 0.00);
+      playTone(659.25, 0.12, "triangle", 0.13, 0.07);
+      playTone(880, 0.22, "sine", 0.14, 0.14);
+      break;
+    case 2: // SFX_LOGOUT
+      playTone(784, 0.10, "sine", 0.12, 0.00);
+      playTone(587.33, 0.12, "triangle", 0.12, 0.08);
+      playTone(392, 0.25, "sine", 0.13, 0.16);
+      break;
+    case 3: // SFX_CASHOUT_PROMPT
+      playTone(523.25, 0.08, "triangle", 0.11, 0.00);
+      playTone(659.25, 0.11, "triangle", 0.11, 0.07);
+      break;
+    case 4: // SFX_REEL_TICK
+      if (now - lastTickAt > 28) {
+        lastTickAt = now;
+        playNoiseClick(0.018, 2400, 0.05);
+        playTone(260, 0.02, "triangle", 0.04, 0, 140);
+      }
+      break;
+    case 5: // SFX_REEL_STOP
+      playNoiseClick(0.045, 550, 0.14);
+      playTone(135, 0.09, "triangle", 0.16, 0, 55);
+      break;
+    case 6: // SFX_WIN_TRIVIAL
+      playTone(523.25, 0.12, "triangle", 0.12, 0.00);
+      playTone(659.25, 0.22, "sine", 0.14, 0.09);
+      break;
+    case 7: // SFX_WIN_FACTION
+      playTone(440, 0.14, "sawtooth", 0.07, 0.00);
+      playTone(554.37, 0.14, "triangle", 0.12, 0.07);
+      playTone(659.25, 0.16, "triangle", 0.13, 0.14);
+      playTone(880, 0.34, "sine", 0.15, 0.21);
+      break;
+    case 8: // SFX_WIN_SECONDARY
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+        playTone(f, 0.20, i % 2 ? "sawtooth" : "triangle", 0.10, i * 0.065);
+      });
+      playTone(196, 0.35, "sine", 0.16, 0, 98);
+      break;
+    case 9: // SFX_WIN_PRIMARY
+      playTone(110, 0.45, "sine", 0.22, 0, 55);
+      [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0].forEach((f, i) => {
+        playTone(f, 0.28, "triangle", 0.13, i * 0.06);
+        playTone(f * 0.5, 0.24, "sawtooth", 0.05, i * 0.06);
+      });
+      break;
+    case 10: // SFX_CHALLENGE_STEP
+      playTone(740, 0.07, "sine", 0.10);
+      break;
+    case 11: // SFX_ERROR
+      playTone(170, 0.16, "sawtooth", 0.12, 0.00, 120);
+      playTone(140, 0.18, "sawtooth", 0.11, 0.12, 95);
+      break;
+  }
+}
 
 createSlotFwModule().then(mod => {
   statusEl.textContent = "Running literal ESP32-S3 C++ firmware (slot_game.cpp + slot_renderer.cpp) in WebAssembly.";
@@ -233,6 +358,11 @@ createSlotFwModule().then(mod => {
     const bytes = new Uint8ClampedArray(mod.HEAPU8.buffer, ptr, 800 * 480 * 4);
     imgData.data.set(bytes);
     ctx.putImageData(imgData, 0, 0);
+
+    let sfx;
+    while ((sfx = mod._wasm_pop_sfx()) !== 0) {
+      triggerSfx(sfx);
+    }
 
     const st = mod._wasm_app_state(); // 0=IDLE, 1=LOGGED_IN, 2=LOGOUT_PENDING, 3=RECOVERY
     const loggedIn = st === 1;

@@ -23,6 +23,21 @@ enum JoyDir : uint8_t {
   JOY_DOWN = 2,
 };
 
+enum SlotSfx : uint8_t {
+  SFX_NONE = 0,
+  SFX_LOGIN = 1,
+  SFX_LOGOUT = 2,
+  SFX_CASHOUT_PROMPT = 3,
+  SFX_REEL_TICK = 4,
+  SFX_REEL_STOP = 5,
+  SFX_WIN_TRIVIAL = 6,
+  SFX_WIN_FACTION = 7,
+  SFX_WIN_SECONDARY = 8,
+  SFX_WIN_PRIMARY = 9,
+  SFX_CHALLENGE_STEP = 10,
+  SFX_ERROR = 11,
+};
+
 struct BandInfo {
   uint8_t uid[7];
   uint8_t uidLen;
@@ -52,8 +67,14 @@ public:
 
   const SlotRenderState &renderState() const { return rs_; }
   SlotAppState appState() const { return appState_; }
+  SlotSfx popSfx();
 
 private:
+  static constexpr int MAX_SFX_QUEUE = 24;
+  SlotSfx sfxQueue_[MAX_SFX_QUEUE] = {};
+  int sfxHead_ = 0;
+  int sfxTail_ = 0;
+  void pushSfx(SlotSfx s);
   SlotAppState appState_ = STATE_IDLE;
   SlotRenderState rs_;
 

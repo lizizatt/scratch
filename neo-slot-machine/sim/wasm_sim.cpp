@@ -141,3 +141,7 @@ WASM_EXPORT void wasm_force_nonfaction() {
 WASM_EXPORT int wasm_app_state() {
   return (int)gGame.appState();
 }
+
+WASM_EXPORT int wasm_pop_sfx() {
+  return (int)gGame.popSfx();
+}
