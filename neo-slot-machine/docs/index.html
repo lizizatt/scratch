@@ -196,12 +196,13 @@ function playSampleBuffer(key, vol = 0.85, rate = 1.0, delay = 0, offset = 0, du
   const ctx = ensureAudio();
   const buf = sfxBuffers[key];
   if (!ctx || !buf) return false;
-  const t0 = ctx.currentTime + delay;
+  const t0 = ctx.currentTime + delay + 0.004;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.playbackRate.setValueAtTime(rate, t0);
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(vol, t0);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(vol, t0 + 0.002);
   if (duration !== null) {
     const fadeStart = Math.max(0.005, duration - 0.012);
     gain.gain.setValueAtTime(vol, t0 + fadeStart);
@@ -224,10 +225,10 @@ function ensureAudio() {
     if (AC) {
       audioCtx = new AC();
       const comp = audioCtx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 12;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.002;
+      comp.threshold.value = -3;
+      comp.knee.value = 6;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
       comp.release.value = 0.08;
       comp.connect(audioCtx.destination);
       masterBus = comp;
@@ -336,12 +337,11 @@ function triggerSfx(code) {
       playTone(987.77, 0.055, "sine", 0.09, 0.00);
       playTone(1318.5, 0.085, "sine", 0.10, 0.06);
       break;
-    case 4: // SFX_REEL_TICK (clean de-crackled DS9 Dabo wheel peg-click samples)
+    case 4: // SFX_REEL_TICK (clean DS9 Dabo wheel peg-click sample)
       if (now - lastTickAt > 28) {
         lastTickAt = now;
-        pegIdx = (pegIdx + 1) & 1;
-        const rate = 0.97 + Math.random() * 0.06;
-        if (!playSampleBuffer(pegIdx ? "peg_tick_3" : "peg_tick_2", 0.65, rate)) {
+        const rate = 0.96 + Math.random() * 0.08;
+        if (!playSampleBuffer("peg_tick_2", 0.45, rate)) {
           playNoiseClick(0.016, 1750, 0.07);
           playTone(420, 0.022, "sine", 0.055, 0, 210);
         }
@@ -369,7 +369,7 @@ function triggerSfx(code) {
     case 8: // SFX_WIN_SECONDARY (pitched-tick jingle + double-voiced stuttering "d-d-dabo")
       if (sfxBuffers.peg_tick_2 && sfxBuffers.end_cue_2) {
         [1.0, 1.189, 1.335, 1.498, 1.782].forEach((r, i) => {
-          playSampleBuffer(i % 2 ? "peg_tick_3" : "peg_tick_2", 0.72, r, i * 0.08);
+          playSampleBuffer("peg_tick_2", 0.58, r, i * 0.08);
         });
         // Stuttering "d-d-" into double-voiced overlapping "DABO!"
         playSampleBuffer("end_cue_2", 0.65, 1.00, 0.44, 0.02, 0.115);
@@ -385,7 +385,7 @@ function triggerSfx(code) {
     case 9: // SFX_WIN_PRIMARY (pitched-tick fanfare + triple-voiced stuttering "d-d-d-dabo")
       if (sfxBuffers.peg_tick_2 && sfxBuffers.end_cue_2) {
         [1.0, 1.25, 1.498, 1.25, 1.498, 1.782, 2.0, 2.245].forEach((r, i) => {
-          playSampleBuffer(i % 2 ? "peg_tick_3" : "peg_tick_2", 0.75, r, i * 0.072);
+          playSampleBuffer("peg_tick_2", 0.60, r, i * 0.072);
         });
         // Triple-stutter "d-d-d-" into triple-voiced overlapping chordal "DABO!"
         playSampleBuffer("end_cue_2", 0.65, 1.000, 0.62, 0.02, 0.11);
