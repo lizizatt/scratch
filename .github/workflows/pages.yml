@@ -43,7 +43,7 @@ jobs:
             -s MODULARIZE=1 \
             -s EXPORT_NAME='createSlotFwModule' \
             -o site/slot_fw.js
-          cp neo-slot-machine/docs/index.html site/index.html
+          cp -r neo-slot-machine/docs/* site/
 
       - uses: actions/upload-pages-artifact@v3
         with:
