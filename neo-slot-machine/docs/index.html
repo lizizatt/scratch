@@ -164,7 +164,7 @@ const joyKnob = document.getElementById("joyKnob");
 let writeFail = false;
 let soundEnabled = true;
 
-// ---- Web Audio API Cyberpunk Slot Sound Synthesizer ----
+// ---- Web Audio API DS9-Dabo Sound Synthesizer ----
 // Driven by the exact same SlotSfx enum that will drive the RP2040 Prop-Maker over I2C.
 let audioCtx = null;
 function ensureAudio() {
@@ -185,7 +185,7 @@ soundBtn.onclick = () => {
   if (soundEnabled) ensureAudio();
 };
 
-function playTone(freq, dur, type = "triangle", vol = 0.14, delay = 0, endFreq = null) {
+function playTone(freq, dur, type = "sine", vol = 0.14, delay = 0, endFreq = null) {
   const ctx = ensureAudio();
   if (!ctx) return;
   const t0 = ctx.currentTime + delay;
@@ -195,7 +195,7 @@ function playTone(freq, dur, type = "triangle", vol = 0.14, delay = 0, endFreq =
   osc.frequency.setValueAtTime(freq, t0);
   if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+  gain.gain.linearRampToValueAtTime(vol, t0 + 0.006);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(gain);
   gain.connect(ctx.destination);
@@ -203,7 +203,38 @@ function playTone(freq, dur, type = "triangle", vol = 0.14, delay = 0, endFreq =
   osc.stop(t0 + dur + 0.02);
 }
 
-function playNoiseClick(dur = 0.025, cutoff = 1800, vol = 0.08, delay = 0) {
+// Glassy 90s-sci-fi FM chime/bell (used for DS9 Dabo wheel wins & Trek console chirps)
+function playFmChime(freq, dur, modRatio = 2.756, modDepth = 180, vol = 0.13, delay = 0) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + delay;
+  const car = ctx.createOscillator();
+  const mod = ctx.createOscillator();
+  const modGain = ctx.createGain();
+  const env = ctx.createGain();
+
+  car.type = "sine";
+  car.frequency.setValueAtTime(freq, t0);
+  mod.type = "sine";
+  mod.frequency.setValueAtTime(freq * modRatio, t0);
+  modGain.gain.setValueAtTime(modDepth, t0);
+  modGain.gain.exponentialRampToValueAtTime(1, t0 + dur * 0.7);
+
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(vol, t0 + 0.005);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  mod.connect(modGain);
+  modGain.connect(car.frequency);
+  car.connect(env);
+  env.connect(ctx.destination);
+  car.start(t0);
+  mod.start(t0);
+  car.stop(t0 + dur + 0.02);
+  mod.stop(t0 + dur + 0.02);
+}
+
+function playNoiseClick(dur = 0.022, cutoff = 1650, vol = 0.08, delay = 0) {
   const ctx = ensureAudio();
   if (!ctx) return;
   const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
@@ -215,6 +246,7 @@ function playNoiseClick(dur = 0.025, cutoff = 1800, vol = 0.08, delay = 0) {
   const filt = ctx.createBiquadFilter();
   filt.type = "bandpass";
   filt.frequency.value = cutoff;
+  filt.Q.value = 3.2;
   const gain = ctx.createGain();
   gain.gain.value = vol;
   src.connect(filt);
@@ -228,60 +260,56 @@ function triggerSfx(code) {
   if (!soundEnabled || code === 0) return;
   const now = performance.now();
   switch (code) {
-    case 1: // SFX_LOGIN
-      playTone(440, 0.10, "sine", 0.12, 0.00);
-      playTone(659.25, 0.12, "triangle", 0.13, 0.07);
-      playTone(880, 0.22, "sine", 0.14, 0.14);
+    case 1: // SFX_LOGIN (clean 24th-century console chirp)
+      playTone(1046.5, 0.065, "sine", 0.10, 0.00);
+      playTone(1396.9, 0.095, "sine", 0.11, 0.06);
       break;
-    case 2: // SFX_LOGOUT
-      playTone(784, 0.10, "sine", 0.12, 0.00);
-      playTone(587.33, 0.12, "triangle", 0.12, 0.08);
-      playTone(392, 0.25, "sine", 0.13, 0.16);
+    case 2: // SFX_LOGOUT (descending console chime)
+      playTone(1318.5, 0.07, "sine", 0.10, 0.00);
+      playTone(880.0,  0.14, "sine", 0.11, 0.065);
       break;
-    case 3: // SFX_CASHOUT_PROMPT
-      playTone(523.25, 0.08, "triangle", 0.11, 0.00);
-      playTone(659.25, 0.11, "triangle", 0.11, 0.07);
+    case 3: // SFX_CASHOUT_PROMPT (double-pip prompt)
+      playTone(987.77, 0.055, "sine", 0.09, 0.00);
+      playTone(1318.5, 0.085, "sine", 0.10, 0.06);
       break;
-    case 4: // SFX_REEL_TICK
-      if (now - lastTickAt > 28) {
+    case 4: // SFX_REEL_TICK (wooden/metallic Dabo peg-click clatter)
+      if (now - lastTickAt > 24) {
         lastTickAt = now;
-        playNoiseClick(0.018, 2400, 0.05);
-        playTone(260, 0.02, "triangle", 0.04, 0, 140);
+        playNoiseClick(0.016, 1750, 0.07);
+        playTone(420, 0.022, "sine", 0.055, 0, 210);
       }
       break;
-    case 5: // SFX_REEL_STOP
-      playNoiseClick(0.045, 550, 0.14);
-      playTone(135, 0.09, "triangle", 0.16, 0, 55);
+    case 5: // SFX_REEL_STOP (wheel latch clack + muted wood thump)
+      playNoiseClick(0.032, 950, 0.12);
+      playTone(190, 0.075, "triangle", 0.14, 0, 72);
       break;
-    case 6: // SFX_WIN_TRIVIAL
-      playTone(523.25, 0.12, "triangle", 0.12, 0.00);
-      playTone(659.25, 0.22, "sine", 0.14, 0.09);
+    case 6: // SFX_WIN_TRIVIAL (light Dabo pair chime)
+      playFmChime(880.0,  0.18, 2.0, 90, 0.10, 0.00);
+      playFmChime(1174.7, 0.26, 2.0, 110, 0.11, 0.08);
       break;
-    case 7: // SFX_WIN_FACTION
-      playTone(440, 0.14, "sawtooth", 0.07, 0.00);
-      playTone(554.37, 0.14, "triangle", 0.12, 0.07);
-      playTone(659.25, 0.16, "triangle", 0.13, 0.14);
-      playTone(880, 0.34, "sine", 0.15, 0.21);
-      break;
-    case 8: // SFX_WIN_SECONDARY
-      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
-        playTone(f, 0.20, i % 2 ? "sawtooth" : "triangle", 0.10, i * 0.065);
-      });
-      playTone(196, 0.35, "sine", 0.16, 0, 98);
-      break;
-    case 9: // SFX_WIN_PRIMARY
-      playTone(110, 0.45, "sine", 0.22, 0, 55);
-      [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0].forEach((f, i) => {
-        playTone(f, 0.28, "triangle", 0.13, i * 0.06);
-        playTone(f * 0.5, 0.24, "sawtooth", 0.05, i * 0.06);
+    case 7: // SFX_WIN_FACTION (upbeat Quark's bar chime flourish)
+      [587.33, 739.99, 880.0, 1174.66].forEach((f, i) => {
+        playFmChime(f, 0.24, 2.0, 130, 0.11, i * 0.065);
       });
       break;
-    case 10: // SFX_CHALLENGE_STEP
-      playTone(740, 0.07, "sine", 0.10);
+    case 8: // SFX_WIN_SECONDARY (bright Ferengi bell cascade)
+      [659.25, 880.0, 1046.5, 1318.5, 1760.0].forEach((f, i) => {
+        playFmChime(f, 0.30, 2.756, 220, 0.12, i * 0.06);
+      });
       break;
-    case 11: // SFX_ERROR
-      playTone(170, 0.16, "sawtooth", 0.12, 0.00, 120);
-      playTone(140, 0.18, "sawtooth", 0.11, 0.12, 95);
+    case 9: // SFX_WIN_PRIMARY ("DABO!" — rapid shimmering gold bell cascade + harmonic ring)
+      [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0, 2637.0].forEach((f, i) => {
+        playFmChime(f, 0.38, 2.756, 280, 0.13, i * 0.05);
+      });
+      playFmChime(1046.5, 0.65, 1.5, 160, 0.11, 0.42);
+      playFmChime(1567.98, 0.65, 1.5, 160, 0.10, 0.46);
+      break;
+    case 10: // SFX_CHALLENGE_STEP (crisp LCARS-style pip)
+      playTone(1174.7, 0.05, "sine", 0.09);
+      break;
+    case 11: // SFX_ERROR (classic Trek double low boop)
+      playTone(215, 0.11, "triangle", 0.13, 0.00, 195);
+      playTone(175, 0.16, "triangle", 0.13, 0.13, 155);
       break;
   }
 }

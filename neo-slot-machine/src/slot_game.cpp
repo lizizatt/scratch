@@ -692,6 +692,7 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     } else if (reelHasTarget_[i]) {
       rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
       ticVel_[i] = 0.0f;
+      int32_t prevSlot = (int32_t)floorf(rs_.position[i]);
       float diff = reelTarget_[i] - rs_.position[i];
       if (fabsf(diff) < 0.01f) {
         rs_.position[i] = reelTarget_[i];
@@ -702,6 +703,9 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
         float k = dt * 6.0f;
         if (k > 1.0f) k = 1.0f;
         rs_.position[i] += diff * k;
+        if ((int32_t)floorf(rs_.position[i]) != prevSlot) {
+          pushSfx(SFX_REEL_TICK);
+        }
       }
     } else if (!anySpinning_ && (int32_t)(nowMs - ticHoldUntilMs_) >= 0) {
       nextTicSec_[i] -= dt;
