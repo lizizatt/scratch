@@ -190,7 +190,9 @@ function preloadSfx(ctx) {
   }
 }
 
-function playSampleBuffer(key, vol = 0.85, rate = 1.0, delay = 0) {
+let masterBus = null;
+
+function playSampleBuffer(key, vol = 0.85, rate = 1.0, delay = 0, offset = 0, duration = null) {
   const ctx = ensureAudio();
   const buf = sfxBuffers[key];
   if (!ctx || !buf) return false;
@@ -200,9 +202,18 @@ function playSampleBuffer(key, vol = 0.85, rate = 1.0, delay = 0) {
   src.playbackRate.setValueAtTime(rate, t0);
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(vol, t0);
+  if (duration !== null) {
+    const fadeStart = Math.max(0.005, duration - 0.012);
+    gain.gain.setValueAtTime(vol, t0 + fadeStart);
+    gain.gain.linearRampToValueAtTime(0.0001, t0 + duration);
+  }
   src.connect(gain);
-  gain.connect(ctx.destination);
-  src.start(t0);
+  gain.connect(masterBus || ctx.destination);
+  if (duration !== null) {
+    src.start(t0, offset, duration + 0.01);
+  } else {
+    src.start(t0, offset);
+  }
   return true;
 }
 
@@ -210,7 +221,17 @@ function ensureAudio() {
   if (!soundEnabled) return null;
   if (!audioCtx) {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) audioCtx = new AC();
+    if (AC) {
+      audioCtx = new AC();
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 12;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.08;
+      comp.connect(audioCtx.destination);
+      masterBus = comp;
+    }
   }
   if (audioCtx) {
     if (audioCtx.state === "suspended") audioCtx.resume();
@@ -315,49 +336,64 @@ function triggerSfx(code) {
       playTone(987.77, 0.055, "sine", 0.09, 0.00);
       playTone(1318.5, 0.085, "sine", 0.10, 0.06);
       break;
-    case 4: // SFX_REEL_TICK (DS9 Dabo wheel peg-click samples)
-      if (now - lastTickAt > 24) {
+    case 4: // SFX_REEL_TICK (clean de-crackled DS9 Dabo wheel peg-click samples)
+      if (now - lastTickAt > 28) {
         lastTickAt = now;
-        pegIdx = (pegIdx + 1) & 3;
+        pegIdx = (pegIdx + 1) & 1;
         const rate = 0.97 + Math.random() * 0.06;
-        if (!playSampleBuffer(`peg_tick_${pegIdx + 1}`, 0.72, rate)) {
+        if (!playSampleBuffer(pegIdx ? "peg_tick_3" : "peg_tick_2", 0.65, rate)) {
           playNoiseClick(0.016, 1750, 0.07);
           playTone(420, 0.022, "sine", 0.055, 0, 210);
         }
       }
       break;
     case 5: // SFX_REEL_STOP (pitched-down Dabo peg detent + muted wood thump)
-      if (!playSampleBuffer("peg_tick_1", 0.90, 0.68)) {
+      if (!playSampleBuffer("peg_tick_2", 0.85, 0.68)) {
         playNoiseClick(0.032, 950, 0.12);
       }
-      playTone(145, 0.07, "triangle", 0.11, 0, 62);
+      playTone(145, 0.07, "triangle", 0.10, 0, 62);
       break;
     case 6: // SFX_WIN_TRIVIAL (light Dabo end cue)
-      if (!playSampleBuffer("end_cue_1", 0.82, 1.0)) {
+      if (!playSampleBuffer("end_cue_1", 0.80, 1.0)) {
         playFmChime(880.0,  0.18, 2.0, 90, 0.10, 0.00);
         playFmChime(1174.7, 0.26, 2.0, 110, 0.11, 0.08);
       }
       break;
-    case 7: // SFX_WIN_FACTION (DS9 Dabo win cue)
-      if (!playSampleBuffer("end_cue_2", 0.85, 1.0)) {
+    case 7: // SFX_WIN_FACTION (just "DABO!")
+      if (!playSampleBuffer("end_cue_2", 0.90, 1.0)) {
         [587.33, 739.99, 880.0, 1174.66].forEach((f, i) => {
           playFmChime(f, 0.24, 2.0, 130, 0.11, i * 0.065);
         });
       }
       break;
-    case 8: // SFX_WIN_SECONDARY (DS9 Dabo end cue + bright shimmer)
-      if (playSampleBuffer("end_cue_2", 0.90, 1.0)) {
-        playSampleBuffer("end_cue_1", 0.45, 1.25, 0.18);
+    case 8: // SFX_WIN_SECONDARY (pitched-tick jingle + double-voiced stuttering "d-d-dabo")
+      if (sfxBuffers.peg_tick_2 && sfxBuffers.end_cue_2) {
+        [1.0, 1.189, 1.335, 1.498, 1.782].forEach((r, i) => {
+          playSampleBuffer(i % 2 ? "peg_tick_3" : "peg_tick_2", 0.72, r, i * 0.08);
+        });
+        // Stuttering "d-d-" into double-voiced overlapping "DABO!"
+        playSampleBuffer("end_cue_2", 0.65, 1.00, 0.44, 0.02, 0.115);
+        playSampleBuffer("end_cue_2", 0.72, 1.06, 0.54, 0.02, 0.115);
+        playSampleBuffer("end_cue_2", 0.85, 1.000, 0.64);
+        playSampleBuffer("end_cue_2", 0.72, 1.2599, 0.67);
       } else {
         [659.25, 880.0, 1046.5, 1318.5, 1760.0].forEach((f, i) => {
           playFmChime(f, 0.30, 2.756, 220, 0.12, i * 0.06);
         });
       }
       break;
-    case 9: // SFX_WIN_PRIMARY ("DABO!" — full end_cue_1 -> end_cue_2 + harmonic shimmer)
-      if (playSampleBuffer("end_cue_1", 0.90, 1.0, 0.0)) {
-        playSampleBuffer("end_cue_2", 0.95, 1.0, 0.16);
-        playSampleBuffer("end_cue_2", 0.35, 1.5, 0.20);
+    case 9: // SFX_WIN_PRIMARY (pitched-tick fanfare + triple-voiced stuttering "d-d-d-dabo")
+      if (sfxBuffers.peg_tick_2 && sfxBuffers.end_cue_2) {
+        [1.0, 1.25, 1.498, 1.25, 1.498, 1.782, 2.0, 2.245].forEach((r, i) => {
+          playSampleBuffer(i % 2 ? "peg_tick_3" : "peg_tick_2", 0.75, r, i * 0.072);
+        });
+        // Triple-stutter "d-d-d-" into triple-voiced overlapping chordal "DABO!"
+        playSampleBuffer("end_cue_2", 0.65, 1.000, 0.62, 0.02, 0.11);
+        playSampleBuffer("end_cue_2", 0.72, 1.122, 0.71, 0.02, 0.11);
+        playSampleBuffer("end_cue_2", 0.78, 1.2599, 0.80, 0.02, 0.11);
+        playSampleBuffer("end_cue_2", 0.88, 1.0000, 0.90);
+        playSampleBuffer("end_cue_2", 0.72, 1.2599, 0.93);
+        playSampleBuffer("end_cue_2", 0.66, 1.4983, 0.96);
       } else {
         [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0, 2637.0].forEach((f, i) => {
           playFmChime(f, 0.38, 2.756, 280, 0.13, i * 0.05);
