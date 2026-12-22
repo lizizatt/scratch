@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NeoBand Sound Design Suite — Audition &amp; Dial In</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px; background: #0a0d12; color: #e2e8f0;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  h1 { font-size: 18px; margin: 0 0 6px; color: #9bd8ff; }
+  p.sub { margin: 0 0 14px; font-size: 13px; color: #94a3b8; }
+  .toolbar {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 16px; padding: 10px 12px; background: #121822;
+    border: 1px solid #243040; border-radius: 8px;
+  }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: #111722; border: 1px solid #263142; border-radius: 10px;
+    padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-head {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  }
+  .card h2 { font-size: 14px; margin: 0; color: #ffd34d; }
+  .card .id-tag { font-size: 11px; font-family: monospace; color: #7c93ad; }
+  .card p { font-size: 12px; margin: 0; color: #94a3b8; }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button {
+    background: #1b2432; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: 600;
+    cursor: pointer; flex: 1 1 auto;
+  }
+  button:hover { background: #263347; border-color: #4b6180; }
+  button.primary { background: #13253a; border-color: #2c5282; color: #9bd8ff; }
+  button.selected { background: #3b2d0a; border-color: #ffd34d; color: #ffd34d; }
+  .sliders {
+    display: grid; grid-template-columns: 78px 1fr 44px; gap: 4px 8px;
+    align-items: center; font-size: 11px; color: #94a3b8;
+    background: #0c1119; padding: 7px 9px; border-radius: 6px;
+  }
+  .sliders input[type=range] { width: 100%; accent-color: #48c4ff; }
+  .val { font-family: monospace; text-align: right; color: #cbd5e1; }
+  #exportBox {
+    width: 100%; margin-top: 14px; background: #0c1119; color: #9bd8ff;
+    border: 1px solid #263142; border-radius: 8px; padding: 10px;
+    font-family: monospace; font-size: 11px; display: none; white-space: pre;
+  }
+</style>
+</head>
+<body>
+  <h1>NeoBand Slot Machine — Sound Design Audition Suite</h1>
+  <p class="sub">Audition each individual cue, switch between <strong>Variant A / B / C</strong>, and dial in Pitch, Speed, and Tone. Click <strong>Copy / Show Tuning</strong> to export your choices.</p>
+
+  <div class="toolbar">
+    <button class="primary" id="seqPrimary">Play Spin &rarr; Primary Jackpot</button>
+    <button class="primary" id="seqSecondary">Play Spin &rarr; Secondary</button>
+    <button class="primary" id="seqFaction">Play Spin &rarr; Faction</button>
+    <button id="exportBtn">Show Tuning JSON</button>
+    <span style="font-size:12px;color:#94a3b8;">Master Vol:</span>
+    <input id="masterVol" type="range" min="0.1" max="1.5" step="0.05" value="1.0" style="width:110px;">
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <pre id="exportBox"></pre>
+
+<script>
+let audioCtx = null;
+function ctx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+function master() { return parseFloat(document.getElementById("masterVol").value); }
+
+function tone(freq, dur, type = "sine", vol = 0.14, delay = 0, endFreq = null) {
+  const c = ctx();
+  const t0 = c.currentTime + delay;
+  const osc = c.createOscillator();
+  const g = c.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(vol * master(), t0 + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(c.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.02);
+}
+
+function fm(freq, dur, ratio = 2.756, depth = 180, vol = 0.13, delay = 0) {
+  const c = ctx();
+  const t0 = c.currentTime + delay;
+  const car = c.createOscillator();
+  const mod = c.createOscillator();
+  const mg = c.createGain();
+  const env = c.createGain();
+  car.type = "sine"; car.frequency.setValueAtTime(freq, t0);
+  mod.type = "sine"; mod.frequency.setValueAtTime(freq * ratio, t0);
+  mg.gain.setValueAtTime(depth, t0);
+  mg.gain.exponentialRampToValueAtTime(1, t0 + dur * 0.75);
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(vol * master(), t0 + 0.005);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  mod.connect(mg); mg.connect(car.frequency);
+  car.connect(env); env.connect(c.destination);
+  car.start(t0); mod.start(t0);
+  car.stop(t0 + dur + 0.02); mod.stop(t0 + dur + 0.02);
+}
+
+function clickNoise(dur = 0.02, cutoff = 1650, q = 3.2, vol = 0.08, delay = 0) {
+  const c = ctx();
+  const len = Math.max(1, Math.floor(c.sampleRate * dur));
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = c.createBufferSource(); src.buffer = buf;
+  const filt = c.createBiquadFilter();
+  filt.type = "bandpass"; filt.frequency.value = cutoff; filt.Q.value = q;
+  const g = c.createGain(); g.gain.value = vol * master();
+  src.connect(filt); filt.connect(g); g.connect(c.destination);
+  src.start(c.currentTime + delay);
+}
+
+const CUES = [
+  {
+    id: "SFX_REEL_TICK", name: "4. Wheel Peg Tick",
+    desc: "Single peg-click while the wheel spins and decelerates.",
+    variants: ["A: Wood Peg", "B: Crisp Metal", "C: Soft Casino"],
+    play(v, p, s, b) {
+      const f = 380 * p, cf = 1500 * b, d = 0.022 / s;
+      if (v === 0) { clickNoise(d, cf, 3.5, 0.08); tone(f, d, "sine", 0.07, 0, f * 0.45); }
+      else if (v === 1) { clickNoise(d * 0.8, cf * 1.4, 5.0, 0.09); tone(f * 1.8, d * 0.8, "triangle", 0.05, 0, f); }
+      else { clickNoise(d * 1.1, cf * 0.8, 2.0, 0.05); tone(f * 0.85, d, "sine", 0.06, 0, f * 0.5); }
+    }
+  },
+  {
+    id: "SFX_REEL_STOP", name: "5. Reel Lock / Stop",
+    desc: "Played when each of the 3 wheels locks into place.",
+    variants: ["A: Wood Latch", "B: Heavy Thunk", "C: Sci-Fi Detent"],
+    play(v, p, s, b) {
+      const d = 0.08 / s;
+      if (v === 0) { clickNoise(0.03 / s, 950 * b, 2.8, 0.12); tone(190 * p, d, "triangle", 0.14, 0, 72 * p); }
+      else if (v === 1) { clickNoise(0.04 / s, 500 * b, 1.8, 0.14); tone(120 * p, d * 1.2, "sine", 0.20, 0, 48 * p); }
+      else { tone(520 * p, d * 0.6, "sine", 0.09, 0, 220 * p); clickNoise(0.025 / s, 1800 * b, 3.5, 0.10); }
+    }
+  },
+  {
+    id: "SFX_LOGIN", name: "1. NeoBand Login",
+    desc: "Played when tapping a NeoBand to log in.",
+    variants: ["A: Trek Console", "B: Quark's Chime", "C: Cyber Power-Up"],
+    play(v, p, s, b) {
+      const st = 0.065 / s;
+      if (v === 0) { tone(987.8 * p, 0.07 / s, "sine", 0.11, 0); tone(1318.5 * p, 0.11 / s, "sine", 0.12, st); }
+      else if (v === 1) { fm(587.3 * p, 0.18 / s, 2.0, 110 * b, 0.11, 0); fm(880 * p, 0.26 / s, 2.0, 140 * b, 0.12, st); }
+      else { tone(330 * p, 0.08 / s, "triangle", 0.11, 0); tone(495 * p, 0.08 / s, "triangle", 0.11, st); tone(660 * p, 0.16 / s, "sine", 0.13, st * 2); }
+    }
+  },
+  {
+    id: "SFX_CASHOUT_PROMPT", name: "3. Cash-Out Prompt",
+    desc: "Played when pulling the joystick UP to start cash-out.",
+    variants: ["A: Double Pip", "B: Rising Chime", "C: Soft Confirm"],
+    play(v, p, s, b) {
+      const st = 0.06 / s;
+      if (v === 0) { tone(987.8 * p, 0.055 / s, "sine", 0.10, 0); tone(1318.5 * p, 0.085 / s, "sine", 0.11, st); }
+      else if (v === 1) { fm(659.2 * p, 0.14 / s, 2.0, 80 * b, 0.10, 0); fm(987.8 * p, 0.18 / s, 2.0, 100 * b, 0.11, st); }
+      else { tone(523.3 * p, 0.08 / s, "triangle", 0.10, 0); tone(784.0 * p, 0.12 / s, "sine", 0.11, st); }
+    }
+  },
+  {
+    id: "SFX_LOGOUT", name: "2. Cash-Out Complete",
+    desc: "Played after tapping out and saving balance.",
+    variants: ["A: Descending Trek", "B: Coin-Save Bell", "C: Power-Down"],
+    play(v, p, s, b) {
+      const st = 0.075 / s;
+      if (v === 0) { tone(1318.5 * p, 0.07 / s, "sine", 0.10, 0); tone(880 * p, 0.15 / s, "sine", 0.11, st); }
+      else if (v === 1) { fm(1174.7 * p, 0.18 / s, 2.0, 120 * b, 0.11, 0); fm(1568 * p, 0.28 / s, 2.0, 160 * b, 0.12, st); }
+      else { tone(784 * p, 0.09 / s, "triangle", 0.11, 0); tone(523.3 * p, 0.18 / s, "sine", 0.12, st); }
+    }
+  },
+  {
+    id: "SFX_WIN_TRIVIAL", name: "6. Non-Faction Match (+10)",
+    desc: "Subtle celebration for matching a rival corp.",
+    variants: ["A: Two-Note Bell", "B: Soft Triad", "C: Quick Pluck"],
+    play(v, p, s, b) {
+      const st = 0.075 / s;
+      if (v === 0) { fm(880 * p, 0.18 / s, 2.0, 90 * b, 0.10, 0); fm(1174.7 * p, 0.25 / s, 2.0, 110 * b, 0.11, st); }
+      else if (v === 1) { [523.3, 659.3, 784].forEach((f, i) => tone(f * p, 0.18 / s, "sine", 0.10, i * st)); }
+      else { fm(659.3 * p, 0.14 / s, 1.5, 70 * b, 0.11, 0); fm(987.8 * p, 0.20 / s, 1.5, 90 * b, 0.11, st); }
+    }
+  },
+  {
+    id: "SFX_WIN_FACTION", name: "7. Faction Match (+25)",
+    desc: "Own-corp bonus celebration.",
+    variants: ["A: Dabo Flourish", "B: Brass Synth", "C: Bright Bell Run"],
+    play(v, p, s, b) {
+      const st = 0.065 / s;
+      if (v === 0) { [587.3, 740, 880, 1174.7].forEach((f, i) => fm(f * p, 0.24 / s, 2.0, 130 * b, 0.11, i * st)); }
+      else if (v === 1) { [440, 554.4, 659.3, 880].forEach((f, i) => tone(f * p, 0.22 / s, "triangle", 0.12, i * st)); }
+      else { [659.3, 784, 987.8, 1318.5].forEach((f, i) => fm(f * p, 0.26 / s, 2.756, 150 * b, 0.11, i * st)); }
+    }
+  },
+  {
+    id: "SFX_WIN_SECONDARY", name: "8. Secondary Jackpot (+50)",
+    desc: "Resistance silver jackpot fanfare.",
+    variants: ["A: Ferengi Bells", "B: Rebel Fanfare", "C: Shimmer Arp"],
+    play(v, p, s, b) {
+      const st = 0.06 / s;
+      if (v === 0) { [659.3, 880, 1046.5, 1318.5, 1760].forEach((f, i) => fm(f * p, 0.30 / s, 2.756, 220 * b, 0.12, i * st)); }
+      else if (v === 1) { [392, 523.3, 659.3, 784, 1046.5].forEach((f, i) => tone(f * p, 0.26 / s, i % 2 ? "triangle" : "sine", 0.13, i * st)); }
+      else { [523.3, 784, 1046.5, 1568, 2093].forEach((f, i) => fm(f * p, 0.35 / s, 2.0, 160 * b, 0.11, i * st)); }
+    }
+  },
+  {
+    id: "SFX_WIN_PRIMARY", name: "9. Primary Jackpot / DABO! (+250)",
+    desc: "Top-tier Neotropolis gold jackpot.",
+    variants: ["A: Dabo Bell Cascade", "B: 90s Arcade Brass", "C: Casino Shimmer"],
+    play(v, p, s, b) {
+      const st = 0.052 / s;
+      if (v === 0) {
+        [523.3, 659.3, 784, 1046.5, 1318.5, 1568, 2093, 2637].forEach((f, i) => fm(f * p, 0.38 / s, 2.756, 260 * b, 0.12, i * st));
+        fm(1046.5 * p, 0.65 / s, 1.5, 160 * b, 0.11, 8 * st);
+      } else if (v === 1) {
+        tone(130.8 * p, 0.45 / s, "triangle", 0.16, 0, 65 * p);
+        [523.3, 659.3, 784, 1046.5, 784, 1046.5, 1318.5, 1568].forEach((f, i) => tone(f * p, 0.24 / s, "triangle", 0.13, i * st));
+      } else {
+        [587.3, 740, 880, 1174.7, 1480, 1760, 2349.3].forEach((f, i) => fm(f * p, 0.42 / s, 3.5, 220 * b, 0.11, i * st));
+      }
+    }
+  },
+  {
+    id: "SFX_CHALLENGE_STEP", name: "10. Challenge / Cancel Pip",
+    desc: "Feedback pip for recovery steps or cancel cash-out.",
+    variants: ["A: LCARS Pip", "B: Crisp Click", "C: Soft Blip"],
+    play(v, p, s, b) {
+      if (v === 0) tone(1174.7 * p, 0.05 / s, "sine", 0.09);
+      else if (v === 1) fm(1480 * p, 0.06 / s, 2.0, 90 * b, 0.09);
+      else tone(784 * p, 0.06 / s, "triangle", 0.09);
+    }
+  },
+  {
+    id: "SFX_ERROR", name: "11. Error / Wrong Band",
+    desc: "Write failure or wrong NeoBand tapped.",
+    variants: ["A: Trek Double-Boop", "B: Buzz Saw", "C: Low Thud"],
+    play(v, p, s, b) {
+      const st = 0.12 / s;
+      if (v === 0) { tone(215 * p, 0.11 / s, "triangle", 0.13, 0, 195 * p); tone(175 * p, 0.16 / s, "triangle", 0.13, st, 155 * p); }
+      else if (v === 1) { tone(160 * p, 0.14 / s, "sawtooth", 0.08 * b, 0, 115 * p); tone(125 * p, 0.18 / s, "sawtooth", 0.08 * b, st, 90 * p); }
+      else { fm(140 * p, 0.18 / s, 1.414, 180 * b, 0.14, 0); }
+    }
+  }
+];
+
+const state = {};
+const grid = document.getElementById("grid");
+
+CUES.forEach(cue => {
+  state[cue.id] = { variant: 0, pitch: 1.0, speed: 1.0, bright: 1.0 };
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `
+    <div class="card-head"><h2>${cue.name}</h2><span class="id-tag">${cue.id}</span></div>
+    <p>${cue.desc}</p>
+    <div class="btn-row"></div>
+    <div class="sliders">
+      <span>Pitch</span><input type="range" min="0.5" max="1.8" step="0.05" value="1.0" data-k="pitch"><span class="val">1.00x</span>
+      <span>Speed</span><input type="range" min="0.5" max="1.8" step="0.05" value="1.0" data-k="speed"><span class="val">1.00x</span>
+      <span>Bright</span><input type="range" min="0.3" max="2.0" step="0.05" value="1.0" data-k="bright"><span class="val">1.00x</span>
+    </div>
+  `;
+  const row = card.querySelector(".btn-row");
+  cue.variants.forEach((label, idx) => {
+    const btn = document.createElement("button");
+    btn.textContent = label;
+    if (idx === 0) btn.classList.add("selected");
+    btn.onclick = () => {
+      state[cue.id].variant = idx;
+      row.querySelectorAll("button").forEach((b, bi) => b.classList.toggle("selected", bi === idx));
+      const st = state[cue.id];
+      cue.play(st.variant, st.pitch, st.speed, st.bright);
+    };
+    row.appendChild(btn);
+  });
+  card.querySelectorAll("input[type=range]").forEach(inp => {
+    inp.oninput = () => {
+      const k = inp.dataset.k;
+      state[cue.id][k] = parseFloat(inp.value);
+      inp.nextElementSibling.textContent = state[cue.id][k].toFixed(2) + "x";
+    };
+  });
+  grid.appendChild(card);
+});
+
+function playCue(id) {
+  const cue = CUES.find(c => c.id === id);
+  const st = state[id];
+  cue.play(st.variant, st.pitch, st.speed, st.bright);
+}
+
+function playSpinSequence(winId) {
+  // Simulate full spin: fast ticks -> decelerating ticks -> 3 staggered stops -> win fanfare
+  const times = [];
+  for (let t = 0; t < 1800; t += 55) times.push(t);
+  [1870, 1960, 2070, 2200, 2360].forEach(t => times.push(t));
+  times.forEach(t => setTimeout(() => playCue("SFX_REEL_TICK"), t));
+  [950, 1600, 2440].forEach(t => setTimeout(() => playCue("SFX_REEL_STOP"), t));
+  setTimeout(() => playCue(winId), 2560);
+}
+
+document.getElementById("seqPrimary").onclick = () => playSpinSequence("SFX_WIN_PRIMARY");
+document.getElementById("seqSecondary").onclick = () => playSpinSequence("SFX_WIN_SECONDARY");
+document.getElementById("seqFaction").onclick = () => playSpinSequence("SFX_WIN_FACTION");
+
+document.getElementById("exportBtn").onclick = () => {
+  const box = document.getElementById("exportBox");
+  box.style.display = box.style.display === "block" ? "none" : "block";
+  box.textContent = JSON.stringify(state, null, 2);
+};
+</script>
+</body>
+</html>
