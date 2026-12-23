@@ -694,7 +694,8 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
       ticVel_[i] = 0.0f;
       int32_t prevSlot = (int32_t)floorf(rs_.position[i]);
       float diff = reelTarget_[i] - rs_.position[i];
-      if (fabsf(diff) < 0.01f) {
+      // Exponential settle (k=6/s): 0.0127 is reached ~40 ms before 0.01, so the lock lands earlier.
+      if (fabsf(diff) < 0.0127f) {
         rs_.position[i] = reelTarget_[i];
         reelHasTarget_[i] = false;
         reelVel_[i] = 0.0f;
