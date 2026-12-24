@@ -85,14 +85,23 @@ private:
   uint32_t unclaimedPoints_ = 0;
   uint32_t unclaimedLucky_ = 0;
 
-  // Reel physics
+  // Reel physics: motor spin-up -> brake/coast over a detent ratchet (see tools/reel_physics_model.py)
   bool reelSpinning_[SLOT_REELS] = {false, false, false};
   float reelVel_[SLOT_REELS] = {0, 0, 0};
+  float reelVTarget_[SLOT_REELS] = {0, 0, 0};
+  float reelB_[SLOT_REELS] = {0, 0, 0};
+  float reelAcc_[SLOT_REELS] = {0, 0, 0};
+  int32_t reelSteps_[SLOT_REELS] = {0, 0, 0};
+  int32_t reelPlanN_[SLOT_REELS] = {-1, -1, -1};
+  bool reelWriteStrip_[SLOT_REELS] = {false, false, false};
   bool reelHasTarget_[SLOT_REELS] = {false, false, false};
-  float reelTarget_[SLOT_REELS] = {0, 0, 0};
   uint8_t chosenStop_[SLOT_REELS] = {0, 0, 0};
   uint32_t stopAtMs_[SLOT_REELS] = {0, 0, 0};
   bool reelStoppedEvt_[SLOT_REELS] = {false, false, false};
+  uint32_t lastRestMs_ = 0;
+
+  void beginCoast(int reel, float b, int32_t plannedN);
+  void planBrake(int reel, int exactTargetN);
 
   // Living micro-tics
   float ticVel_[SLOT_REELS] = {0, 0, 0};

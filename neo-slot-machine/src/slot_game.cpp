@@ -173,6 +173,34 @@ static float rand01() {
   return (float)(rand() & 0x7FFF) / 32768.0f;
 }
 
+// Reel physics (units: slots, seconds). A flapper rides a one-tooth-per-slot ratchet, giving a periodic
+// detent torque; bearing friction and drag slow the reel. Mirrors tools/reel_physics_model.py.
+static constexpr float PH_DT = 1.0f / 480.0f;
+static constexpr float PH_A = 9.0f;      // detent strength
+static constexpr float PH_LOWB = 3.0f;   // drag that matters at low speed
+static constexpr float PH_C = 1.0f;      // Coulomb friction
+static constexpr int PH_MAX_STEPS = 2400;
+static constexpr float PH_MOTOR_TAU = 0.25f;
+
+static inline void physStep(float &x, float &v, float b) {
+  float a = -PH_A * sinf(6.2831853f * x) - b * v - PH_LOWB * v / (1.0f + v * v * 0.25f)
+            - PH_C * v / (fabsf(v) + 0.05f);
+  v += a * PH_DT;
+  x += v * PH_DT;
+}
+
+static inline bool physSettled(float x, float v) {
+  return fabsf(v) < 0.04f && fabsf(x - roundf(x)) < 0.03f;
+}
+
+static int32_t physCoastN(float x, float v, float b) {
+  for (int i = 0; i < PH_MAX_STEPS; i++) {
+    physStep(x, v, b);
+    if (physSettled(x, v)) break;
+  }
+  return (int32_t)lroundf(x);
+}
+
 void SlotGame::pushSfx(SlotSfx s) {
   if (s == SFX_NONE) return;
   int next = (sfxTail_ + 1) % MAX_SFX_QUEUE;
@@ -269,10 +297,12 @@ void SlotGame::performDecorativeSpin(uint32_t nowMs) {
     reelSpinning_[i] = true;
     reelHasTarget_[i] = false;
     reelStoppedEvt_[i] = false;
-    reelVel_[i] = 14.0f + rand01() * 2.0f;
-    stopAtMs_[i] = nowMs + 900 + i * 650;
+    reelVel_[i] = 0.0f;
+    reelVTarget_[i] = 14.0f + rand01() * 2.0f;
+    reelPlanN_[i] = -1;
+    reelWriteStrip_[i] = true;
+    stopAtMs_[i] = nowMs + 700 + i * 450;
   }
-  spinDoneAtMs_ = nowMs + 900 + (SLOT_REELS - 1) * 650 + 700;
 }
 
 void SlotGame::performSingleReelSpin(uint32_t nowMs) {
@@ -287,9 +317,14 @@ void SlotGame::performSingleReelSpin(uint32_t nowMs) {
     reelHasTarget_[i] = false;
     reelStoppedEvt_[i] = true;
   }
-  reelHasTarget_[rIdx] = true;
-  reelTarget_[rIdx] = roundf(rs_.position[rIdx]) + (float)SLOT_STRIP_LEN;
-  spinDoneAtMs_ = nowMs + 1500;
+  // One full turn: the display is unchanged, so no strip write; the planner hits start+16 exactly.
+  reelSpinning_[rIdx] = true;
+  reelStoppedEvt_[rIdx] = false;
+  reelVel_[rIdx] = 0.0f;
+  reelVTarget_[rIdx] = 13.0f;
+  reelPlanN_[rIdx] = (int32_t)lroundf(rs_.position[rIdx]) + SLOT_STRIP_LEN;
+  reelWriteStrip_[rIdx] = false;
+  stopAtMs_[rIdx] = nowMs + 450;
 }
 
 void SlotGame::cancelDecorativeSpin() {
@@ -297,10 +332,12 @@ void SlotGame::cancelDecorativeSpin() {
   decorativeSpin_ = false;
   anySpinning_ = false;
   for (int i = 0; i < SLOT_REELS; i++) {
-    reelSpinning_[i] = false;
-    reelHasTarget_[i] = true;
-    reelTarget_[i] = roundf(rs_.position[i]);
-    reelStoppedEvt_[i] = true;
+    if (reelSpinning_[i]) {
+      reelSpinning_[i] = false;
+      reelStoppedEvt_[i] = true;
+      reelWriteStrip_[i] = false;
+      beginCoast(i, 4.0f, -1);
+    }
     rs_.ticOffset[i] = 0.0f;
     ticVel_[i] = 0.0f;
   }
@@ -348,10 +385,12 @@ void SlotGame::performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs) {
     reelSpinning_[i] = true;
     reelHasTarget_[i] = false;
     reelStoppedEvt_[i] = false;
-    reelVel_[i] = 14.0f + rand01() * 2.0f;
-    stopAtMs_[i] = nowMs + 900 + i * 650;
+    reelVel_[i] = 0.0f;
+    reelVTarget_[i] = 14.0f + rand01() * 2.0f;
+    reelPlanN_[i] = -1;
+    reelWriteStrip_[i] = true;
+    stopAtMs_[i] = nowMs + 700 + i * 450;
   }
-  spinDoneAtMs_ = nowMs + 900 + (SLOT_REELS - 1) * 650 + 700;
 }
 
 void SlotGame::resolveScoredSpin(uint32_t nowMs) {
@@ -648,8 +687,42 @@ void SlotGame::forceNonFactionMatch(uint32_t nowMs) {
   performScoredSpin(&other, nowMs);
 }
 
-void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
-  float rawDt = dtMs / 1000.0f;
+void SlotGame::beginCoast(int reel, float b, int32_t plannedN) {
+  reelB_[reel] = b;
+  reelPlanN_[reel] = plannedN;
+  reelAcc_[reel] = 0.0f;
+  reelSteps_[reel] = 0;
+  reelSpinning_[reel] = false;
+  reelHasTarget_[reel] = true;
+}
+
+// Choose the drag so the (deterministic) coast ends on a known slot. The integrator is the same one the
+// live reel runs, so the outcome is fixed now but only becomes visible as the reel crawls into its detent.
+void SlotGame::planBrake(int reel, int exactTargetN) {
+  float x = rs_.position[reel], v = reelVel_[reel];
+  int32_t target = exactTargetN >= 0 ? exactTargetN : (int32_t)lroundf(x) + 7 + rand() % 3;
+
+  auto edge = [&](int32_t n) {
+    float lo = 0.05f, hi = 8.0f;
+    for (int i = 0; i < 11; i++) {
+      float mid = 0.5f * (lo + hi);
+      if (physCoastN(x, v, mid) >= n) lo = mid; else hi = mid;
+    }
+    return lo;
+  };
+  float b1 = edge(target);
+  float b2 = edge(target + 1);
+  float b = 0.5f * (b1 + b2);
+  if (physCoastN(x, v, b) != target) b = b1;
+
+  if (reelWriteStrip_[reel]) {
+    int slot = (((int32_t)target % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
+    rs_.strip[reel][slot] = chosenStop_[reel];
+  }
+  beginCoast(reel, b, target);
+}
+
+void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {  float rawDt = dtMs / 1000.0f;
   if (rawDt > 0.25f) rawDt = 0.25f;
   float dt = (rawDt > 0.05f) ? 0.05f : rawDt;
 
@@ -661,54 +734,49 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     nextIdleSpinAtMs_ = nowMs + 30000;
   }
 
-  // Spin stop cascade + reel physics + living tics
+  // Reel physics (motor spin-up -> brake -> detent coast -> rest) + living tics
   for (int i = 0; i < SLOT_REELS; i++) {
-    if (anySpinning_ && !decorativeSpin_ && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
+    if (reelSpinning_[i] && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
       reelStoppedEvt_[i] = true;
       reelSpinning_[i] = false;
-      int32_t landIdx = (int32_t)floorf(rs_.position[i]) + 2;
-      int slot = ((landIdx % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
-      rs_.strip[i][slot] = chosenStop_[i];
-      reelHasTarget_[i] = true;
-      reelTarget_[i] = (float)landIdx;
-    } else if (anySpinning_ && decorativeSpin_ && reelSpinning_[i] && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
-      reelStoppedEvt_[i] = true;
-      reelSpinning_[i] = false;
-      int32_t landIdx = (int32_t)floorf(rs_.position[i]) + 2;
-      int slot = ((landIdx % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
-      rs_.strip[i][slot] = chosenStop_[i];
-      reelHasTarget_[i] = true;
-      reelTarget_[i] = (float)landIdx;
+      planBrake(i, reelPlanN_[i]);
     }
 
     if (reelSpinning_[i]) {
-      int32_t prevSlot = (int32_t)floorf(rs_.position[i]);
+      int32_t prev = (int32_t)floorf(rs_.position[i] + 0.5f);
+      float k = dt / PH_MOTOR_TAU;
+      if (k > 1.0f) k = 1.0f;
+      reelVel_[i] += (reelVTarget_[i] - reelVel_[i]) * k;
       rs_.position[i] += reelVel_[i] * dt;
-      if ((int32_t)floorf(rs_.position[i]) != prevSlot) {
-        pushSfx(SFX_REEL_TICK);
-      }
+      if ((int32_t)floorf(rs_.position[i] + 0.5f) != prev) pushSfx(SFX_REEL_TICK);
       rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
       ticVel_[i] = 0.0f;
     } else if (reelHasTarget_[i]) {
       rs_.ticOffset[i] *= fmaxf(0.0f, 1.0f - dt * 12.0f);
       ticVel_[i] = 0.0f;
-      int32_t prevSlot = (int32_t)floorf(rs_.position[i]);
-      float diff = reelTarget_[i] - rs_.position[i];
-      // Exponential settle (k=6/s): 0.0127 is reached ~40 ms before 0.01, so the lock lands earlier.
-      if (fabsf(diff) < 0.0127f) {
-        rs_.position[i] = reelTarget_[i];
-        reelHasTarget_[i] = false;
-        reelVel_[i] = 0.0f;
-        pushSfx(SFX_REEL_STOP);
-      } else {
-        float k = dt * 6.0f;
-        if (k > 1.0f) k = 1.0f;
-        rs_.position[i] += diff * k;
-        if ((int32_t)floorf(rs_.position[i]) != prevSlot) {
-          pushSfx(SFX_REEL_TICK);
+      float x = rs_.position[i], v = reelVel_[i];
+      reelAcc_[i] += dt;
+      while (reelAcc_[i] >= PH_DT) {
+        reelAcc_[i] -= PH_DT;
+        int32_t prev = (int32_t)floorf(x + 0.5f);
+        physStep(x, v, reelB_[i]);
+        reelSteps_[i]++;
+        if ((int32_t)floorf(x + 0.5f) != prev) pushSfx(SFX_REEL_TICK);
+        if (physSettled(x, v) || reelSteps_[i] >= PH_MAX_STEPS) {
+          x = roundf(x);
+          v = 0.0f;
+          reelHasTarget_[i] = false;
+          if (reelWriteStrip_[i]) {
+            int slot = (((int32_t)lroundf(x) % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
+            rs_.strip[i][slot] = chosenStop_[i];
+          }
+          lastRestMs_ = nowMs;
+          pushSfx(SFX_REEL_STOP);
+          break;
         }
       }
-    } else if (!anySpinning_ && (int32_t)(nowMs - ticHoldUntilMs_) >= 0) {
+      rs_.position[i] = x;
+      reelVel_[i] = v;    } else if (!anySpinning_ && (int32_t)(nowMs - ticHoldUntilMs_) >= 0) {
       nextTicSec_[i] -= dt;
       if (nextTicSec_[i] <= 0.0f) {
         nextTicSec_[i] = 2.4f + rand01() * 4.5f;
@@ -731,7 +799,11 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {
     }
   }
 
-  if (anySpinning_ && (int32_t)(nowMs - spinDoneAtMs_) >= 0) {
+  bool allRested = true;
+  for (int i = 0; i < SLOT_REELS; i++) {
+    if (!reelStoppedEvt_[i] || reelHasTarget_[i]) allRested = false;
+  }
+  if (anySpinning_ && allRested && (int32_t)(nowMs - lastRestMs_) >= 350) {
     if (decorativeSpin_) {
       decorativeSpin_ = false;
       anySpinning_ = false;
