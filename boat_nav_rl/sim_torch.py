@@ -487,17 +487,17 @@ class BatchedBoatSim:
     def _assign_plant(self, idx: torch.Tensor) -> None:
         m = idx.numel()
         if self.cfg.dynamics_jitter:
-            self.tau_h[idx] = self._rand(
-                (m,), P.PLANT_AGILE["tau_heading_s"], P.PLANT_FREIGHTER["tau_heading_s"]
-            )
-            self.tau_s[idx] = self._rand(
-                (m,), P.PLANT_AGILE["tau_speed_s"], P.PLANT_FREIGHTER["tau_speed_s"]
-            )
-            self.max_yaw[idx] = self._rand(
-                (m,),
-                math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"]),
-                math.radians(P.PLANT_AGILE["max_yaw_rate_deg_s"]),
-            )
+            scale = self._rand((m,), 0.0, 1.0)
+            width = P.PLANT_LOG_JITTER_HALF_WIDTH
+
+            def sample(key: str) -> torch.Tensor:
+                return P.plant_param_from_scale(
+                    key, scale, self._rand((m,), -width, width), exp=torch.exp, clamp=torch.clamp,
+                )
+
+            self.tau_h[idx] = sample("tau_heading_s")
+            self.tau_s[idx] = sample("tau_speed_s")
+            self.max_yaw[idx] = torch.deg2rad(sample("max_yaw_rate_deg_s"))
         else:
             self.tau_h[idx] = self._nominal_tau_h
             self.tau_s[idx] = self._nominal_tau_s
@@ -987,6 +987,14 @@ class BatchedBoatSim:
         obs[:, db + 1] = torch.cos(dbrg)
         obs[:, db + 2] = (torch.hypot(ddx, ddy) / P.RANGE_SCALE_M).clamp(max=1.0)
         obs[:, P.OBS_HAS_DEST_OFFSET] = 1.0
+        for i, (param, nominal) in enumerate((
+            (self.tau_h, P.TAU_HEADING_S),
+            (self.tau_s, P.TAU_SPEED_S),
+            (self.max_yaw, P.MAX_YAW_RATE_RPS),
+        )):
+            obs[:, P.OBS_PLANT_OFFSET + i] = torch.clamp(
+                torch.log(torch.clamp(param, min=1e-3) / nominal) / 2.0, -1.0, 1.0,
+            )
         torch.nan_to_num_(obs, nan=0.0, posinf=1.0, neginf=-1.0)
         obs.clamp_(-10.0, 10.0)
         return obs

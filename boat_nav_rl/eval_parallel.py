@@ -269,7 +269,7 @@ def _worker_config_dict(
         "max_episode_steps": max_episode_steps,
         "current_enabled": current_enabled,
         "plant_jitter": plant_jitter,
-        "nominal_plant": nominal_plant.to_dict(),
+        "nominal_plant": asdict(nominal_plant),
         "collect_trace": collect_trace,
         "collect_breakdown": collect_breakdown,
     }
@@ -452,8 +452,10 @@ def aggregate_eval_metrics(
     successes = 0
     collisions = 0
     cpa_violations_in_goal = 0
+    cpa_unsafe_at_end = 0
     final_ranges: List[float] = []
     energy_scores: List[float] = []
+    directness_scores: List[float] = []
     speed_samples: List[float] = []
     goal_zone_speed_samples: List[float] = []
     zone_entries = 0
@@ -467,6 +469,7 @@ def aggregate_eval_metrics(
     for episode in episode_results:
         episode["mission_score"] = round(episode_mission_score(episode, mode), 4)
         episode["mission_score_version"] = MISSION_SCORE_VERSION
+        directness_scores.append(directness_factor(episode))
         if collect_traces:
             traces.append(episode)
             if (
@@ -484,6 +487,8 @@ def aggregate_eval_metrics(
             collisions += 1
         if episode.get("cpa_unsafe_in_goal"):
             cpa_violations_in_goal += 1
+        if episode.get("cpa_unsafe_at_end"):
+            cpa_unsafe_at_end += 1
         rng_val = episode.get("final_goal_range_m")
         if rng_val is not None:
             final_ranges.append(float(rng_val))
@@ -516,10 +521,13 @@ def aggregate_eval_metrics(
         "mode": mode,
         "eval_episodes": episodes,
         "eval_scenarios": episodes,
+        "successful_episodes": successes,
         "success_rate": round(success_rate, 4),
         "collision_rate": round(collision_rate, 4),
         "cpa_violation_in_goal_rate": round(cpa_violations_in_goal / episodes, 4) if episodes else 0.0,
+        "cpa_unsafe_rate": round(cpa_unsafe_at_end / episodes, 4) if episodes else 0.0,
         "mean_energy_score": round(mean_energy_score, 4),
+        "directness_score": round(float(np.mean(directness_scores)), 4) if directness_scores else None,
         "mean_speed_mps": round(float(np.mean(speed_samples)), 3) if speed_samples else None,
         "mean_goal_zone_speed_mps": (
             round(float(np.mean(goal_zone_speed_samples)), 3) if goal_zone_speed_samples else None

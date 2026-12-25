@@ -304,6 +304,7 @@ class BoatNavEnv(gym.Env):
             out=self._obs,
             dest_x=self.dest_x,
             dest_y=self.dest_y,
+            plant=self.plant,
             **self._obs_noise_kwargs(),
         )
         info = {
@@ -421,6 +422,7 @@ class BoatNavEnv(gym.Env):
             out=self._obs,
             dest_x=self.dest_x,
             dest_y=self.dest_y,
+            plant=self.plant,
             **self._obs_noise_kwargs(),
         )
         info: Dict[str, Any] = {
@@ -573,4 +575,3 @@ class BoatNavEnv(gym.Env):
             result["steps"] = steps
             result["energy_score"] = energy_score_from_trace(steps)
         return result
-

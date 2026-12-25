@@ -2,6 +2,7 @@
 
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -85,8 +86,21 @@ class TestNavigationMission(unittest.TestCase):
         for env in session.vessels:
             self.assertEqual((env.dest_x, env.dest_y), (25.0, 200.0))
             np.testing.assert_array_equal(
-                env._last_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], env._last_obs[P.OBS_DEST_OFFSET:]
+                env._last_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET],
+                env._last_obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET],
             )
+
+    def test_exercise_rejects_legacy_checkpoint_at_initialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "20261225_120606"
+            run_dir.mkdir()
+            (run_dir / "metrics.json").write_text("{}", encoding="utf-8")
+            (run_dir / "model.zip").touch()
+            with patch("exercise.RUNS_DIR", Path(tmp)), patch.dict("exercise._model_cache", clear=True):
+                with patch("exercise.PPO.load") as load:
+                    load.return_value.observation_space.shape = (89,)
+                    with self.assertRaisesRegex(ValueError, r"\(89,\).*schema v7 \(92,\)"):
+                        ExerciseSession(run_dir.name)
 
 
 if __name__ == "__main__":

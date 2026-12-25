@@ -78,6 +78,11 @@ def load_policy(run_id: str) -> PPO:
             _model_cache.pop(next(iter(_model_cache)))
         device = resolve_device("cpu")
         model = PPO.load(str(ckpt), device=device)
+        if model.observation_space.shape != (P.OBS_DIM,):
+            raise ValueError(
+                f"Checkpoint observation shape {model.observation_space.shape} does not match "
+                f"schema v{P.OBS_SCHEMA_VERSION} ({P.OBS_DIM},)"
+            )
         _model_cache[safe_id] = model
         return model
 
@@ -127,6 +132,7 @@ def _apply_exercise_spawn(
         out=env._obs,
         dest_x=env.dest_x,
         dest_y=env.dest_y,
+        plant=env.plant,
     )
     env._last_obs = env._obs
 
@@ -306,6 +312,7 @@ class ExerciseSession:
                 out=env._obs,
                 dest_x=env.dest_x,
                 dest_y=env.dest_y,
+                plant=env.plant,
             )
             env._last_obs = env._obs
 

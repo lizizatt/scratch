@@ -19,6 +19,7 @@ from eval_parallel import (
     checkpoint_stem,
     checkpoint_zip_path,
     colregs_enabled_for_mode,
+    directness_factor,
     episode_mission_score,
     hold_multiplier,
     rollout_episodes_sequential,
@@ -196,6 +197,28 @@ class TestEpisodeMissionScore(unittest.TestCase):
 
 
 class TestAggregateEvalMetrics(unittest.TestCase):
+    def test_vessel_diagnostics_do_not_require_traces(self):
+        seed = P.ScenarioSeed(
+            name="t", mode="avoid", seed=1, own_heading_deg=0, own_speed_mps=3,
+            own_x_m=0, own_y_m=0, goal_x_m=0, goal_y_m=100,
+        )
+        episodes = [
+            {"success": True, "cpa_unsafe_at_end": False, "cpa_unsafe_in_goal": True},
+            {"success": False, "cpa_unsafe_at_end": True, "cpa_unsafe_in_goal": True,
+             "mean_cross_track_m": 60.0, "max_cross_track_m": 100.0},
+        ]
+        result = aggregate_eval_metrics(
+            episodes, [seed, seed], "avoid", eval_seed_list_count=2, train_scenario_count=1,
+            plant_jitter=False, current_enabled=False, nominal_plant=P.PlantParams(),
+            collect_traces=False,
+        )
+        self.assertEqual(result.traces, [])
+        self.assertEqual(result.metrics["successful_episodes"], 1)
+        self.assertEqual(result.metrics["cpa_unsafe_rate"], 0.5)
+        self.assertEqual(result.metrics["cpa_violation_in_goal_rate"], 1.0)
+        expected = round(sum(directness_factor(episode) for episode in episodes) / 2, 4)
+        self.assertEqual(result.metrics["directness_score"], expected)
+
     def test_navigate_no_colregs_in_metrics(self):
         seeds = [
             P.ScenarioSeed(

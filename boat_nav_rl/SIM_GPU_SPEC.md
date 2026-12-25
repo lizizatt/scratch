@@ -43,7 +43,7 @@ Own ship (incl. sway), goal, leg start, plant τ, current, contacts `[K_max]`, m
 
 ## API
 
-- `BatchedBoatSim` — `reset()`, `reset_to_scenarios(seeds)` (exact replay + missions), `step(actions)` → obs `[N,89]`, rewards, terminated, truncated
+- `BatchedBoatSim` — `reset()`, `reset_to_scenarios(seeds)` (exact replay + missions), `step(actions)` → obs `[N,92]`, rewards, terminated, truncated
 - `BatchedBoatVecEnv` — SB3 `VecEnv`; numpy in/out plus SB3-standard done infos
 - Enable: `VECENV_BACKEND=gpu` or `auto` + CUDA → prefers GPU when available
 - Plant select: `PLANT_MODEL=3dof` (default) or `tf`
