@@ -336,13 +336,13 @@ class TransferFunctionPlant:
 
     def step(self, state: VesselState, dt: float) -> None:
         heading_err = wrap_angle(state.cmd_heading_rad - state.heading_rad)
-        desired_yaw_rate = heading_err / max(self.tau_heading_s, 1e-3)
+        desired_yaw_rate = heading_err / max(self.tau_heading_s, dt, 1e-3)
         desired_yaw_rate = float(np.clip(desired_yaw_rate, -self.max_yaw_rate_rps, self.max_yaw_rate_rps))
         state.yaw_rate_rps = desired_yaw_rate
         state.heading_rad = wrap_angle(state.heading_rad + state.yaw_rate_rps * dt)
 
         speed_err = state.cmd_speed_mps - state.speed_mps
-        speed_rate = speed_err / max(self.tau_speed_s, 1e-3)
+        speed_rate = speed_err / max(self.tau_speed_s, dt, 1e-3)
         state.speed_mps = float(np.clip(state.speed_mps + speed_rate * dt, V_MIN_MPS, V_MAX_MPS))
 
         vx = state.speed_mps * math.sin(state.heading_rad)

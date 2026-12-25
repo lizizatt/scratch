@@ -111,6 +111,25 @@ class TestScenarioLibrary(unittest.TestCase):
 
 
 class TestTransferFunction(unittest.TestCase):
+    def test_jetski_approaches_setpoints_without_overshoot(self):
+        params = P.plant_from_dict(P.PLANT_JETSKI)
+        plant = P.TransferFunctionPlant(
+            params.tau_heading_s, params.tau_speed_s, params.max_yaw_rate_rps,
+        )
+        state = P.VesselState(heading_rad=0.0, speed_mps=3.0)
+        heading, speed = 0.95, 4.5
+        plant.apply_command(state, heading, speed)
+        for _ in range(5):
+            previous_heading, previous_speed = state.heading_rad, state.speed_mps
+            plant.step(state, P.DT_S)
+            self.assertLessEqual(previous_heading, state.heading_rad)
+            self.assertLessEqual(state.heading_rad, heading)
+            self.assertLessEqual(previous_speed, state.speed_mps)
+            self.assertLessEqual(state.speed_mps, speed)
+            self.assertLessEqual(abs(state.yaw_rate_rps), params.max_yaw_rate_rps)
+        self.assertAlmostEqual(state.heading_rad, heading)
+        self.assertAlmostEqual(state.speed_mps, speed)
+
     def test_moves_toward_command(self):
         plant = P.TransferFunctionPlant()
         state = P.VesselState(heading_rad=0.0, speed_mps=3.0)
