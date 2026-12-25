@@ -450,7 +450,6 @@ def evaluate(
     steps, tacks, gybes, no_go, path, up_time, up_made, down_time, down_made = (
         torch.zeros(n, dtype=torch.float64) for _ in range(9)
     )
-    initial_range = torch.hypot(sim.wp_x, sim.wp_y)
     tracks: List[List[Tuple[float, float]]] = [[(0.0, 0.0)] for _ in range(n)] if collect_tracks else []
     up_cone = math.radians(NO_GO_DEG)
     down_cone = math.radians(180.0 - 20.0)
@@ -493,12 +492,14 @@ def evaluate(
         marks = [(case.wp_x, case.wp_y)]
         if (case.dest_x, case.dest_y) != (case.wp_x, case.wp_y):
             marks.append((case.dest_x, case.dest_y))
-        distance = ideal_s = 0.0
+        distance = ideal_s = unstarted = 0.0
         x0 = y0 = 0.0
         for x1, y1 in marks:
             length = max(math.hypot(x1 - x0, y1 - y0) - ARRIVAL_RADIUS_M, 0.0)
             angle = math.atan2(x1 - x0, y1 - y0) - case.wind_from
             distance += length
+            if len(marks) == 2 and (x1, y1) == marks[1] and not bool(sim.on_final[i]):
+                unstarted = length
             ideal_s += length / optimal_vmg_mps(angle, case.tws)
             # The next leg starts where the arrival circle is entered, not at the mark.
             angle += case.wind_from
@@ -508,7 +509,8 @@ def evaluate(
             best_down[case.tws] = optimal_vmg_mps(math.pi, case.tws)
         seconds = float(steps[i]) * P.DT_S
         ok = bool(success[i])
-        made = distance if ok else float(initial_range[i] - final_range[i])
+        remaining = unstarted + float(final_range[i]) - ARRIVAL_RADIUS_M
+        made = distance if ok else distance - remaining
         row = {
             "category": case.category,
             "success": float(ok),

@@ -141,6 +141,12 @@ class EvaluationTests(unittest.TestCase):
             row["mean_vmg_efficiency"], ideal_s / row["mean_time_sec"], delta=1e-3
         )
 
+    def test_timeout_after_rounding_keeps_completed_leg(self) -> None:
+        course = case(category="wl", wp_x=300.0, wp_y=0.0, dest_x=0.0, dest_y=0.0)
+        row = S.evaluate(S.direct_controller, [course], max_steps=90)["per_category"]["wl"]
+        self.assertEqual(row["success_rate"], 0.0)
+        self.assertGreater(row["mean_course_vmg_mps"] * 90, 250.0)
+
     def test_eval_cases_cover_points_of_sail_deterministically(self) -> None:
         cases = S.build_eval_cases()
         self.assertEqual(cases, S.build_eval_cases())
