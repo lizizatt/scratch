@@ -386,7 +386,7 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
     coverage_mask = shapely.intersects_xy(polygon, *np.meshgrid(xs, ys))
     h = np.zeros((ny, nx))
     filled_fraction, points, attempted, failed_tiles, outlier_points = 1.0, 0, 0, 0, 0
-    project, last_error = None, None
+    project, last_error, too_large_error = None, None, None
     local = square_crs(lat, lon)
     for candidate in project_candidates(lat, lon, radius, footprint)[:3]:
         remaining = None if max_nodes is None else max_nodes - attempted
@@ -395,7 +395,12 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
         try:
             ept = Ept(candidate)
             bbox = Transformer.from_crs(local, ept.crs, always_xy=True).transform_bounds(x0, y0, x1, y1)
-            keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
+            try:
+                keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
+            except ValueError as error:
+                too_large_error = error
+                progress("Survey exceeds tile budget; trying another…")
+                continue
             attempted += len(keys)
             if not keys:
                 continue
@@ -438,6 +443,8 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
     if not points:
         if last_error is not None:
             raise ValueError("Lidar service unavailable. Try again in a moment.") from last_error
+        if too_large_error is not None:
+            raise too_large_error
         progress("No usable lidar found; creating a flat base…")
     scale = size / max(width, depth)
     if footprint is None:

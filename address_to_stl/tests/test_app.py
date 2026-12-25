@@ -209,6 +209,21 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(project_candidates(0, 0), [])
         self.assertEqual(project_candidates(0, 0, radius=100), ['https://example.test/coast'])
 
+    @patch('address_to_stl.project_candidates', return_value=['too_dense', 'usable'])
+    @patch('address_to_stl.Ept')
+    def test_survey_exceeding_tile_budget_falls_back_to_next_candidate(self, ept, _projects):
+        dense = self.survey()
+        def over_budget(*_args, **_kw):
+            raise ValueError('This area needs too much lidar data. Try a smaller area or coarser detail.')
+        dense.nodes = over_budget
+        ept.side_effect = [dense, self.survey()]
+        _tris, info = generate_model(37, -122, radius=25, res=4, max_nodes=256, progress=lambda _: None)
+        self.assertEqual(info['project'], 'usable')
+        self.assertEqual(info['points'], 1)
+        ept.side_effect = [dense, dense]
+        with self.assertRaisesRegex(ValueError, 'too much lidar data'):
+            generate_model(37, -122, radius=25, res=4, max_nodes=256, progress=lambda _: None)
+
     @patch('address_to_stl.project_candidates', return_value=['empty', 'usable'])
     @patch('address_to_stl.Ept')
     def test_empty_survey_falls_back_to_another_overlapping_survey(self, ept, _projects):
