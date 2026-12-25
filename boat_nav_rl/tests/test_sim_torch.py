@@ -84,6 +84,25 @@ class TestSimTorchParity(unittest.TestCase):
         seed = _clear_navigate_seed()
         self._make_pair(seed)
 
+    def test_non_nominal_plant_obs_parity_on_reset_and_step(self):
+        seed = _clear_navigate_seed()
+        for preset in (P.PLANT_JETSKI, P.PLANT_CARGO_SHIP):
+            plant = P.plant_from_dict(preset)
+            cpu = BoatNavEnv(scenario=seed, current_enabled=False, nominal_plant=plant)
+            cfg = BatchedBoatSimConfig(n_envs=1, current_enabled=False, nominal_plant=plant)
+            sim = BatchedBoatSim(cfg, device="cpu")
+            obs, _ = cpu.reset(seed=seed.seed)
+            batched = sim.reset_to_scenarios([seed], seed=seed.seed)
+            expected = P.encode_plant_obs(plant.tau_heading_s, plant.tau_speed_s, plant.max_yaw_rate_rps)
+            self.assertTrue(all(expected))
+            np.testing.assert_allclose(obs[P.OBS_PLANT_OFFSET:], expected, atol=1e-7)
+            np.testing.assert_allclose(batched.numpy()[0], obs, atol=1e-6)
+            action = np.array([0.2, 0.5], dtype=np.float32)
+            obs, *_ = cpu.step(action)
+            batched, *_ = sim.step(torch.from_numpy(action[None, :]))
+            np.testing.assert_allclose(obs[P.OBS_PLANT_OFFSET:], expected, atol=1e-7)
+            np.testing.assert_allclose(batched.numpy()[0], obs, atol=1e-6)
+
     def test_step_obs_reward_parity_navigate(self):
         seed = _clear_navigate_seed()
         cpu, gpu = self._make_pair(seed)
@@ -191,18 +210,19 @@ class TestMissionParity(unittest.TestCase):
         batched_obs = sim.reset_to_scenarios([multi_leg, single_leg], seed=multi_leg.seed).numpy()
         np.testing.assert_allclose(scalar_obs, batched_obs[0], atol=1e-6)
         np.testing.assert_allclose(scalar_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], [0, 1, 0.05, 1])
-        np.testing.assert_allclose(scalar_obs[P.OBS_DEST_OFFSET:], [1, 0, 0.1, 1], atol=1e-7)
+        dest = slice(P.OBS_DEST_OFFSET, P.OBS_PLANT_OFFSET)
+        np.testing.assert_allclose(scalar_obs[dest], [1, 0, 0.1, 1], atol=1e-7)
         np.testing.assert_array_equal(
-            batched_obs[1, P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], batched_obs[1, P.OBS_DEST_OFFSET:]
+            batched_obs[1, P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], batched_obs[1, dest]
         )
-        destination = scalar_obs[P.OBS_DEST_OFFSET:].copy()
+        destination = scalar_obs[dest].copy()
         action = np.array([0.0, -1.0], dtype=np.float32)
         for _ in range(2):
             scalar_obs, _, _, _, info = cpu.step(action)
             batched_obs, _, _, _ = sim.step(torch.tensor([action.tolist()] * 2))
             np.testing.assert_allclose(scalar_obs, batched_obs[0].numpy(), atol=1e-6)
         self.assertTrue(info["goal_changed"])
-        np.testing.assert_array_equal(scalar_obs[P.OBS_DEST_OFFSET:], destination)
+        np.testing.assert_array_equal(scalar_obs[dest], destination)
         np.testing.assert_array_equal(scalar_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], destination)
 
 
@@ -245,15 +265,41 @@ class TestTrainingFeatures(unittest.TestCase):
         self.assertTrue(bool((counts <= 4).all()))
 
     def test_dynamics_jitter_varies_plant(self):
-        sim = self._make(mode="navigate", dynamics_jitter=True)
+        sim = self._make(mode="navigate", dynamics_jitter=True, n_envs=1024)
         sim.reset(seed=3)
         self.assertGreater(float(sim.tau_h.std()), 0.1)
-        lo, hi = P.PLANT_AGILE["tau_heading_s"], P.PLANT_FREIGHTER["tau_heading_s"]
+        lo, hi = P.PLANT_JETSKI["tau_heading_s"], P.PLANT_CARGO_SHIP["tau_heading_s"]
         self.assertTrue(bool((sim.tau_h >= lo).all() and (sim.tau_h <= hi).all()))
-        yaw_lo = math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"])
-        yaw_hi = math.radians(P.PLANT_AGILE["max_yaw_rate_deg_s"])
+        speed_lo, speed_hi = P.PLANT_JETSKI["tau_speed_s"], P.PLANT_CARGO_SHIP["tau_speed_s"]
+        self.assertTrue(bool((sim.tau_s >= speed_lo).all() and (sim.tau_s <= speed_hi).all()))
+        yaw_lo = math.radians(P.PLANT_CARGO_SHIP["max_yaw_rate_deg_s"])
+        yaw_hi = math.radians(P.PLANT_JETSKI["max_yaw_rate_deg_s"])
         self.assertTrue(bool((sim.max_yaw >= yaw_lo - 1e-6).all()))
         self.assertTrue(bool((sim.max_yaw <= yaw_hi + 1e-6).all()))
+        for samples, lower, upper in (
+            (sim.tau_h, lo, hi),
+            (sim.tau_s, speed_lo, speed_hi),
+            (sim.max_yaw, yaw_lo, yaw_hi),
+        ):
+            self.assertAlmostEqual(
+                float(samples.log().mean()), math.log(math.sqrt(lower * upper)), delta=0.08,
+            )
+
+    def test_dynamics_jitter_matches_correlated_formula(self):
+        sim = self._make(mode="navigate", dynamics_jitter=True)
+        sim.reset(seed=19)
+        generator = torch.Generator().manual_seed(19)
+        scale = torch.rand(sim.n, generator=generator)
+        for samples, jetski, cargo in (
+            (sim.tau_h, 0.6, 12.0),
+            (sim.tau_s, 0.8, 15.0),
+            (torch.rad2deg(sim.max_yaw), 45.0, 3.5),
+        ):
+            perturbation = torch.rand(sim.n, generator=generator) * 0.4 - 0.2
+            expected = (jetski * (cargo / jetski) ** scale * perturbation.exp()).clamp(
+                min(jetski, cargo), max(jetski, cargo),
+            )
+            torch.testing.assert_close(samples, expected)
 
     def test_no_jitter_uses_nominal_plant(self):
         sim = self._make(mode="navigate")

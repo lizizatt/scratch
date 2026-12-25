@@ -85,7 +85,8 @@ class TestNavigationMission(unittest.TestCase):
         for env in session.vessels:
             self.assertEqual((env.dest_x, env.dest_y), (25.0, 200.0))
             np.testing.assert_array_equal(
-                env._last_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], env._last_obs[P.OBS_DEST_OFFSET:]
+                env._last_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET],
+                env._last_obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET],
             )
 
 

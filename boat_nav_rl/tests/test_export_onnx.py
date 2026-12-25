@@ -31,6 +31,12 @@ class TestExportOnnx(unittest.TestCase):
             model.policy.action_net.bias[1] = 2.0
         obs, _ = env.reset(seed=0)
         observations = [obs, np.zeros(P.OBS_DIM, dtype=np.float32)]
+        cargo = P.plant_from_dict(P.PLANT_CARGO_SHIP)
+        conditioned = obs.copy()
+        conditioned[P.OBS_PLANT_OFFSET:] = P.encode_plant_obs(
+            cargo.tau_heading_s, cargo.tau_speed_s, cargo.max_yaw_rate_rps,
+        )
+        observations.append(conditioned)
         # Goal bearings on both sides of the +-pi seam.
         for bearing_deg in (90.0, 179.0, -179.0, -90.0):
             rotated = obs.copy()
@@ -48,14 +54,14 @@ class TestExportOnnx(unittest.TestCase):
                 output = export_onnx.export_onnx(run_dir.name, run_dir / "policy.onnx")
             onnx.checker.check_model(str(output))
             meta = json.loads(output.with_suffix(".metadata.json").read_text(encoding="utf-8"))
-            self.assertEqual(meta["obs_schema_version"], 6)
-            self.assertEqual(meta["obs_dim"], 89)
+            self.assertEqual(meta["obs_schema_version"], 7)
+            self.assertEqual(meta["obs_dim"], 92)
             options = onnxruntime.SessionOptions()
             options.intra_op_num_threads = 1
             session = onnxruntime.InferenceSession(
                 str(output), sess_options=options, providers=["CPUExecutionProvider"],
             )
-            self.assertEqual(session.get_inputs()[0].shape, ["batch", 89])
+            self.assertEqual(session.get_inputs()[0].shape, ["batch", 92])
             self.assertEqual(session.get_outputs()[0].shape, ["batch", 2])
             actual, = session.run(["action"], {"obs": observations})
             self.assertTrue(np.all(np.abs(actual) <= 1.0))
@@ -72,7 +78,7 @@ class TestExportOnnx(unittest.TestCase):
         from gymnasium import spaces
 
         env = BoatNavEnv()
-        env.observation_space = spaces.Box(-np.inf, np.inf, shape=(85,), dtype=np.float32)
+        env.observation_space = spaces.Box(-np.inf, np.inf, shape=(89,), dtype=np.float32)
         model = PPO("MlpPolicy", env, n_steps=4, batch_size=4, device="cpu")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -80,5 +86,5 @@ class TestExportOnnx(unittest.TestCase):
             run_dir.mkdir()
             model.save(run_dir / "model")
             with patch.object(export_onnx, "RUNS_DIR", tmp_path):
-                with self.assertRaisesRegex(ValueError, "does not match schema v6"):
+                with self.assertRaisesRegex(ValueError, "does not match schema v7"):
                     export_onnx.export_onnx(run_dir.name, run_dir / "policy.onnx")

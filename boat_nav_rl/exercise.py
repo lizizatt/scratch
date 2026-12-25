@@ -127,6 +127,7 @@ def _apply_exercise_spawn(
         out=env._obs,
         dest_x=env.dest_x,
         dest_y=env.dest_y,
+        plant=env.plant,
     )
     env._last_obs = env._obs
 
@@ -306,6 +307,7 @@ class ExerciseSession:
                 out=env._obs,
                 dest_x=env.dest_x,
                 dest_y=env.dest_y,
+                plant=env.plant,
             )
             env._last_obs = env._obs
 

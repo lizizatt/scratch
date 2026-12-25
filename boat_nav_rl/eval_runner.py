@@ -99,3 +99,90 @@ def run_robust_eval(model: PPO, mode: str) -> Dict[str, Any]:
         "robust_eval_scenarios_per_sample": C.ROBUST_EVAL_SCENARIOS,
         "robust_eval_plants": plant_records,
     }
+
+
+def run_vessel_generalization_eval(
+    model: PPO,
+    mode: str = "navigate",
+    *,
+    mc_samples: int = 10,
+    mc_scenarios: int = 40,
+    workers: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Score fixed vessel classes and seeded plant draws on held-out scenarios."""
+    if mc_samples < 0:
+        raise ValueError("mc_samples must be nonnegative")
+    if mc_scenarios < 1:
+        raise ValueError("mc_scenarios must be positive")
+
+    per_class: Dict[str, Dict[str, Any]] = {}
+    for name, params in P.VESSEL_CLASS_PLANTS.items():
+        metrics = run_eval(
+            model, mode, eval_plant=P.plant_from_dict(params), collect_traces=False, workers=workers,
+        ).metrics
+        per_class[name] = {
+            "plant": dict(params),
+            "mission_score": metrics["mean_mission_score"],
+            "nav_score_strict": metrics["nav_score_strict"],
+            "success_rate": metrics["success_rate"],
+            "successful_episodes": metrics["successful_episodes"],
+            "eval_scenarios": metrics["eval_scenarios"],
+            "collision_rate": metrics["collision_rate"],
+            "cpa_unsafe_rate": metrics["cpa_unsafe_rate"],
+            "mean_final_range_m": metrics["avg_final_goal_range_m"],
+            "mean_speed_mps": metrics["mean_speed_mps"],
+            "energy_score": metrics["mean_energy_score"],
+            "directness_score": metrics["directness_score"],
+        }
+
+    nominal = per_class["nominal_usv"]
+    mean_mission = float(np.mean([row["mission_score"] for row in per_class.values()]))
+    mean_success = float(np.mean([row["success_rate"] for row in per_class.values()]))
+    worst_name, worst = min(
+        per_class.items(), key=lambda item: (item[1]["mission_score"], item[1]["success_rate"]),
+    )
+    draws = []
+    for i in range(mc_samples):
+        plant = P.sample_plant_params(np.random.default_rng(9100 + i))
+        metrics = run_eval(
+            model, mode, max_scenarios=mc_scenarios, sample_seed=8100 + i, eval_plant=plant,
+            collect_traces=False, workers=workers,
+        ).metrics
+        draws.append({
+            "plant": plant.to_dict(),
+            "mission_score": metrics["mean_mission_score"],
+            "success_rate": metrics["success_rate"],
+        })
+
+    monte_carlo: Dict[str, Any] = {
+        "samples": mc_samples,
+        "scenarios_per_sample": mc_scenarios,
+        "draws": draws,
+    }
+    for key in ("mission_score", "success_rate"):
+        values = [row[key] for row in draws]
+        monte_carlo[f"mean_{key}"] = round(float(np.mean(values)), 4) if values else None
+        monte_carlo[f"std_{key}"] = round(float(np.std(values)), 4) if values else None
+        monte_carlo[f"p10_{key}"] = round(float(np.percentile(values, 10)), 4) if values else None
+    monte_carlo["min_success_rate"] = min(row["success_rate"] for row in draws) if draws else None
+
+    return {
+        "per_class": per_class,
+        "nominal_mission_score": nominal["mission_score"],
+        "nominal_success_rate": nominal["success_rate"],
+        "mean_class_mission_score": round(mean_mission, 4),
+        "mean_class_success_rate": round(mean_success, 4),
+        "worst_class": {
+            "name": worst_name, "mission_score": worst["mission_score"], "success_rate": worst["success_rate"],
+        },
+        "robustness_gap_mission_score": round(nominal["mission_score"] - mean_mission, 4),
+        "robustness_gap_success_rate": round(nominal["success_rate"] - mean_success, 4),
+        "monte_carlo": monte_carlo,
+        "tail_risk": {
+            "p10_success_rate": monte_carlo["p10_success_rate"],
+            "p10_mission_score": monte_carlo["p10_mission_score"],
+            "worst_class_name": worst_name,
+            "worst_class_success_rate": worst["success_rate"],
+            "worst_class_mission_score": worst["mission_score"],
+        },
+    }

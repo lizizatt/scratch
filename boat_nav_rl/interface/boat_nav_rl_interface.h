@@ -2,9 +2,10 @@
  * boat_nav_rl_interface.h
  *
  * Stable C ABI between RL training (Python) and the vehicle control stack.
- * Must match prepare.pack_observation() flat layout (schema v6).
+ * Must match prepare.pack_observation() flat layout (schema v7).
  * Version bumps require BNRL_SCHEMA_VERSION increment and ONNX re-export.
  * v6: appends the final destination and its validity flag after the active waypoint.
+ * v7: appends three log-ratio plant features at indices 89..91.
  */
 #ifndef BOAT_NAV_RL_INTERFACE_H
 #define BOAT_NAV_RL_INTERFACE_H
@@ -17,7 +18,7 @@ extern "C" {
 #endif
 
 #define BNRL_MAX_CONTACTS 8
-#define BNRL_SCHEMA_VERSION 6
+#define BNRL_SCHEMA_VERSION 7
 
 /** Per-contact: bearing(2) + range(1) + rel_cog(2) + rel_vel_body(2) + radius(1) = 8 */
 #define BNRL_CONTACT_OBS_DIM 8
@@ -25,7 +26,7 @@ extern "C" {
 /**
  * Flat obs row-major layout (matches prepare.pack_observation):
  *   own(6) + water_current(3) + contacts(8*8) + mask(8)
- *       + goal(3) + has_goal(1) + dest(3) + has_dest(1) = 89
+ *       + goal(3) + has_goal(1) + dest(3) + has_dest(1) + plant(3) = 92
  *
  * own[0..5]:   heading/pi, speed/V_MAX, yaw_rate/YAW_MAX, pos_x/POS_SCALE, pos_y/POS_SCALE, sway/V_MAX
  * current[6..8]: speed/CURRENT_MAX, sin(direction), cos(direction)
@@ -39,17 +40,22 @@ extern "C" {
  * has_goal[84]: 1.0 if goal fields valid
  * dest[85..87]: final destination bearing_sin, bearing_cos, range/RANGE_SCALE
  * has_dest[88]: 1.0 if destination fields valid
+ * plant[89..91]: heading time constant, speed time constant, max yaw rate
+ *   each encoded as clamp(log(max(value, 1e-3) / nominal) / 2, -1, 1)
+ *   nominal values: 3 s, 4 s, and 15 degrees/s in rad/s
  */
 #define BNRL_OBS_OWN_DIM 6
 #define BNRL_OBS_CURRENT_DIM 3
 #define BNRL_OBS_GOAL_DIM 3
 #define BNRL_OBS_DEST_DIM 3
+#define BNRL_OBS_PLANT_DIM 3
 #define BNRL_OBS_MASK_OFFSET (BNRL_OBS_OWN_DIM + BNRL_OBS_CURRENT_DIM + BNRL_MAX_CONTACTS * BNRL_CONTACT_OBS_DIM)
 #define BNRL_OBS_GOAL_OFFSET (BNRL_OBS_MASK_OFFSET + BNRL_MAX_CONTACTS)
 #define BNRL_OBS_HAS_GOAL_OFFSET (BNRL_OBS_GOAL_OFFSET + BNRL_OBS_GOAL_DIM)
 #define BNRL_OBS_DEST_OFFSET (BNRL_OBS_HAS_GOAL_OFFSET + 1)
 #define BNRL_OBS_HAS_DEST_OFFSET (BNRL_OBS_DEST_OFFSET + BNRL_OBS_DEST_DIM)
-#define BNRL_OBS_FLAT_LEN (BNRL_OBS_HAS_DEST_OFFSET + 1)
+#define BNRL_OBS_PLANT_OFFSET (BNRL_OBS_HAS_DEST_OFFSET + 1)
+#define BNRL_OBS_FLAT_LEN (BNRL_OBS_PLANT_OFFSET + BNRL_OBS_PLANT_DIM)
 
 /** Set in bnrl_observation_t.has_goal when goal fields are valid. */
 #define BNRL_OBS_HAS_GOAL 1u
@@ -87,6 +93,10 @@ typedef struct {
     double dest_bearing_sin;
     double dest_bearing_cos;
     double dest_range_m;
+    /* 0/unset falls back to the nominal value for each field. */
+    double tau_heading_s;
+    double tau_speed_s;
+    double max_yaw_rate_rps;
 } bnrl_observation_t;
 
 typedef struct {

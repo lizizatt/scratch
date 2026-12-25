@@ -10,8 +10,8 @@ import prepare as P
 
 class TestObservationAbi(unittest.TestCase):
     def test_schema_version_matches_header(self):
-        self.assertEqual(P.OBS_SCHEMA_VERSION, 6)
-        self.assertEqual(P.OBS_DIM, 89)
+        self.assertEqual(P.OBS_SCHEMA_VERSION, 7)
+        self.assertEqual(P.OBS_DIM, 92)
 
     def test_flat_layout_offsets_match_header(self):
         self.assertEqual(P.OBS_MASK_OFFSET, 73)
@@ -19,7 +19,23 @@ class TestObservationAbi(unittest.TestCase):
         self.assertEqual(P.OBS_HAS_GOAL_OFFSET, 84)
         self.assertEqual(P.OBS_DEST_OFFSET, 85)
         self.assertEqual(P.OBS_HAS_DEST_OFFSET, 88)
-        self.assertEqual(P.OBS_DIM, P.OBS_HAS_DEST_OFFSET + 1)
+        self.assertEqual(P.OBS_PLANT_OFFSET, 89)
+        self.assertEqual(P.OBS_PLANT_DIM, 3)
+        self.assertEqual(P.OBS_DIM, P.OBS_PLANT_OFFSET + P.OBS_PLANT_DIM)
+
+    def test_plant_log_ratios_and_clamping(self):
+        plant = P.plant_from_dict(P.PLANT_CARGO_SHIP).to_plant()
+        obs = P.pack_observation(P.VesselState(), 0.0, 100.0, True, [], 0.0, 0.0, plant=plant)
+        np.testing.assert_allclose(
+            obs[P.OBS_PLANT_OFFSET:], np.log([12.0 / 3.0, 15.0 / 4.0, 3.5 / 15.0]) / 2.0,
+        )
+        self.assertEqual(P.encode_plant_obs(3.0, 4.0, math.radians(15.0)), (0.0, 0.0, 0.0))
+        self.assertEqual(P.encode_plant_obs(0.0, 100.0, 1e-6), (-1.0, 1.0, -1.0))
+
+    def test_missing_plant_clears_reused_observation(self):
+        buf = np.ones(P.OBS_DIM, dtype=np.float32)
+        obs = P.pack_observation(P.VesselState(), 0.0, 100.0, True, [], 0.0, 0.0, out=buf)
+        np.testing.assert_array_equal(obs[P.OBS_PLANT_OFFSET:], 0.0)
 
     def test_golden_vector_no_contacts(self):
         own = P.VesselState(
@@ -65,12 +81,12 @@ class TestObservationAbi(unittest.TestCase):
             None, None, 3000.0, 0.0, True,
         )
         np.testing.assert_allclose(obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], [0, 1, 0.05, 1])
-        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:], [1, 0, 1, 1], atol=1e-7)
+        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET], [1, 0, 1, 1], atol=1e-7)
 
     def test_default_destination_falls_back_to_waypoint(self):
         obs = P.pack_observation(P.VesselState(), 80.0, 60.0, True, [], 0.0, 0.0, dest_x=7.0)
         np.testing.assert_array_equal(
-            obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], obs[P.OBS_DEST_OFFSET:]
+            obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET]
         )
 
     def test_destination_can_exist_without_waypoint(self):
@@ -78,7 +94,7 @@ class TestObservationAbi(unittest.TestCase):
             P.VesselState(), 0.0, 0.0, False, [], 0.0, 0.0, dest_x=0.0, dest_y=200.0,
         )
         np.testing.assert_array_equal(obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], 0.0)
-        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:], [0, 1, 0.1, 1])
+        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET], [0, 1, 0.1, 1])
 
     def test_missing_destination_is_zeroed(self):
         buf = np.ones(P.OBS_DIM, dtype=np.float32)
@@ -87,9 +103,9 @@ class TestObservationAbi(unittest.TestCase):
             out=buf, dest_x=10.0, dest_y=20.0, has_dest=False,
         )
         self.assertEqual(obs[P.OBS_HAS_GOAL_OFFSET], 1.0)
-        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:], 0.0)
+        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET], 0.0)
         obs = P.pack_observation(P.VesselState(), 0.0, 0.0, False, [], 0.0, 0.0)
-        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:], 0.0)
+        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:P.OBS_PLANT_OFFSET], 0.0)
 
     def test_explicit_destination_requires_both_coordinates(self):
         with self.assertRaisesRegex(ValueError, "requires both"):

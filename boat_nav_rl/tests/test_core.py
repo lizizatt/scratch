@@ -5,6 +5,7 @@ import math
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -17,8 +18,8 @@ import training_job as TJ
 
 
 class TestObservationLayout(unittest.TestCase):
-    def test_obs_dim_is_89(self):
-        self.assertEqual(P.OBS_DIM, 89)
+    def test_obs_dim_is_92(self):
+        self.assertEqual(P.OBS_DIM, 92)
 
     def test_pack_observation_shape(self):
         own = P.VesselState(heading_rad=0.5, speed_mps=4.0)
@@ -477,14 +478,47 @@ class TestTrainingHistory(unittest.TestCase):
 
 
 class TestPlantDynamics(unittest.TestCase):
+    def test_vessel_class_plants(self):
+        self.assertEqual(P.VESSEL_CLASS_PLANTS, {
+            "cargo_ship": {"tau_heading_s": 12.0, "tau_speed_s": 15.0, "max_yaw_rate_deg_s": 3.5},
+            "freighter": P.PLANT_FREIGHTER,
+            "nominal_usv": P.PLANT_NOMINAL,
+            "patrol_craft": P.PLANT_AGILE,
+            "jetski": {"tau_heading_s": 0.6, "tau_speed_s": 0.8, "max_yaw_rate_deg_s": 45.0},
+        })
+
     def test_sample_plant_in_envelope(self):
         rng = np.random.default_rng(0)
         for _ in range(30):
             p = P.sample_plant_params(rng)
-            self.assertGreaterEqual(p.tau_heading_s, P.PLANT_AGILE["tau_heading_s"])
-            self.assertLessEqual(p.tau_heading_s, P.PLANT_FREIGHTER["tau_heading_s"])
-            self.assertGreaterEqual(p.max_yaw_rate_deg_s, P.PLANT_FREIGHTER["max_yaw_rate_deg_s"])
-            self.assertLessEqual(p.max_yaw_rate_deg_s, P.PLANT_AGILE["max_yaw_rate_deg_s"])
+            self.assertGreaterEqual(p.tau_heading_s, P.PLANT_JETSKI["tau_heading_s"])
+            self.assertLessEqual(p.tau_heading_s, P.PLANT_CARGO_SHIP["tau_heading_s"])
+            self.assertGreaterEqual(p.tau_speed_s, P.PLANT_JETSKI["tau_speed_s"])
+            self.assertLessEqual(p.tau_speed_s, P.PLANT_CARGO_SHIP["tau_speed_s"])
+            self.assertGreaterEqual(p.max_yaw_rate_deg_s, P.PLANT_CARGO_SHIP["max_yaw_rate_deg_s"])
+            self.assertLessEqual(p.max_yaw_rate_deg_s, P.PLANT_JETSKI["max_yaw_rate_deg_s"])
+
+    def test_sample_plant_shares_scale_and_jitters_params_independently(self):
+        rng = np.random.default_rng(17)
+        sampled = P.sample_plant_params(np.random.default_rng(17))
+        scale = rng.uniform(0, 1)
+        for key, jetski, cargo in (
+            ("tau_heading_s", 0.6, 12.0),
+            ("tau_speed_s", 0.8, 15.0),
+            ("max_yaw_rate_deg_s", 45.0, 3.5),
+        ):
+            value = jetski * (cargo / jetski) ** scale * math.exp(rng.uniform(-0.2, 0.2))
+            self.assertAlmostEqual(getattr(sampled, key), np.clip(value, min(jetski, cargo), max(jetski, cargo)))
+
+    def test_sample_plant_clamps_at_both_vessel_scale_extremes(self):
+        for scale, jitter, endpoint in (
+            (0.0, [-0.2, -0.2, 0.2], P.PLANT_JETSKI),
+            (1.0, [0.2, 0.2, -0.2], P.PLANT_CARGO_SHIP),
+        ):
+            rng = mock.Mock(spec=np.random.Generator)
+            rng.uniform.side_effect = [scale, *jitter]
+            self.assertEqual(vars(P.sample_plant_params(rng)), endpoint)
+            self.assertEqual(rng.uniform.call_args_list, [mock.call(0.0, 1.0), *[mock.call(-0.2, 0.2)] * 3])
 
     def test_plant_lti_within_episode(self):
         from train import BoatNavEnv

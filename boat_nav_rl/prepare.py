@@ -78,10 +78,24 @@ TAU_HEADING_S = 3.0
 TAU_SPEED_S = 4.0
 MAX_YAW_RATE_RPS = math.radians(15.0)
 
-# Agile craft ↔ slow freighter envelope for domain-randomization (LTI per episode).
+# Jetski ↔ cargo ship envelope for domain randomization (LTI per episode).
 PLANT_AGILE = {"tau_heading_s": 1.5, "tau_speed_s": 2.0, "max_yaw_rate_deg_s": 22.0}
 PLANT_NOMINAL = {"tau_heading_s": TAU_HEADING_S, "tau_speed_s": TAU_SPEED_S, "max_yaw_rate_deg_s": 15.0}
 PLANT_FREIGHTER = {"tau_heading_s": 8.0, "tau_speed_s": 10.0, "max_yaw_rate_deg_s": 6.0}
+PLANT_JETSKI = {"tau_heading_s": 0.6, "tau_speed_s": 0.8, "max_yaw_rate_deg_s": 45.0}
+PLANT_CARGO_SHIP = {"tau_heading_s": 12.0, "tau_speed_s": 15.0, "max_yaw_rate_deg_s": 3.5}
+VESSEL_CLASS_PLANTS = {
+    "cargo_ship": PLANT_CARGO_SHIP,
+    "freighter": PLANT_FREIGHTER,
+    "nominal_usv": PLANT_NOMINAL,
+    "patrol_craft": PLANT_AGILE,
+    "jetski": PLANT_JETSKI,
+}
+PLANT_JITTER_ENVELOPE = {
+    key: tuple(sorted((value, PLANT_CARGO_SHIP[key])))
+    for key, value in PLANT_JETSKI.items()
+}
+PLANT_LOG_JITTER_HALF_WIDTH = 0.2
 
 # Normalization scales for observations
 POS_SCALE_M = 2000.0
@@ -95,18 +109,20 @@ REL_VEL_SCALE_MPS = 2.0 * V_MAX_MPS  # max |relative ground speed| for normaliza
 PLANT_MODEL = os.environ.get("PLANT_MODEL", "3dof").strip().lower()
 
 # Flat observation layout — must match interface/boat_nav_rl_interface.h (BNRL_SCHEMA_VERSION).
-OBS_SCHEMA_VERSION = 6
+OBS_SCHEMA_VERSION = 7
 OBS_OWN_DIM = 6
 OBS_CURRENT_DIM = 3
 OBS_CONTACT_DIM = 8
 OBS_GOAL_DIM = 3
 OBS_DEST_DIM = 3
+OBS_PLANT_DIM = 3
 OBS_MASK_OFFSET = OBS_OWN_DIM + OBS_CURRENT_DIM + N_MAX_CONTACTS * OBS_CONTACT_DIM
 OBS_GOAL_OFFSET = OBS_MASK_OFFSET + N_MAX_CONTACTS
 OBS_HAS_GOAL_OFFSET = OBS_GOAL_OFFSET + OBS_GOAL_DIM
 OBS_DEST_OFFSET = OBS_HAS_GOAL_OFFSET + 1
 OBS_HAS_DEST_OFFSET = OBS_DEST_OFFSET + OBS_DEST_DIM
-OBS_DIM = OBS_HAS_DEST_OFFSET + 1  # 89
+OBS_PLANT_OFFSET = OBS_HAS_DEST_OFFSET + 1
+OBS_DIM = OBS_PLANT_OFFSET + OBS_PLANT_DIM  # 92
 
 
 def wrap_angle(rad: float) -> float:
@@ -264,11 +280,7 @@ def default_plant_config() -> Dict[str, Any]:
         "nominal": PlantParams().to_dict(),
         "agile": dict(PLANT_AGILE),
         "freighter": dict(PLANT_FREIGHTER),
-        "jitter_envelope": {
-            "tau_heading_s": [PLANT_AGILE["tau_heading_s"], PLANT_FREIGHTER["tau_heading_s"]],
-            "tau_speed_s": [PLANT_AGILE["tau_speed_s"], PLANT_FREIGHTER["tau_speed_s"]],
-            "max_yaw_rate_deg_s": [PLANT_FREIGHTER["max_yaw_rate_deg_s"], PLANT_AGILE["max_yaw_rate_deg_s"]],
-        },
+        "jitter_envelope": {key: list(bounds) for key, bounds in PLANT_JITTER_ENVELOPE.items()},
         "goal_hold_sec_default": DEFAULT_GOAL_HOLD_SEC,
         "goal_hold_sec_ui_default": DEFAULT_GOAL_HOLD_SEC_UI,
         "default_mode": DEFAULT_MODE,
@@ -286,17 +298,23 @@ def default_plant_config() -> Dict[str, Any]:
     }
 
 
+def plant_param_from_scale(key: str, scale, log_jitter, *, exp, clamp):
+    lo, hi = PLANT_JITTER_ENVELOPE[key]
+    jetski = math.log(PLANT_JETSKI[key])
+    cargo = math.log(PLANT_CARGO_SHIP[key])
+    return clamp(exp(jetski + scale * (cargo - jetski) + log_jitter), lo, hi)
+
+
 def sample_plant_params(rng: np.random.Generator) -> PlantParams:
-    """Sample LTI params for one episode — agile (fast) to freighter (slow)."""
-    return PlantParams(
-        tau_heading_s=float(
-            rng.uniform(PLANT_AGILE["tau_heading_s"], PLANT_FREIGHTER["tau_heading_s"])
-        ),
-        tau_speed_s=float(rng.uniform(PLANT_AGILE["tau_speed_s"], PLANT_FREIGHTER["tau_speed_s"])),
-        max_yaw_rate_deg_s=float(
-            rng.uniform(PLANT_FREIGHTER["max_yaw_rate_deg_s"], PLANT_AGILE["max_yaw_rate_deg_s"])
-        ),
-    )
+    """Sample one vessel scale and independent log jitter for each parameter."""
+    scale = rng.uniform(0.0, 1.0)
+    width = PLANT_LOG_JITTER_HALF_WIDTH
+    return PlantParams(**{
+        key: float(plant_param_from_scale(
+            key, scale, rng.uniform(-width, width), exp=math.exp, clamp=np.clip,
+        ))
+        for key in PLANT_JITTER_ENVELOPE
+    })
 
 
 class TransferFunctionPlant:
@@ -443,6 +461,16 @@ def action_to_command(
     return heading, speed
 
 
+def encode_plant_obs(
+    tau_heading_s: float, tau_speed_s: float, max_yaw_rate_rps: float,
+) -> Tuple[float, float, float]:
+    return (
+        float(np.clip(math.log(max(tau_heading_s, 1e-3) / TAU_HEADING_S) / 2.0, -1.0, 1.0)),
+        float(np.clip(math.log(max(tau_speed_s, 1e-3) / TAU_SPEED_S) / 2.0, -1.0, 1.0)),
+        float(np.clip(math.log(max(max_yaw_rate_rps, 1e-3) / MAX_YAW_RATE_RPS) / 2.0, -1.0, 1.0)),
+    )
+
+
 def pack_observation(
     own: VesselState,
     goal_x: float,
@@ -460,6 +488,7 @@ def pack_observation(
     contact_noise_m: float = 0.0,
     contact_noise_bearing_rad: float = 0.0,
     rng: Optional[np.random.Generator] = None,
+    plant: Optional[Any] = None,
 ) -> np.ndarray:
     obs = out if out is not None else np.zeros(OBS_DIM, dtype=np.float32)
     if out is not None:
@@ -536,6 +565,11 @@ def pack_observation(
         obs[OBS_DEST_OFFSET + 1] = math.cos(d_brg)
         obs[OBS_DEST_OFFSET + 2] = min(d_rng / RANGE_SCALE_M, 1.0)
         obs[OBS_HAS_DEST_OFFSET] = 1.0
+
+    if plant is not None:
+        obs[OBS_PLANT_OFFSET : OBS_PLANT_OFFSET + OBS_PLANT_DIM] = encode_plant_obs(
+            plant.tau_heading_s, plant.tau_speed_s, plant.max_yaw_rate_rps,
+        )
 
     return sanitize_observation(obs)
 
