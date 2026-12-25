@@ -1,15 +1,10 @@
-"""Playground API: live sessions for the planners in models/.
-
-Powered planners have no committed checkpoint, so their plumbing is tested with untrained weights.
-"""
+"""Playground API: live sessions for the planners in models/."""
 
 from __future__ import annotations
 
 import json
 import math
-import shutil
 import sys
-import tempfile
 import threading
 import unittest
 import urllib.error
@@ -18,15 +13,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from stable_baselines3 import PPO
-
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import playground as PG
 import prepare as P
-from env import BoatNavEnv
 from serve import Handler
 from tests.test_api import free_port, get_json
 
@@ -50,20 +42,24 @@ def run_until_arrived(session: str, limit_s: int) -> dict:
     return state
 
 
+def run_until_arrived(session: str, limit_s: int) -> dict:
+    state = step(session)
+    while state["time_s"] < limit_s and any(b["arrived_s"] is None for b in state["boats"]):
+        state = step(session)
+    return state
+
+
 class TestPlaygroundPlanners(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        models = Path(tmp.name)
-        shutil.copytree(PG.MODELS_DIR / "sailing", models / "sailing")
-        untrained = PPO("MlpPolicy", BoatNavEnv(mode="navigate"), n_steps=64, device="cpu", seed=0)
-        for planner in ("nominal", "vessels", "colregs"):
-            (models / planner).mkdir()
-            untrained.save(str(models / planner / "model.zip"))
-        patcher = mock.patch.object(PG, "MODELS_DIR", models)
-        patcher.start()
-        cls.addClassCleanup(patcher.stop)
+    def test_every_planner_has_a_committed_model(self):
+        self.assertEqual([p["id"] for p in PG.catalog() if p["available"]], list(PG.PLANNERS))
+
+    def test_powered_planners_reach_a_clicked_waypoint(self):
+        for planner in ("nominal", "vessels"):
+            with self.subTest(planner):
+                session = new(planner)["session"]
+                command(session, "waypoint", x=0, y=300)
+                state = run_until_arrived(session, 600)
+                self.assertNotIn(None, [b["arrived_s"] for b in state["boats"]])
 
     def test_missing_checkpoint_is_reported(self):
         with mock.patch.object(PG, "MODELS_DIR", PG.MODELS_DIR / "empty"):
@@ -88,13 +84,13 @@ class TestPlaygroundPlanners(unittest.TestCase):
         self.assertIsNotNone(boat["arrived_s"])
         self.assertGreater(boat["tacks"], 0)
 
-    def test_colregs_encounter_reports_rules(self):
+    def test_colregs_avoids_a_head_on_contact_and_arrives(self):
         state = new("colregs")
         self.assertEqual(state["scenario"], "head_on")
         self.assertEqual(state["colregs"][0]["rule_id"], "R14")
-        state = step(state["session"], 5)
-        self.assertEqual(state["colregs"][0]["contact_index"], 0)
-        self.assertLess(state["colregs"][0]["range_m"], 1200)
+        state = run_until_arrived(state["session"], 600)
+        self.assertFalse(state["boats"][0]["collided"])
+        self.assertIsNotNone(state["boats"][0]["arrived_s"])
 
     def test_colregs_contacts_can_be_added_and_cleared(self):
         session = new("colregs")["session"]

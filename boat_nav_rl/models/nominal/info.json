@@ -1,0 +1,15 @@
+{
+  "name": "nominal",
+  "run_id": "20261225_101301",
+  "total_timesteps": 11846144,
+  "results": [
+    [
+      "Reached goal",
+      "98.1%"
+    ],
+    [
+      "Scenarios",
+      "206"
+    ]
+  ]
+}

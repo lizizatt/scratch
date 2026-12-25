@@ -54,16 +54,17 @@ MAX_CONTACTS = P.N_MAX_CONTACTS
 START_SPEED_MPS = 3.0
 
 # name -> (own start, waypoint, contacts as (x, y, cog_deg, sog_mps))
+# Own ship runs north as in the training traffic cases; the policy avoids far worse east or west.
 SCENARIOS: Dict[str, Tuple[Tuple[float, float], Tuple[float, float], List[Tuple[float, ...]]]] = {
-    "head_on": ((-600, 0), (600, 0), [(600, 0, 270, 5.0)]),
-    "crossing_starboard": ((-600, 0), (600, 0), [(0, -600, 0, 5.0)]),
-    "crossing_port": ((-600, 0), (600, 0), [(0, 600, 180, 5.0)]),
-    "overtaking": ((-600, 0), (700, 0), [(-300, 0, 90, 2.0)]),
-    "overtaken": ((-400, 0), (700, 0), [(-800, 10, 90, 7.5)]),
+    "head_on": ((0, -600), (0, 600), [(0, 600, 180, 5.0)]),
+    "crossing_starboard": ((0, -600), (0, 600), [(600, 0, 270, 5.0)]),
+    "crossing_port": ((0, -600), (0, 600), [(-600, 0, 90, 5.0)]),
+    "overtaking": ((0, -600), (0, 700), [(0, -300, 0, 2.0)]),
+    "overtaken": ((0, -300), (0, 700), [(10, -700, 0, 7.5)]),
     "busy_water": (
-        (-700, -200),
-        (700, 200),
-        [(500, 150, 255, 4.0), (-50, -600, 5, 4.0), (150, 550, 185, 3.0)],
+        (200, -700),
+        (-200, 700),
+        [(-150, 500, 165, 4.0), (600, -50, 275, 4.0), (-550, 150, 95, 3.0)],
     ),
 }
 
@@ -95,7 +96,14 @@ def load_model(planner: str) -> PPO:
     mtime = path.stat().st_mtime
     with _models_lock:
         if path not in _models or _models[path][0] != mtime:
-            _models[path] = (mtime, PPO.load(str(path), device="cpu"))
+            model = PPO.load(str(path), device="cpu")
+            if planner != "sailing":
+                size = model.observation_space.shape[0]
+                # Schema v6 is v7 without the trailing plant features, which are zero for the nominal hull.
+                supported = [P.OBS_DIM] if planner == "vessels" else [P.OBS_PLANT_OFFSET, P.OBS_DIM]
+                if size not in supported:
+                    raise PlaygroundError(f"{planner} checkpoint expects {size} observations, not {supported}")
+            _models[path] = (mtime, model)
         return _models[path][1]
 
 
@@ -256,7 +264,9 @@ class PoweredSession:
             origin_x=env.origin_x, origin_y=env.origin_y, current=self.current,
             out=env._obs, dest_x=env.dest_x, dest_y=env.dest_y, plant=env.plant,
         )
-        action, _ = safe_model_predict(self.model, obs, deterministic=True)
+        action, _ = safe_model_predict(
+            self.model, obs[: self.model.observation_space.shape[0]], deterministic=True
+        )
         env.step(action, advance_contacts=False)
         if P.goal_range(env.own, goal_x, goal_y) < P.GOAL_SUCCESS_RANGE_M:
             if boat["leg"] < len(self.waypoints) - 1:

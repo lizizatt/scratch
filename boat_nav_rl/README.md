@@ -31,7 +31,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 
 ## Planner playground
 
-`playground.html` drives whichever trained planners are in `models/`; a planner without a checkpoint is greyed out. Only the sailing checkpoint is committed. To enable the others, copy a trained run's `model.zip` to:
+`playground.html` drives the trained planners committed in `models/`, so `python serve.py` works from a fresh clone. A planner without a checkpoint is greyed out. To try another run, replace its checkpoint:
 
 | Planner | Checkpoint |
 |---------|------------|
@@ -40,7 +40,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 | COLREGs | `models/colregs/model.zip` |
 | Sailing | `models/sailing/sailing_model.zip` |
 
-An optional `info.json` beside it (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session. Set `BOAT_NAV_HOST=0.0.0.0` to open it from another machine on a trusted network (the server has no authentication and can start training runs).
+The nominal checkpoint is schema v6 (89 observations); the loader drops the v7 plant features for it. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session. Set `BOAT_NAV_HOST=0.0.0.0` to open it from another machine on a trusted network (the server has no authentication and can start training runs).
 
 ## HMS Jazzy helm policy
 

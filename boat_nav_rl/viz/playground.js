@@ -8,7 +8,7 @@ const HINTS = {
   nominal: "Click the chart to send the boat somewhere new. Shift-click adds another waypoint to the route.",
   vessels: "Click to send all five hulls to a point. Shift-click extends the route. Heavy hulls need far more room to turn.",
   sailing: "Click to set a mark, shift-click to add marks. Put one upwind (toward the arrow's tail) to see it tack.",
-  colregs: "Drag on the chart to launch a contact: direction sets its course, length its speed. Click to move your waypoint.",
+  colregs: "Drag on the chart to launch a contact: direction sets its course, length its speed. Click to move your waypoint. This planner was trained on northbound encounters and can collide when heading east or west.",
 };
 
 let planners = [];
