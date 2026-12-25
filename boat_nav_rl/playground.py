@@ -281,10 +281,12 @@ class PoweredSession:
             return trails
         for _ in range(steps):
             self.time_s += 1
+            for boat in self.boats:
+                self._step_boat(boat)
+            # As in BoatNavEnv.step, the policy observes contacts before they advance.
             for contact in self.contacts:
                 contact.step(P.DT_S)
             for trail, boat in zip(trails, self.boats):
-                self._step_boat(boat)
                 own = boat["env"].own
                 trail.append([round(own.x_m, 1), round(own.y_m, 1)])
                 if self.contacts:

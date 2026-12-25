@@ -111,6 +111,22 @@ class TestPlaygroundPlanners(unittest.TestCase):
         boat = step(session, 1)["boats"][0]
         self.assertEqual((boat["tacks"], boat["gybes"]), (0, 0))
 
+    def test_policy_observes_contacts_at_the_same_tick_as_own_ship(self):
+        session = new("colregs")["session"]
+        contact = PG._sessions[session].contacts[0]
+        start_y = contact.y_m
+        seen = []
+        predict = PG.safe_model_predict
+
+        def record(*args, **kwargs):
+            seen.append(contact.y_m)
+            return predict(*args, **kwargs)
+
+        with mock.patch.object(PG, "safe_model_predict", record):
+            step(session, 2)
+        self.assertAlmostEqual(seen[0], start_y)
+        self.assertAlmostEqual(seen[1], start_y - 5.0 * P.DT_S)
+
     def test_current_and_waypoint_queue(self):
         session = new("nominal")["session"]
         state = command(session, "current", speed=0.5, toward_deg=90)
