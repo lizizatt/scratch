@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Sequence
 
 import prepare as P
 
 from colregs.config import ColregsConfig, load_config
 from colregs.entry import RuleAssignment, assign_rule_from_category, assign_rule_from_pose
-from colregs.geometry import Pose, pose_at_detection, pose_from_track_at_cpa
+from colregs.geometry import Pose, pose_from_states
 from colregs.safety import analyze_safety
-from colregs.trace_io import contact_from_step, contact_radius_from_step, own_from_step
+from colregs.trace_io import contact_from_step, own_from_step
 
 
 @dataclass
@@ -56,19 +57,139 @@ class EncounterResult:
         }
 
 
-def _contact_radius_from_step(step: Dict[str, Any], contact_idx: int) -> float:
-    return contact_radius_from_step(step, contact_idx)
+@dataclass
+class _Maneuver:
+    starboard_deg: float = 0.0
+    port_deg: float = 0.0
+    slowdown_mps: float = 0.0
+    speedup_mps: float = 0.0
+    in_extremis: bool = False
+
+    def observe(self, own: P.VesselState, initial: P.VesselState, in_extremis: bool) -> None:
+        turn = math.degrees(P.wrap_angle(own.heading_rad - initial.heading_rad))
+        speed_change = own.speed_mps - initial.speed_mps
+        self.starboard_deg = max(self.starboard_deg, turn)
+        self.port_deg = max(self.port_deg, -turn)
+        self.slowdown_mps = max(self.slowdown_mps, -speed_change)
+        self.speedup_mps = max(self.speedup_mps, speed_change)
+        self.in_extremis |= in_extremis
+
+    def score(
+        self, rule: RuleAssignment, pose: Pose, initial_speed: float, safety: float,
+    ) -> Tuple[float, Dict[str, float]]:
+        clear_starboard = self.starboard_deg >= 20.0
+        speed_threshold = max(0.2, 0.2 * initial_speed)
+        if rule.rule_id == "R14":
+            port_to_port = 180.0 < pose.beta_deg < 360.0
+            wrong_side = 0.0 < pose.beta_deg < 180.0
+            score = 1.0 if port_to_port else (0.8 if clear_starboard and not wrong_side else 0.2)
+            return score, {
+                "port_to_port": float(port_to_port), "starboard_turn_deg": self.starboard_deg,
+            }
+        if rule.rule_id == "R15/16":
+            astern = abs(pose.alpha_deg) > 90.0
+            bow_crossing = abs(pose.alpha_deg) <= 60.0 and self.port_deg > self.starboard_deg
+            if astern:
+                score = 1.0
+            elif bow_crossing:
+                score = 0.2
+            elif clear_starboard:
+                score = 1.0
+            else:
+                score = 0.8 if self.slowdown_mps >= speed_threshold else 0.4
+            return score, {
+                "pass_astern": float(astern), "bow_crossing": float(bow_crossing),
+                "starboard_turn_deg": self.starboard_deg, "port_turn_deg": self.port_deg,
+                "slowdown_mps": self.slowdown_mps,
+            }
+        if rule.own_role == "stand_on":
+            heading_deviation = max(self.starboard_deg, self.port_deg)
+            speed_deviation = max(self.slowdown_mps, self.speedup_mps)
+            held = heading_deviation < 20.0 and speed_deviation < speed_threshold
+            return (1.0 if held or self.in_extremis else 0.2), {
+                "heading_deviation_deg": heading_deviation, "speed_deviation_mps": speed_deviation,
+                "in_extremis": float(self.in_extremis),
+            }
+        if rule.rule_id == "R13/16":
+            score = min(1.0, safety / 50.0)
+            return score, {"well_clear_score": score}
+        return 1.0, {}
 
 
-def _had_collision(steps: Sequence[Dict[str, Any]], contact_idx: int, own_radius_m: float) -> bool:
-    for step in steps:
-        own = own_from_step(step)
-        contact = contact_from_step(step, contact_idx)
-        if contact is None:
-            continue
-        if P.check_collision(own, [contact], own_radius_m):
-            return True
-    return False
+@dataclass
+class _ContactTrack:
+    contact_index: int
+    contact_radius_m: float
+    pose_0: Optional[Pose] = None
+    initial_own: Optional[P.VesselState] = None
+    stationary: bool = False
+    best_range_m: float = float("inf")
+    best_tcpa_s: float = float("inf")
+    best_step: int = 0
+    best_pose: Optional[Pose] = None
+    collision: bool = False
+    maneuver: _Maneuver = field(default_factory=_Maneuver)
+    maneuver_at_cpa: _Maneuver = field(default_factory=_Maneuver)
+
+    def observe(
+        self, step_idx: int, own: P.VesselState, contact: P.ContactState,
+        cfg: ColregsConfig, own_radius_m: float, water_current: P.WaterCurrent,
+    ) -> None:
+        rng = math.hypot(contact.x_m - own.x_m, contact.y_m - own.y_m)
+        self.collision |= rng < cfg.R_col_m(contact.radius_m, own_radius_m)
+        if self.pose_0 is None and rng <= cfg.R_detect_m:
+            self.pose_0 = pose_from_states(own, contact)
+            self.initial_own = own
+            self.stationary = contact.sog_mps <= 0.0
+
+        own_vx, own_vy = P.own_velocity(own, water_current)
+        contact_vx, contact_vy = P.contact_velocity(contact)
+        projected_cpa, tcpa = P.compute_cpa_tcpa(
+            own.x_m, own.y_m, own_vx, own_vy, contact.x_m, contact.y_m, contact_vx, contact_vy,
+        )
+        if self.initial_own is not None:
+            near_miss = rng < cfg.R_nm_m or (
+                rng < cfg.R_min_m and 0.0 < tcpa <= P.CPA_HORIZON_S and projected_cpa < cfg.R_nm_m
+            )
+            self.maneuver.observe(own, self.initial_own, near_miss)
+
+        # Use the closest point actually sailed, not an earlier velocity projection.
+        if rng < self.best_range_m:
+            self.best_range_m = rng
+            self.best_tcpa_s = tcpa
+            self.best_step = step_idx
+            self.best_pose = pose_from_states(own, contact)
+            self.maneuver_at_cpa = replace(self.maneuver)
+
+    def result(
+        self, cfg: ColregsConfig, scenario_category: str, own_radius_m: float,
+    ) -> Optional[EncounterResult]:
+        if self.best_pose is None:
+            return None
+        rule = assign_rule_from_category(scenario_category)
+        if rule is None:
+            rule = (
+                assign_rule_from_pose(self.pose_0, cfg)
+                if self.pose_0 is not None and not self.stationary
+                else RuleAssignment("R_cpa", "none")
+            )
+        safety_s = 0.0 if self.collision else analyze_safety(
+            self.best_range_m, self.best_pose, cfg,
+            contact_radius_m=self.contact_radius_m, own_radius_m=own_radius_m,
+        )
+        maneuver_score, components = self.maneuver_at_cpa.score(
+            rule, self.best_pose, self.initial_own.speed_mps if self.initial_own is not None else 0.0,
+            safety_s,
+        )
+        if self.collision:
+            maneuver_score = 0.0
+        return EncounterResult(
+            contact_index=self.contact_index, rule=rule, r_cpa_m=self.best_range_m,
+            tcpa_s=self.best_tcpa_s, pose_0=self.pose_0, pose_cpa=self.best_pose,
+            safety_S=safety_s, protocol_R=safety_s * (0.4 + 0.6 * maneuver_score),
+            t_cpa_step=self.best_step, collision=self.collision,
+            breakdown={"safety_base": safety_s / 100.0, "maneuver_score": maneuver_score, **components},
+        )
 
 
 def evaluate_contact_encounter(
@@ -79,49 +200,16 @@ def evaluate_contact_encounter(
     scenario_category: str = "",
     own_radius_m: float = P.OWN_RADIUS_M,
 ) -> Optional[EncounterResult]:
-    if not steps:
-        return None
-    if not (steps[0].get("contacts") or []) or contact_idx >= len(steps[0]["contacts"]):
-        return None
-
-    pose_cpa, r_cpa, tcpa, t_idx = pose_from_track_at_cpa(steps, contact_idx)
-    pose_0 = pose_at_detection(steps, contact_idx, R_detect_m=cfg.R_detect_m)
-    contact_r = _contact_radius_from_step(steps[0], contact_idx)
-    collision = _had_collision(steps, contact_idx, own_radius_m)
-
-    rule = assign_rule_from_category(scenario_category)
-    if rule is None and pose_0 is not None:
-        rule = assign_rule_from_pose(pose_0, cfg)
-    if rule is None:
-        rule = assign_rule_from_pose(pose_0 or pose_cpa or Pose(0.0, 0.0), cfg)
-
-    safety_s = analyze_safety(
-        r_cpa,
-        pose_cpa,
-        cfg,
-        contact_radius_m=contact_r,
-        own_radius_m=own_radius_m,
-    )
-    if collision:
-        safety_s = 0.0
-
-    # Protocol score: safety-led MVP; full R16–R17 maneuver parsing in phase P3.
-    protocol_r = safety_s
-    breakdown = {"safety_base": safety_s / 100.0}
-
-    return EncounterResult(
-        contact_index=contact_idx,
-        rule=rule,
-        r_cpa_m=r_cpa,
-        tcpa_s=tcpa,
-        pose_0=pose_0,
-        pose_cpa=pose_cpa,
-        safety_S=safety_s,
-        protocol_R=protocol_r,
-        t_cpa_step=t_idx,
-        collision=collision,
-        breakdown=breakdown,
-    )
+    track = None
+    water_current = P.WaterCurrent()
+    for step_idx, step in enumerate(steps):
+        contact = contact_from_step(step, contact_idx)
+        if contact is None:
+            continue
+        if track is None:
+            track = _ContactTrack(contact_idx, contact.radius_m)
+        track.observe(step_idx, own_from_step(step), contact, cfg, own_radius_m, water_current)
+    return track.result(cfg, scenario_category, own_radius_m) if track is not None else None
 
 
 def evaluate_trace(

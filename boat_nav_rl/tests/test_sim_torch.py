@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 from env import BoatNavEnv
-from sim_torch import BatchedBoatSim, BatchedBoatSimConfig
+from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
 
 def _clear_navigate_seed():
@@ -134,6 +134,70 @@ class TestSimTorchParity(unittest.TestCase):
                 break
             np.testing.assert_allclose(cpu_obs, gpu_obs.cpu().numpy()[0], rtol=5e-3, atol=5e-3)
             self.assertAlmostEqual(cpu_r, float(gpu_r[0]), places=2)
+
+
+class TestColregsShaping(unittest.TestCase):
+    def test_turn_shaping_direction_and_threat_gates(self):
+        cases = (
+            (0, 100, 180, 4, True),     # head-on
+            (60, 60, -90, 4, True),    # crossing starboard
+            (-60, 60, 90, 4, True),    # crossing port
+            (60, 60, 45, 8, True),     # opening
+            (0, 1000, 180, 4, True),   # beyond TCPA horizon
+            (400, 120, -90, 4, True),  # outside CPA warning range
+            (0, 100, 180, 4, False),   # masked contact
+            (30, 100, 0, 0, True),     # stationary contact
+        )
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="all", n_envs=len(cases)), device="cpu")
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.c_active.zero_()
+        for i, (x, y, cog, sog, active) in enumerate(cases):
+            sim.c_x[i, 0] = x
+            sim.c_y[i, 0] = y
+            sim.c_cog[i, 0] = math.radians(cog)
+            sim.c_sog[i, 0] = sog
+            sim.c_radius[i, 0] = P.OWN_RADIUS_M
+            sim.c_active[i, 0] = active
+
+        sim.yaw_rate.copy_(sim.max_yaw)
+        starboard = sim._contact_metrics()[-1]
+        self.assertTrue(torch.all(starboard[:2] > 0.0))
+        self.assertTrue(torch.all(starboard[:2] <= COLREGS_TURN_WEIGHT))
+        torch.testing.assert_close(starboard[2:], torch.zeros_like(starboard[2:]))
+        sim.yaw_rate.neg_()
+        torch.testing.assert_close(sim._contact_metrics()[-1], -starboard)
+        sim.yaw_rate.zero_()
+        self.assertFalse(bool(sim._contact_metrics()[-1].any()))
+        sim.c_active.zero_()
+        sim.yaw_rate.copy_(sim.max_yaw)
+        self.assertFalse(bool(sim._contact_metrics()[-1].any()))
+
+    def test_step_reward_favors_starboard_in_head_on(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.goal_x.zero_()
+        sim.goal_y.fill_(500.0)
+        sim._finalize_reset(torch.arange(2))
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 0.0
+        sim.c_y[:, 0] = 100.0
+        sim.c_cog[:, 0] = math.pi
+        sim.c_sog[:, 0] = 4.0
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+
+        _, rewards, _, _ = sim.step(torch.tensor([[0.03, 0.0], [-0.03, 0.0]]))
+        self.assertGreater(float(rewards[0]), float(rewards[1]))
 
 
 class TestMissionParity(unittest.TestCase):

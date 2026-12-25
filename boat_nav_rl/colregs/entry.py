@@ -45,17 +45,10 @@ def assign_rule_from_pose(pose: Pose, cfg: ColregsConfig) -> RuleAssignment:
         return RuleAssignment("R13/16", "give_way")
     if abs(beta180) < cfg.alpha_14_crit_deg and abs(alpha0) < cfg.alpha_14_crit_deg:
         return RuleAssignment("R14", "both_give_way")
-    if (
-        0.0 < beta0 < 112.5
-        and alpha0 > -112.5
-        and alpha0 < cfg.alpha_15_crit_deg
-    ):
+    crossing_aspect = min(112.5, 90.0 + cfg.alpha_15_crit_deg)
+    if 0.0 < beta180 < 112.5 and abs(alpha0) < crossing_aspect:
         return RuleAssignment("R15/16", "give_way")
-    if (
-        0.0 < alpha360 < 112.5
-        and (beta180 - 112.5) > -112.5
-        and beta180 < cfg.alpha_15_crit_deg
-    ):
+    if -112.5 < beta180 < 0.0 and abs(alpha0) < crossing_aspect:
         return RuleAssignment("R15/17", "stand_on")
     return RuleAssignment("R_cpa", "none")
 
@@ -63,16 +56,18 @@ def assign_rule_from_pose(pose: Pose, cfg: ColregsConfig) -> RuleAssignment:
 def assign_rule_from_category(category: str) -> Optional[RuleAssignment]:
     """Fallback when only scenario category is known (eval traces)."""
     cat = category.lower()
+    if any(kind in cat for kind in ("multi", "high_conflict", "close_quarters")):
+        return None
     if "head_on" in cat:
         return RuleAssignment("R14", "both_give_way")
-    if "crossing_stbd" in cat or "crossing_port" in cat or "close_quarters" in cat:
+    if "crossing_stbd" in cat:
         return RuleAssignment("R15/16", "give_way")
+    if "crossing_port" in cat:
+        return RuleAssignment("R15/17", "stand_on")
     if "overtaking" in cat and "overtaken" not in cat:
         return RuleAssignment("R13/16", "give_way")
     if "overtaken" in cat:
         return RuleAssignment("R13/17", "stand_on")
-    if "beam" in cat:
-        return RuleAssignment("R_cpa", "none")
-    if "multi" in cat:
+    if "beam" in cat or "stationary" in cat:
         return RuleAssignment("R_cpa", "none")
     return None

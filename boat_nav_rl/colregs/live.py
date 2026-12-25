@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional
 
 import prepare as P
 
 from colregs.config import ColregsConfig, load_config
-from colregs.entry import assign_rule_from_category, assign_rule_from_pose
+from colregs.entry import assign_rule_from_pose
 from colregs.geometry import pose_from_states
 from colregs.trace_io import contact_from_step, own_from_step
 from colregs.safety import analyze_safety, safety_pose_score, safety_range_score
@@ -101,6 +101,5 @@ def live_status_for_step(
     return {
         "live_contacts": live,
         "mean_live_safety_S": mean_s,
-        # MVP: protocol mirrors safety until R16–R17 maneuver parsing lands.
-        "mean_live_protocol_R": mean_s,
+        "mean_live_protocol_R": None,
     }
