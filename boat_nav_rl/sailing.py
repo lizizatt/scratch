@@ -490,15 +490,19 @@ def evaluate(
     best_up: Dict[float, float] = {}
     best_down: Dict[float, float] = {}
     for i, case in enumerate(cases):
-        legs = [(0.0, 0.0, case.wp_x, case.wp_y)]
+        marks = [(case.wp_x, case.wp_y)]
         if (case.dest_x, case.dest_y) != (case.wp_x, case.wp_y):
-            legs.append((case.wp_x, case.wp_y, case.dest_x, case.dest_y))
+            marks.append((case.dest_x, case.dest_y))
         distance = ideal_s = 0.0
-        for x0, y0, x1, y1 in legs:
+        x0 = y0 = 0.0
+        for x1, y1 in marks:
             length = max(math.hypot(x1 - x0, y1 - y0) - ARRIVAL_RADIUS_M, 0.0)
             angle = math.atan2(x1 - x0, y1 - y0) - case.wind_from
             distance += length
             ideal_s += length / optimal_vmg_mps(angle, case.tws)
+            # The next leg starts where the arrival circle is entered, not at the mark.
+            angle += case.wind_from
+            x0, y0 = x0 + length * math.sin(angle), y0 + length * math.cos(angle)
         if case.tws not in best_up:
             best_up[case.tws] = optimal_vmg_mps(0.0, case.tws)
             best_down[case.tws] = optimal_vmg_mps(math.pi, case.tws)

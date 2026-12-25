@@ -133,6 +133,14 @@ class EvaluationTests(unittest.TestCase):
         self.assertGreater(layline["mean_upwind_vmg_mps"], 1.5)
         self.assertGreater(layline["mean_vmg_efficiency"], 0.7)
 
+    def test_reference_time_turns_back_at_the_arrival_circle(self) -> None:
+        course = case(category="wl", dest_x=0.0, dest_y=0.0, heading=math.radians(50))
+        row = S.evaluate(S.layline_controller, [course], max_steps=400)["per_category"]["wl"]
+        ideal_s = 250.0 / S.optimal_vmg_mps(0.0, 8.0) + 200.0 / S.optimal_vmg_mps(math.pi, 8.0)
+        self.assertAlmostEqual(
+            row["mean_vmg_efficiency"], ideal_s / row["mean_time_sec"], delta=1e-3
+        )
+
     def test_eval_cases_cover_points_of_sail_deterministically(self) -> None:
         cases = S.build_eval_cases()
         self.assertEqual(cases, S.build_eval_cases())
