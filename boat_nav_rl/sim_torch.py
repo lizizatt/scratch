@@ -773,7 +773,11 @@ class BatchedBoatSim:
             bearing_rel = wrap_angle_torch(torch.atan2(rx, ry) - heading)
             heading_gap = wrap_angle_torch(self.c_cog - heading).abs()
             head_on = (bearing_rel.abs() < math.radians(25.0)) & (heading_gap > math.radians(155.0))
-            starboard_crossing = (bearing_rel > 0.0) & (bearing_rel < math.radians(112.5))
+            contact_aspect = wrap_angle_torch(self.c_cog - torch.atan2(-rx, -ry)).abs()
+            crossing_limit = math.radians(112.5)
+            starboard_crossing = (
+                (bearing_rel > 0.0) & (bearing_rel < crossing_limit) & (contact_aspect <= crossing_limit)
+            )
             warning_range = safe * cfg.cpa_warning_mult
             give_way = (
                 active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)

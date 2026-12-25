@@ -176,6 +176,29 @@ class TestColregsShaping(unittest.TestCase):
         sim.yaw_rate.copy_(sim.max_yaw)
         self.assertFalse(bool(sim._contact_metrics()[-1].any()))
 
+    def test_overtaking_off_starboard_bow_does_not_shape_turns(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 40.0
+        sim.c_y[:, 0] = 120.0
+        sim.c_cog[:, 0] = 0.0
+        sim.c_sog[:, 0] = 2.0
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+        sim.yaw_rate.copy_(sim.max_yaw)
+        sim.yaw_rate[1].neg_()
+
+        cpa_penalty, _, _, _, shaping = sim._contact_metrics()
+        self.assertTrue(torch.all(cpa_penalty > 0.0))
+        torch.testing.assert_close(shaping, torch.zeros_like(shaping))
+
     def test_step_reward_favors_starboard_in_head_on(self):
         sim = BatchedBoatSim(
             BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",
