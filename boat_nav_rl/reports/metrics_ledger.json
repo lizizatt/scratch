@@ -1,0 +1,69 @@
+{
+  "ledger_version": 1,
+  "project": "boat_nav_rl",
+  "entries": [
+    {
+      "stage": "stage1_nominal_baseline",
+      "run_id": "20261225_084415",
+      "timestamp_utc": "2026-12-25T08:45:59.099045+00:00",
+      "obs_schema_version": 6,
+      "obs_dim": 89,
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "budget_sec": 90,
+        "total_timesteps": 1327616,
+        "n_envs": 512,
+        "wall_time_sec": 94.0,
+        "vecenv_backend": "gpu",
+        "torch_version": "2.14.1+cu126",
+        "current_enabled": false,
+        "train_scenario_count": 381
+      },
+      "metrics": {
+        "mission_score": 0.0502,
+        "nav_score_strict": 0.0071,
+        "success_rate": 0.0097,
+        "successful_episodes": 2,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_final_range_m": 1360.34,
+        "median_final_range_m": 900.78,
+        "mean_speed_mps": 2.443,
+        "energy_score": 0.7334,
+        "directness_score": 0.4907,
+        "eval_scenarios": 206,
+        "multi_leg_eval_scenarios": 69,
+        "episodes_with_goal_zone_steps": 29,
+        "mean_goal_zone_speed_mps": 0.715,
+        "pct_goal_zone_at_min_speed": 0.7841,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "max_episode_steps": 300,
+        "current_enabled": false
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_dim": 89,
+        "action_dim": 2,
+        "max_abs_diff_vs_ppo": 5.960464477539062e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 206,
+        "observations_with_distinct_targets": 69
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": null
+    }
+  ]
+}

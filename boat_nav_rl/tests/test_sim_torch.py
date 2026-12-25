@@ -175,6 +175,36 @@ class TestMissionParity(unittest.TestCase):
         seed = _multi_leg_seed()
         self._run_paired(seed, steps=200)
 
+    def test_destination_parity_on_exact_reset_and_waypoint_transition(self):
+        multi_leg = P.ScenarioSeed(
+            "two_targets", "navigate", 3, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0,
+            waypoint_events=[
+                {"goal_x_m": 0.0, "goal_y_m": 100.0, "trigger": "start"},
+                {"goal_x_m": 200.0, "goal_y_m": 0.0, "trigger": "delay_sec",
+                 "delay_sec_min": 2.0, "delay_sec_max": 2.0},
+            ],
+        )
+        single_leg = P.ScenarioSeed("one_target", "navigate", 4, 0.0, 0.0, 0.0, 0.0, 0.0, 400.0)
+        cpu = BoatNavEnv(scenario=multi_leg, training_randomize=False, current_enabled=False)
+        sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=2, auto_reset=False), device="cpu")
+        scalar_obs, _ = cpu.reset(seed=multi_leg.seed)
+        batched_obs = sim.reset_to_scenarios([multi_leg, single_leg], seed=multi_leg.seed).numpy()
+        np.testing.assert_allclose(scalar_obs, batched_obs[0], atol=1e-6)
+        np.testing.assert_allclose(scalar_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], [0, 1, 0.05, 1])
+        np.testing.assert_allclose(scalar_obs[P.OBS_DEST_OFFSET:], [1, 0, 0.1, 1], atol=1e-7)
+        np.testing.assert_array_equal(
+            batched_obs[1, P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], batched_obs[1, P.OBS_DEST_OFFSET:]
+        )
+        destination = scalar_obs[P.OBS_DEST_OFFSET:].copy()
+        action = np.array([0.0, -1.0], dtype=np.float32)
+        for _ in range(2):
+            scalar_obs, _, _, _, info = cpu.step(action)
+            batched_obs, _, _, _ = sim.step(torch.tensor([action.tolist()] * 2))
+            np.testing.assert_allclose(scalar_obs, batched_obs[0].numpy(), atol=1e-6)
+        self.assertTrue(info["goal_changed"])
+        np.testing.assert_array_equal(scalar_obs[P.OBS_DEST_OFFSET:], destination)
+        np.testing.assert_array_equal(scalar_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], destination)
+
 
 class TestTrainingFeatures(unittest.TestCase):
     """Batched training features: seeds, jitter, noise, contact diversity."""

@@ -95,15 +95,18 @@ REL_VEL_SCALE_MPS = 2.0 * V_MAX_MPS  # max |relative ground speed| for normaliza
 PLANT_MODEL = os.environ.get("PLANT_MODEL", "3dof").strip().lower()
 
 # Flat observation layout — must match interface/boat_nav_rl_interface.h (BNRL_SCHEMA_VERSION).
-OBS_SCHEMA_VERSION = 5
+OBS_SCHEMA_VERSION = 6
 OBS_OWN_DIM = 6
 OBS_CURRENT_DIM = 3
 OBS_CONTACT_DIM = 8
 OBS_GOAL_DIM = 3
+OBS_DEST_DIM = 3
 OBS_MASK_OFFSET = OBS_OWN_DIM + OBS_CURRENT_DIM + N_MAX_CONTACTS * OBS_CONTACT_DIM
 OBS_GOAL_OFFSET = OBS_MASK_OFFSET + N_MAX_CONTACTS
 OBS_HAS_GOAL_OFFSET = OBS_GOAL_OFFSET + OBS_GOAL_DIM
-OBS_DIM = OBS_HAS_GOAL_OFFSET + 1  # 85
+OBS_DEST_OFFSET = OBS_HAS_GOAL_OFFSET + 1
+OBS_HAS_DEST_OFFSET = OBS_DEST_OFFSET + OBS_DEST_DIM
+OBS_DIM = OBS_HAS_DEST_OFFSET + 1  # 89
 
 
 def wrap_angle(rad: float) -> float:
@@ -445,6 +448,9 @@ def pack_observation(
     origin_y: float,
     current: Optional[WaterCurrent] = None,
     out: Optional[np.ndarray] = None,
+    dest_x: Optional[float] = None,
+    dest_y: Optional[float] = None,
+    has_dest: Optional[bool] = None,
     *,
     contact_noise_m: float = 0.0,
     contact_noise_bearing_rad: float = 0.0,
@@ -510,6 +516,21 @@ def pack_observation(
         obs[goal_base + 3] = 1.0
     else:
         obs[goal_base + 3] = 0.0
+
+    if has_dest is None:
+        if dest_x is not None and dest_y is not None:
+            has_dest = True
+        elif has_goal:
+            dest_x, dest_y = goal_x, goal_y
+            has_dest = True
+    if has_dest:
+        if dest_x is None or dest_y is None:
+            raise ValueError("has_dest=True requires both destination coordinates")
+        d_brg, d_rng = bearing_range(own.x_m, own.y_m, dest_x, dest_y)
+        obs[OBS_DEST_OFFSET] = math.sin(d_brg)
+        obs[OBS_DEST_OFFSET + 1] = math.cos(d_brg)
+        obs[OBS_DEST_OFFSET + 2] = min(d_rng / RANGE_SCALE_M, 1.0)
+        obs[OBS_HAS_DEST_OFFSET] = 1.0
 
     return sanitize_observation(obs)
 

@@ -4,6 +4,7 @@ import math
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 import scenarios as SC
+from exercise import ExerciseSession
 from mission import NavigationMission, scenario_waypoint_events
 
 
@@ -54,11 +56,14 @@ class TestNavigationMission(unittest.TestCase):
         assert tr2 is not None
         self.assertAlmostEqual(tr2.leg_start_x, 0.0)
         self.assertAlmostEqual(tr2.goal_x, 400.0)
+        self.assertEqual(mission.destination(), (400.0, 0.0))
 
     def test_multi_leg_hold_advance(self):
         seeds = SC.generate_multi_leg_scenarios()
         two_leg = next(s for s in seeds if s.name.startswith("multi_leg_2x"))
         mission = NavigationMission.from_scenario(two_leg, np.random.default_rng(1), dt_s=P.DT_S)
+        destination = mission.destination()
+        self.assertNotEqual(mission.initial_goal(), destination)
         self.assertEqual(len(mission.pending), 1)
         tr = mission.check_hold_advance(
             0.0,
@@ -70,6 +75,18 @@ class TestNavigationMission(unittest.TestCase):
         )
         self.assertIsNotNone(tr)
         self.assertTrue(mission.is_on_final_leg())
+        self.assertEqual(mission.destination(), destination)
+
+    def test_exercise_updates_destination_when_external_goal_changes(self):
+        with patch("exercise._load_run_metrics", return_value={}), patch("exercise.load_policy"):
+            session = ExerciseSession("test", current_enabled=False)
+        self.assertTrue(session.set_goal(25.0, 200.0))
+        self.assertEqual(session.mission.destination(), (25.0, 200.0))
+        for env in session.vessels:
+            self.assertEqual((env.dest_x, env.dest_y), (25.0, 200.0))
+            np.testing.assert_array_equal(
+                env._last_obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], env._last_obs[P.OBS_DEST_OFFSET:]
+            )
 
 
 if __name__ == "__main__":

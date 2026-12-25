@@ -10,14 +10,16 @@ import prepare as P
 
 class TestObservationAbi(unittest.TestCase):
     def test_schema_version_matches_header(self):
-        self.assertEqual(P.OBS_SCHEMA_VERSION, 5)
-        self.assertEqual(P.OBS_DIM, 85)
+        self.assertEqual(P.OBS_SCHEMA_VERSION, 6)
+        self.assertEqual(P.OBS_DIM, 89)
 
     def test_flat_layout_offsets_match_header(self):
         self.assertEqual(P.OBS_MASK_OFFSET, 73)
         self.assertEqual(P.OBS_GOAL_OFFSET, 81)
         self.assertEqual(P.OBS_HAS_GOAL_OFFSET, 84)
-        self.assertEqual(P.OBS_DIM, P.OBS_HAS_GOAL_OFFSET + 1)
+        self.assertEqual(P.OBS_DEST_OFFSET, 85)
+        self.assertEqual(P.OBS_HAS_DEST_OFFSET, 88)
+        self.assertEqual(P.OBS_DIM, P.OBS_HAS_DEST_OFFSET + 1)
 
     def test_golden_vector_no_contacts(self):
         own = P.VesselState(
@@ -56,6 +58,44 @@ class TestObservationAbi(unittest.TestCase):
             obs[P.OBS_GOAL_OFFSET + 2], min(g_rng / P.RANGE_SCALE_M, 1.0), places=5
         )
         self.assertAlmostEqual(obs[P.OBS_HAS_GOAL_OFFSET], 1.0, places=5)
+
+    def test_distinct_waypoint_and_destination(self):
+        obs = P.pack_observation(
+            P.VesselState(), 0.0, 100.0, True, [], 0.0, 0.0,
+            None, None, 3000.0, 0.0, True,
+        )
+        np.testing.assert_allclose(obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], [0, 1, 0.05, 1])
+        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:], [1, 0, 1, 1], atol=1e-7)
+
+    def test_default_destination_falls_back_to_waypoint(self):
+        obs = P.pack_observation(P.VesselState(), 80.0, 60.0, True, [], 0.0, 0.0, dest_x=7.0)
+        np.testing.assert_array_equal(
+            obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], obs[P.OBS_DEST_OFFSET:]
+        )
+
+    def test_destination_can_exist_without_waypoint(self):
+        obs = P.pack_observation(
+            P.VesselState(), 0.0, 0.0, False, [], 0.0, 0.0, dest_x=0.0, dest_y=200.0,
+        )
+        np.testing.assert_array_equal(obs[P.OBS_GOAL_OFFSET:P.OBS_DEST_OFFSET], 0.0)
+        np.testing.assert_allclose(obs[P.OBS_DEST_OFFSET:], [0, 1, 0.1, 1])
+
+    def test_missing_destination_is_zeroed(self):
+        buf = np.ones(P.OBS_DIM, dtype=np.float32)
+        obs = P.pack_observation(
+            P.VesselState(), 0.0, 100.0, True, [], 0.0, 0.0,
+            out=buf, dest_x=10.0, dest_y=20.0, has_dest=False,
+        )
+        self.assertEqual(obs[P.OBS_HAS_GOAL_OFFSET], 1.0)
+        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:], 0.0)
+        obs = P.pack_observation(P.VesselState(), 0.0, 0.0, False, [], 0.0, 0.0)
+        np.testing.assert_array_equal(obs[P.OBS_DEST_OFFSET:], 0.0)
+
+    def test_explicit_destination_requires_both_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "requires both"):
+            P.pack_observation(
+                P.VesselState(), 0.0, 100.0, True, [], 0.0, 0.0, dest_x=10.0, has_dest=True,
+            )
 
     def test_sway_slot_5(self):
         own = P.VesselState(heading_rad=0.0, speed_mps=4.0, sway_mps=-0.8)
@@ -117,8 +157,9 @@ class TestObservationAbi(unittest.TestCase):
         """Regression fingerprint — update only when OBS layout changes intentionally."""
         own = P.VesselState(x_m=0.0, y_m=0.0, heading_rad=0.0, speed_mps=2.0)
         obs = P.pack_observation(own, 100.0, 0.0, True, [], 0.0, 0.0)
-        digest = float(np.round(obs, 4).sum())
+        digest = float(np.round(obs[:P.OBS_DEST_OFFSET], 4).sum())
         self.assertAlmostEqual(digest, 3.3, places=3)
+        self.assertAlmostEqual(float(np.round(obs, 4).sum()), 5.35, places=3)
 
 
 if __name__ == "__main__":

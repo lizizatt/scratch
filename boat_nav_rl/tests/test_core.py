@@ -17,15 +17,15 @@ import training_job as TJ
 
 
 class TestObservationLayout(unittest.TestCase):
-    def test_obs_dim_is_85(self):
-        self.assertEqual(P.OBS_DIM, 85)
+    def test_obs_dim_is_89(self):
+        self.assertEqual(P.OBS_DIM, 89)
 
     def test_pack_observation_shape(self):
         own = P.VesselState(heading_rad=0.5, speed_mps=4.0)
         obs = P.pack_observation(own, 100.0, 500.0, True, [], 0.0, 0.0)
         self.assertEqual(obs.shape, (P.OBS_DIM,))
         self.assertEqual(obs[6], 0.0)  # no current
-        self.assertEqual(obs[-1], 1.0)  # has_goal
+        self.assertEqual(obs[P.OBS_HAS_GOAL_OFFSET], 1.0)
 
     def test_pack_observation_reuses_buffer(self):
         own = P.VesselState(heading_rad=0.0, speed_mps=3.0)

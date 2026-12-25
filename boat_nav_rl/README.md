@@ -110,7 +110,7 @@ Training rollouts run as one torch batch on CUDA (`VECENV_BACKEND=auto` picks th
 
 | Layer | Module | Role |
 |-------|--------|------|
-| Fixed sim contract | `prepare.py` | Obs layout (85 floats, schema v5), plant params, scenario seeds, world bounds |
+| Fixed sim contract | `prepare.py` | Obs layout (89 floats, schema v6), plant params, scenario seeds, world bounds |
 | Plant dynamics | `dynamics.py` | 3-DOF planar model + inner-loop autopilot (torch batch + scalar mirror) |
 | GPU training sim | `sim_torch.py`, `batched_boat_vecenv.py` | `BatchedBoatSim` (N envs on CUDA), SB3 `VecEnv` wrapper |
 | Environment (CPU) | `env.py`, `env_factory.py` | `BoatNavEnv` for eval/serving, `make_env()` |
@@ -241,7 +241,7 @@ boat_nav_rl/
 
 Defines what the policy sees and how the plant responds:
 
-- **85-dim observation** (schema v5): own state (6, incl. normalized sway in slot 5), water current (3), up to 8 contacts × 8 fields, contact mask, goal bearing/range, `has_goal`
+- **89-dim observation** (schema v6): own state (6, incl. normalized sway in slot 5), water current (3), up to 8 contacts × 8 fields, contact mask, active waypoint bearing/range and `has_goal`, final destination bearing/range and `has_dest`
 - **Plant parameters**: heading/speed lag, yaw-rate limits; agile ↔ freighter envelope for domain randomization. `PlantParams.to_plant()` builds the 3-DOF `PlanarDynamicsPlant` from `dynamics.py` by default (`PLANT_MODEL=tf` selects the legacy first-order plant)
 - **Scenario seeds**: written to `runs/train_seeds.json` and `runs/eval_seeds.json` via `python prepare.py`
 - **World bounds** shared with Exercise (`WORLD_BOUNDS`)
@@ -459,7 +459,7 @@ See [`TESTING.md`](TESTING.md) for manual smoke steps.
 
 ## Deployment path (future)
 
-[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 85` and the C struct layout matching `prepare.pack_observation()`. Production plan (ONNX export, C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
+[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 89` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v6 checkpoint with `python -m scripts.export_onnx <run_id>`. Schema v5 checkpoints are not compatible with the v6 observation space. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
 
 ---
 

@@ -99,8 +99,9 @@ Per contact `i` (order in flat vector):
 | `radius` | 1 | Contact collision radius / `RADIUS_SCALE` |
 
 **Flat size:**  
-`own(6) + wind(3) + N_max × contact(8) + mask(N_max) + goal(3) + has_goal(1)`  
-With N_max=8 → 6 + 3 + 64 + 8 + 3 + 1 = **85 floats**.
+`own(6) + current(3) + N_max × contact(8) + mask(N_max) + goal(3) + has_goal(1) + dest(3) + has_dest(1)`
+
+With N_max=8 → 6 + 3 + 64 + 8 + 3 + 1 + 3 + 1 = **89 floats** (schema v6). See [the interface header](interface/boat_nav_rl_interface.h) for the implemented waypoint and destination encoding.
 
 Sort contacts by **range ascending** before padding so the policy sees nearest threats first (order-invariant alternative: set transformer / attention — out of scope for v1).
 

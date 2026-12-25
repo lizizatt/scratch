@@ -2,10 +2,9 @@
  * boat_nav_rl_interface.h
  *
  * Stable C ABI between RL training (Python) and the vehicle control stack.
- * Must match prepare.pack_observation() flat layout (schema v5).
+ * Must match prepare.pack_observation() flat layout (schema v6).
  * Version bumps require BNRL_SCHEMA_VERSION increment and ONNX re-export.
- * v5: obs index 5 (previously reserved) now carries normalized sway velocity
- *     (starboard-positive, / V_MAX) from the 3-DOF planar dynamics model.
+ * v6: appends the final destination and its validity flag after the active waypoint.
  */
 #ifndef BOAT_NAV_RL_INTERFACE_H
 #define BOAT_NAV_RL_INTERFACE_H
@@ -18,14 +17,15 @@ extern "C" {
 #endif
 
 #define BNRL_MAX_CONTACTS 8
-#define BNRL_SCHEMA_VERSION 5
+#define BNRL_SCHEMA_VERSION 6
 
 /** Per-contact: bearing(2) + range(1) + rel_cog(2) + rel_vel_body(2) + radius(1) = 8 */
 #define BNRL_CONTACT_OBS_DIM 8
 
 /**
  * Flat obs row-major layout (matches prepare.pack_observation):
- *   own(6) + water_current(3) + contacts(8*8) + mask(8) + goal(3) + has_goal(1) = 85
+ *   own(6) + water_current(3) + contacts(8*8) + mask(8)
+ *       + goal(3) + has_goal(1) + dest(3) + has_dest(1) = 89
  *
  * own[0..5]:   heading/pi, speed/V_MAX, yaw_rate/YAW_MAX, pos_x/POS_SCALE, pos_y/POS_SCALE, sway/V_MAX
  * current[6..8]: speed/CURRENT_MAX, sin(direction), cos(direction)
@@ -35,20 +35,27 @@ extern "C" {
  *   rel_vel_fwd/REL_VEL_SCALE, rel_vel_stbd/REL_VEL_SCALE (body-frame ground rel vel),
  *   radius/RADIUS_SCALE
  * mask[73..80]: 1.0 if contact slot active
- * goal[81..83]: bearing_sin, bearing_cos, range/RANGE_SCALE
+ * goal[81..83]: active waypoint bearing_sin, bearing_cos, range/RANGE_SCALE
  * has_goal[84]: 1.0 if goal fields valid
+ * dest[85..87]: final destination bearing_sin, bearing_cos, range/RANGE_SCALE
+ * has_dest[88]: 1.0 if destination fields valid
  */
-#define BNRL_OBS_FLAT_LEN (6 + 3 + (BNRL_MAX_CONTACTS * BNRL_CONTACT_OBS_DIM) + BNRL_MAX_CONTACTS + 3 + 1)
-
 #define BNRL_OBS_OWN_DIM 6
 #define BNRL_OBS_CURRENT_DIM 3
 #define BNRL_OBS_GOAL_DIM 3
+#define BNRL_OBS_DEST_DIM 3
 #define BNRL_OBS_MASK_OFFSET (BNRL_OBS_OWN_DIM + BNRL_OBS_CURRENT_DIM + BNRL_MAX_CONTACTS * BNRL_CONTACT_OBS_DIM)
 #define BNRL_OBS_GOAL_OFFSET (BNRL_OBS_MASK_OFFSET + BNRL_MAX_CONTACTS)
 #define BNRL_OBS_HAS_GOAL_OFFSET (BNRL_OBS_GOAL_OFFSET + BNRL_OBS_GOAL_DIM)
+#define BNRL_OBS_DEST_OFFSET (BNRL_OBS_HAS_GOAL_OFFSET + 1)
+#define BNRL_OBS_HAS_DEST_OFFSET (BNRL_OBS_DEST_OFFSET + BNRL_OBS_DEST_DIM)
+#define BNRL_OBS_FLAT_LEN (BNRL_OBS_HAS_DEST_OFFSET + 1)
 
 /** Set in bnrl_observation_t.has_goal when goal fields are valid. */
 #define BNRL_OBS_HAS_GOAL 1u
+
+/** Set in bnrl_observation_t.has_dest when destination fields are valid. */
+#define BNRL_OBS_HAS_DEST 1u
 
 typedef struct {
     double timestamp_s;
@@ -76,6 +83,10 @@ typedef struct {
         double rel_vel_stbd_mps;
         double radius_m;
     } contacts[BNRL_MAX_CONTACTS];
+    uint32_t has_dest;
+    double dest_bearing_sin;
+    double dest_bearing_cos;
+    double dest_range_m;
 } bnrl_observation_t;
 
 typedef struct {
