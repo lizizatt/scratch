@@ -128,16 +128,16 @@ The held-out set has 155 fixed cases: single legs of 300 and 600 m at several an
 | Beam reach (90°) | 20 | 100.0% | 3.51 | 0.914 | — | — | 0.35 / 0.30 |
 | Broad reach (135°) | 20 | 100.0% | 3.50 | 0.935 | — | — | 0.15 / 0.30 |
 | Downwind (165–180°) | 30 | 100.0% | 2.84 | 0.948 | — | 2.79 / 0.953 | 0.03 / 1.47 |
-| Windward-leeward (2 legs) | 15 | 100.0% | 2.33 | 0.983 | 1.88 / 0.937 | 2.75 / 0.941 | 2.40 / 1.53 |
-| All | 155 | 100.0% | 2.75 | 0.943 | 1.89 / 0.937 | 2.73 / 0.956 | 1.03 / 0.53 |
+| Windward-leeward (2 legs) | 15 | 100.0% | 2.17 | 0.927 | 1.88 / 0.937 | 2.75 / 0.941 | 2.40 / 1.53 |
+| All | 155 | 100.0% | 2.73 | 0.937 | 1.89 / 0.937 | 2.73 / 0.956 | 1.03 / 0.53 |
 
 *Course VMG* is course length divided by elapsed time. *VMG efficiency* is the polar-optimal time (instant tacks, no current) divided by the achieved time, 0 on failure. *Upwind / downwind VMG* is through-water speed made good toward or away from the wind while the mark is within 40° of dead upwind or 20° of dead downwind; efficiency compares it with the polar's best. Boat momentum can push a short sample slightly above 1.
 
 | Controller | Success (all / upwind) | VMG efficiency (all / upwind) | Downwind-case VMG efficiency | Windward-leeward VMG efficiency |
 |---|---:|---:|---:|---:|
-| PPO | 100.0% / 100.0% | 0.943 / 0.939 | 0.948 | 0.983 |
-| PPO, 0.4 m/s current | 100.0% / 100.0% | 0.940 / 0.947 | 0.938 | 0.970 |
-| Scripted layline | 100.0% / 100.0% | 0.926 / 0.912 | 0.925 | 0.950 |
+| PPO | 100.0% / 100.0% | 0.937 / 0.939 | 0.948 | 0.927 |
+| PPO, 0.4 m/s current | 100.0% / 100.0% | 0.934 / 0.947 | 0.938 | 0.914 |
+| Scripted layline | 100.0% / 100.0% | 0.920 / 0.912 | 0.925 | 0.895 |
 | Point at mark | 58.1% / 0.0% | 0.537 / 0.000 | 0.910 | 0.000 |
 
 Both scripted controllers sail at full trim. The layline baseline (45° upwind, 150° downwind) also completes every case, so the learned policy's margin over hand-written rules is small.

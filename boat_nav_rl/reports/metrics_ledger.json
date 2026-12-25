@@ -630,18 +630,18 @@
         "max_episode_steps": 900,
         "goal_success_threshold_m": 50.0,
         "episodes": 155,
-        "mean_course_vmg_mps": 2.7462,
+        "mean_course_vmg_mps": 2.7306,
         "mean_downwind_vmg_efficiency": 0.9562,
         "mean_downwind_vmg_mps": 2.729,
         "mean_gybes": 0.529,
         "mean_no_go_time_frac": 0.0307,
-        "mean_path_ratio": 1.1776,
+        "mean_path_ratio": 1.1869,
         "success_rate": 1.0,
         "mean_tacks": 1.0258,
         "mean_time_sec": 179.3032,
         "mean_upwind_vmg_efficiency": 0.9368,
         "mean_upwind_vmg_mps": 1.8861,
-        "mean_vmg_efficiency": 0.9427
+        "mean_vmg_efficiency": 0.9372
       },
       "onnx_export": {
         "verified": true,
@@ -656,18 +656,18 @@
         "policy": {
           "overall": {
             "episodes": 155,
-            "mean_course_vmg_mps": 2.7462,
+            "mean_course_vmg_mps": 2.7306,
             "mean_downwind_vmg_efficiency": 0.9562,
             "mean_downwind_vmg_mps": 2.729,
             "mean_gybes": 0.529,
             "mean_no_go_time_frac": 0.0307,
-            "mean_path_ratio": 1.1776,
+            "mean_path_ratio": 1.1869,
             "success_rate": 1.0,
             "mean_tacks": 1.0258,
             "mean_time_sec": 179.3032,
             "mean_upwind_vmg_efficiency": 0.9368,
             "mean_upwind_vmg_mps": 1.8861,
-            "mean_vmg_efficiency": 0.9427
+            "mean_vmg_efficiency": 0.9372
           },
           "per_category": {
             "upwind": {
@@ -735,18 +735,18 @@
             },
             "windward_leeward": {
               "episodes": 15,
-              "mean_course_vmg_mps": 2.3284,
+              "mean_course_vmg_mps": 2.1668,
               "mean_downwind_vmg_efficiency": 0.9414,
               "mean_downwind_vmg_mps": 2.7502,
               "mean_gybes": 1.5333,
               "mean_no_go_time_frac": 0.0428,
-              "mean_path_ratio": 1.2756,
+              "mean_path_ratio": 1.3711,
               "success_rate": 1.0,
               "mean_tacks": 2.4,
               "mean_time_sec": 366.1333,
               "mean_upwind_vmg_efficiency": 0.9368,
               "mean_upwind_vmg_mps": 1.881,
-              "mean_vmg_efficiency": 0.9834
+              "mean_vmg_efficiency": 0.9268
             }
           }
         },
@@ -754,18 +754,18 @@
           "current_mps": 0.4,
           "overall": {
             "episodes": 155,
-            "mean_course_vmg_mps": 2.7376,
+            "mean_course_vmg_mps": 2.7223,
             "mean_downwind_vmg_efficiency": 0.9538,
             "mean_downwind_vmg_mps": 2.7276,
             "mean_gybes": 0.5097,
             "mean_no_go_time_frac": 0.0301,
-            "mean_path_ratio": 1.1806,
+            "mean_path_ratio": 1.1899,
             "success_rate": 1.0,
             "mean_tacks": 1.0194,
             "mean_time_sec": 182.671,
             "mean_upwind_vmg_efficiency": 0.9381,
             "mean_upwind_vmg_mps": 1.8911,
-            "mean_vmg_efficiency": 0.9397
+            "mean_vmg_efficiency": 0.9343
           },
           "per_category": {
             "upwind": {
@@ -833,18 +833,18 @@
             },
             "windward_leeward": {
               "episodes": 15,
-              "mean_course_vmg_mps": 2.2919,
+              "mean_course_vmg_mps": 2.1339,
               "mean_downwind_vmg_efficiency": 0.9425,
               "mean_downwind_vmg_mps": 2.7469,
               "mean_gybes": 1.4,
               "mean_no_go_time_frac": 0.0411,
-              "mean_path_ratio": 1.2723,
+              "mean_path_ratio": 1.3681,
               "success_rate": 1.0,
               "mean_tacks": 2.4,
               "mean_time_sec": 369.4667,
               "mean_upwind_vmg_efficiency": 0.9368,
               "mean_upwind_vmg_mps": 1.8815,
-              "mean_vmg_efficiency": 0.9699
+              "mean_vmg_efficiency": 0.9143
             }
           }
         },
@@ -852,18 +852,18 @@
           "layline": {
             "overall": {
               "episodes": 155,
-              "mean_course_vmg_mps": 2.7026,
+              "mean_course_vmg_mps": 2.6876,
               "mean_downwind_vmg_efficiency": 0.8823,
               "mean_downwind_vmg_mps": 2.5531,
               "mean_gybes": 0.3548,
               "mean_no_go_time_frac": 0.0209,
-              "mean_path_ratio": 1.2099,
+              "mean_path_ratio": 1.2196,
               "success_rate": 1.0,
               "mean_tacks": 0.5419,
               "mean_time_sec": 182.4839,
               "mean_upwind_vmg_efficiency": 0.9345,
               "mean_upwind_vmg_mps": 1.871,
-              "mean_vmg_efficiency": 0.9256
+              "mean_vmg_efficiency": 0.9203
             },
             "per_category": {
               "upwind": {
@@ -927,18 +927,18 @@
               },
               "windward_leeward": {
                 "episodes": 15,
-                "mean_course_vmg_mps": 2.2476,
+                "mean_course_vmg_mps": 2.0925,
                 "mean_downwind_vmg_efficiency": 0.9121,
                 "mean_downwind_vmg_mps": 2.6483,
                 "mean_gybes": 1.0,
                 "mean_no_go_time_frac": 0.0219,
-                "mean_path_ratio": 1.3266,
+                "mean_path_ratio": 1.4266,
                 "success_rate": 1.0,
                 "mean_tacks": 1.0,
                 "mean_time_sec": 376.8667,
                 "mean_upwind_vmg_efficiency": 0.9519,
                 "mean_upwind_vmg_mps": 1.9104,
-                "mean_vmg_efficiency": 0.9496
+                "mean_vmg_efficiency": 0.8952
               }
             }
           },
@@ -950,7 +950,7 @@
               "mean_downwind_vmg_mps": 2.6995,
               "mean_gybes": 0.1935,
               "mean_no_go_time_frac": 0.4243,
-              "mean_path_ratio": 0.6244,
+              "mean_path_ratio": 0.6247,
               "success_rate": 0.5806,
               "mean_tacks": 0.4065,
               "mean_time_sec": 456.8129,
@@ -1023,7 +1023,7 @@
                 "mean_course_vmg_mps": 0.0189,
                 "mean_gybes": 0.0,
                 "mean_no_go_time_frac": 0.9969,
-                "mean_path_ratio": 0.0357,
+                "mean_path_ratio": 0.0387,
                 "success_rate": 0.0,
                 "mean_tacks": 1.0,
                 "mean_time_sec": 900.0,
