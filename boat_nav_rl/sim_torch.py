@@ -188,6 +188,8 @@ class BatchedBoatSim:
         self.origin_y = self._z(n)
         self.goal_x = self._z(n)
         self.goal_y = self._z(n)
+        self.dest_x = self._z(n)
+        self.dest_y = self._z(n)
         self.leg_start_x = self._z(n)
         self.leg_start_y = self._z(n)
         self.prev_goal_range = self._z(n)
@@ -384,6 +386,8 @@ class BatchedBoatSim:
         self.m_goal_y[idx] = 0.0
         self.m_goal_x[idx, 0] = self.goal_x[idx]
         self.m_goal_y[idx, 0] = self.goal_y[idx]
+        self.dest_x[idx] = self.goal_x[idx]
+        self.dest_y[idx] = self.goal_y[idx]
 
     def _reset_random(self, idx: torch.Tensor) -> None:
         m = idx.numel()
@@ -554,6 +558,8 @@ class BatchedBoatSim:
         self.c_active[:] = bank.c_active
         self.goal_x[:] = bank.ev_x[:, 0]
         self.goal_y[:] = bank.ev_y[:, 0]
+        self.dest_x[:] = bank.ev_x[idx, bank.ev_count - 1]
+        self.dest_y[:] = bank.ev_y[idx, bank.ev_count - 1]
         self.m_goal_x[:] = bank.ev_x
         self.m_goal_y[:] = bank.ev_y
         self.m_kind[:] = bank.ev_kind
@@ -961,6 +967,15 @@ class BatchedBoatSim:
         obs[:, gb + 1] = torch.cos(gbrg)
         obs[:, gb + 2] = (gdist / P.RANGE_SCALE_M).clamp(max=1.0)
         obs[:, P.OBS_HAS_GOAL_OFFSET] = 1.0
+
+        ddx = self.dest_x - self.x
+        ddy = self.dest_y - self.y
+        dbrg = torch.atan2(ddx, ddy)
+        db = P.OBS_DEST_OFFSET
+        obs[:, db] = torch.sin(dbrg)
+        obs[:, db + 1] = torch.cos(dbrg)
+        obs[:, db + 2] = (torch.hypot(ddx, ddy) / P.RANGE_SCALE_M).clamp(max=1.0)
+        obs[:, P.OBS_HAS_DEST_OFFSET] = 1.0
         torch.nan_to_num_(obs, nan=0.0, posinf=1.0, neginf=-1.0)
         obs.clamp_(-10.0, 10.0)
         return obs
@@ -1044,6 +1059,8 @@ class BatchedBoatSim:
             self.origin_y[i] = env.origin_y
             self.goal_x[i] = env.goal_x
             self.goal_y[i] = env.goal_y
+            self.dest_x[i] = env.dest_x
+            self.dest_y[i] = env.dest_y
             self.leg_start_x[i] = env.leg_start_x
             self.leg_start_y[i] = env.leg_start_y
             self.prev_goal_range[i] = env.prev_goal_range

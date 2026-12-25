@@ -4,16 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
+import sys
 from pathlib import Path
 
-import numpy as np
 import torch
 from stable_baselines3 import PPO
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 import prepare as P
 
-ROOT = Path(__file__).resolve().parent.parent
 RUNS_DIR = ROOT / "runs"
 
 
@@ -23,7 +27,7 @@ class _OnnxPolicy(torch.nn.Module):
         self.policy = policy
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        return self.policy(obs)[0]
+        return self.policy.get_distribution(obs).mode().clamp(-1.0, 1.0)
 
 
 def export_onnx(run_id: str, output_path: Path) -> Path:
@@ -32,11 +36,19 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         raise FileNotFoundError(f"No checkpoint for run {run_id}")
 
     model = PPO.load(str(ckpt), device="cpu")
+    if model.observation_space.shape != (P.OBS_DIM,):
+        raise ValueError(
+            f"Checkpoint observation shape {model.observation_space.shape} does not match "
+            f"schema v{P.OBS_SCHEMA_VERSION} ({P.OBS_DIM},)"
+        )
     onnxable = _OnnxPolicy(model.policy)
     onnxable.eval()
     dummy = torch.zeros(1, P.OBS_DIM, dtype=torch.float32)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    export_options = {}
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_options["dynamo"] = False
     torch.onnx.export(
         onnxable,
         dummy,
@@ -45,6 +57,7 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         output_names=["action"],
         dynamic_axes={"obs": {0: "batch"}, "action": {0: "batch"}},
         opset_version=17,
+        **export_options,
     )
 
     meta_path = output_path.with_suffix(".metadata.json")

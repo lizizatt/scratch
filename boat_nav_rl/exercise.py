@@ -107,6 +107,7 @@ def _apply_exercise_spawn(
     env.origin_y = sy
     env.goal_x = goal_x
     env.goal_y = goal_y
+    env.dest_x, env.dest_y = mission.destination()
     env.contacts = contacts
     env.initial_goal_range = P.goal_range(env.own, goal_x, goal_y)
     env.prev_goal_range = env.initial_goal_range
@@ -124,6 +125,8 @@ def _apply_exercise_spawn(
         origin_y=env.origin_y,
         current=env.water_current,
         out=env._obs,
+        dest_x=env.dest_x,
+        dest_y=env.dest_y,
     )
     env._last_obs = env._obs
 
@@ -301,6 +304,8 @@ class ExerciseSession:
                 origin_y=env.origin_y,
                 current=env.water_current,
                 out=env._obs,
+                dest_x=env.dest_x,
+                dest_y=env.dest_y,
             )
             env._last_obs = env._obs
 
@@ -359,6 +364,7 @@ class ExerciseSession:
             gr = P.goal_range(env.own, x_m, y_m)
             env.goal_x = x_m
             env.goal_y = y_m
+            env.dest_x, env.dest_y = self.mission.destination()
             env.leg_start_x = env.own.x_m
             env.leg_start_y = env.own.y_m
             env.goal_hold_steps = 0

@@ -79,6 +79,8 @@ class BoatNavEnv(gym.Env):
         self.contacts: List[P.ContactState] = []
         self.goal_x = 0.0
         self.goal_y = 0.0
+        self.dest_x = 0.0
+        self.dest_y = 0.0
         self.leg_start_x = 0.0
         self.leg_start_y = 0.0
         self.origin_x = 0.0
@@ -270,6 +272,7 @@ class BoatNavEnv(gym.Env):
                 self.goal_x, self.goal_y, self.rng, dt_s=P.DT_S
             )
 
+        self.dest_x, self.dest_y = self.mission.destination()
         self._recompute_max_steps()
         self.step_count = 0
         self.goal_hold_steps = 0
@@ -290,6 +293,8 @@ class BoatNavEnv(gym.Env):
             origin_y=self.origin_y,
             current=self.water_current,
             out=self._obs,
+            dest_x=self.dest_x,
+            dest_y=self.dest_y,
             **self._obs_noise_kwargs(),
         )
         info = {
@@ -402,6 +407,8 @@ class BoatNavEnv(gym.Env):
             origin_y=self.origin_y,
             current=self.water_current,
             out=self._obs,
+            dest_x=self.dest_x,
+            dest_y=self.dest_y,
             **self._obs_noise_kwargs(),
         )
         info: Dict[str, Any] = {

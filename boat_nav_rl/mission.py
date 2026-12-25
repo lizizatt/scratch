@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
@@ -146,6 +146,10 @@ class NavigationMission:
         ev = self.events[0]
         return float(ev.goal_x_m), float(ev.goal_y_m)
 
+    def destination(self) -> Tuple[float, float]:
+        ev = self.events[-1]
+        return float(ev.goal_x_m), float(ev.goal_y_m)
+
     def is_on_final_leg(self) -> bool:
         return len(self.pending) == 0
 
@@ -200,6 +204,7 @@ class NavigationMission:
         """Exercise click-to-set; ignores duplicate clicks."""
         if self._same_goal(goal_x, goal_y, current_goal_x, current_goal_y):
             return None
+        self.events[self.leg_index :] = [WaypointEvent(goal_x, goal_y, "start")]
         self.pending.clear()
         self.leg_index = max(self.leg_index, 0)
         return self._make_transition(
