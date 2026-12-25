@@ -8,13 +8,16 @@ import io
 import re
 import struct
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import laspy
 import numpy as np
 import requests
+import shapely
 from pyproj import CRS, Transformer
 from scipy import ndimage
-from shapely.geometry import Point, shape
+from scipy.spatial import cKDTree
+from shapely.geometry import Point, Polygon, box, shape
 
 UA = {"User-Agent": "address-to-stl/2.0"}
 BOUNDARIES = "https://usgs.entwine.io/boundaries/resources.geojson"
@@ -36,20 +39,61 @@ def geocode(address):
     return float(r[0]["lat"]), float(r[0]["lon"])
 
 
-def pick_project(lat, lon):
-    pt = Point(lon, lat)
+@lru_cache(maxsize=1)
+def project_boundaries():
+    return get(BOUNDARIES).json()["features"]
+
+
+def square_crs(lat, lon):
+    """Local meter grid: X is east and Y is true north at the square's center."""
+    return CRS.from_proj4(f"+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m")
+
+
+def footprint_polygon(lat, lon, radius, footprint=None):
+    """Validate four [longitude, latitude] corners and project them to local meters."""
+    if footprint is None:
+        return box(-radius, -radius, radius, radius)
+    if not isinstance(footprint, (list, tuple)) or len(footprint) != 4:
+        raise ValueError("Choose exactly four footprint corners.")
+    for point in footprint:
+        if not isinstance(point, (list, tuple)) or len(point) != 2 or any(
+            isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) for value in point
+        ) or not (-125 <= point[0] <= -66 and 24 <= point[1] <= 50):
+            raise ValueError("Footprint corners must be longitude/latitude pairs within the contiguous US.")
+    lon_values, lat_values = np.asarray(footprint).T
+    x, y = Transformer.from_crs(4326, square_crs(lat, lon), always_xy=True).transform(lon_values, lat_values)
+    polygon = Polygon(np.column_stack([x, y]))
+    if not polygon.is_valid or polygon.area < 1:
+        raise ValueError("Move the corners to form a non-crossing shape with some area.")
+    return polygon
+
+
+def project_candidates(lat, lon, radius=0, footprint=None):
+    """Prefer recent, dense surveys intersecting any part of the footprint."""
+    if footprint is not None:
+        area = Polygon(footprint)
+    elif radius:
+        bounds = Transformer.from_crs(square_crs(lat, lon), 4326, always_xy=True).transform_bounds(-radius, -radius, radius, radius)
+        area = box(*bounds)
+    else:
+        area = Point(lon, lat)
     hits = []
-    for f in get(BOUNDARIES).json()["features"]:
+    for f in project_boundaries():
         name = f["properties"]["name"]
-        if shape(f["geometry"]).contains(pt):
+        footprint = shape(f["geometry"])
+        if footprint.intersects(area):
             m = re.search(r"(20\d\d|19\d\d)$", name)
-            hits.append((int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
-    if not hits:
+            coverage = 1.0 if footprint.covers(area) else footprint.intersection(area).area / area.area
+            hits.append((coverage, int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
+    hits.sort(key=lambda h: (h[0], h[2] > 1_000_000, h[1], h[2], h[3]), reverse=True)
+    return list(dict.fromkeys(h[4].rsplit("/", 1)[0] for h in hits))
+
+
+def pick_project(lat, lon):
+    projects = project_candidates(lat, lon)
+    if not projects:
         raise SystemExit("No USGS 3DEP lidar coverage at this location")
-    hits = [h for h in hits if h[1] > 1_000_000] or hits  # skip sparse legacy sets
-    hits.sort(reverse=True)
-    print("Using lidar project:", hits[0][2])
-    return hits[0][3].rsplit("/", 1)[0]
+    return projects[0]
 
 
 class Ept:
@@ -66,7 +110,7 @@ class Ept:
     def load_hier(self, key):
         self.hier.update(get(f"{self.base}/ept-hierarchy/{key}.json").json())
 
-    def nodes(self, bbox, spacing_target):
+    def nodes(self, bbox, spacing_target, max_nodes=None):
         """Octree keys intersecting bbox (native units), descending to the needed density."""
         b = self.bounds
         width = b[3] - b[0]
@@ -87,6 +131,8 @@ class Ept:
                 n = self.hier.get(key, 0)
             if n > 0:
                 out.append(key)
+                if max_nodes and len(out) > max_nodes:
+                    raise ValueError("This area needs too much lidar data. Try a smaller area or coarser detail.")
             if size / self.span * self.unit > spacing_target:
                 for dx in (0, 1):
                     for dy in (0, 1):
@@ -101,21 +147,52 @@ class Ept:
         cls = np.asarray(las.classification)
         m = (x >= bbox[0]) & (x <= bbox[2]) & (y >= bbox[1]) & (y <= bbox[3])
         m &= ~np.isin(cls, list(NOISE | (set() if keep_veg else VEG)))
+        m &= ~np.asarray(las.withheld).astype(bool)
         return x[m], y[m], z[m]
 
 
-def build_dsm(x, y, z, x0, y0, nx, ny, res):
-    ix = np.clip(((x - x0) / res).astype(int), 0, nx - 1)
-    iy = np.clip(((y - y0) / res).astype(int), 0, ny - 1)
+def supported_returns(x, y, z, res):
+    """Conservatively reject isolated 3D noise without flattening supported roofs.
+
+    Compare eight-neighbor 3D distances with local horizontal spacing, so dense
+    data elsewhere cannot cause a genuinely sparse terrain patch to be removed.
+    Small/sparse selections are retained. Query in batches to bound temporary
+    memory even for Fine jobs with millions of returns.
+    """
+    if len(x) < 9:
+        return np.ones(len(x), dtype=bool)
+    cloud = np.column_stack([x, y, z])
+    tree = cKDTree(cloud)
+    horizontal = cKDTree(cloud[:, :2])
+    distances = np.empty(len(cloud))
+    spacing = np.empty(len(cloud))
+    for start in range(0, len(cloud), 50_000):
+        stop = start + 50_000
+        near, _ = tree.query(cloud[start:stop], k=9, workers=2)
+        distances[start:stop] = near[:, 1:].mean(axis=1)
+        near_xy, _ = horizontal.query(cloud[start:stop, :2], k=9, workers=2)
+        spacing[start:stop] = near_xy[:, 1:].mean(axis=1)
+    threshold = np.maximum(max(3 * res, 30), 6 * spacing)
+    return distances <= threshold
+
+
+def build_dsm(x, y, z, x0, y0, nx, ny, res, *, with_coverage=False, coverage_mask=None):
+    # Heights are mesh vertices, not lower-left cell corners: boundary vertices
+    # collect nearby returns rather than needing a return exactly on the edge.
+    dx, dy = np.broadcast_to(res, (2,))
+    ix = np.clip(np.floor((x - x0) / dx + 0.5).astype(int), 0, nx - 1)
+    iy = np.clip(np.floor((y - y0) / dy + 0.5).astype(int), 0, ny - 1)
     grid = np.full((ny, nx), -np.inf)
     np.maximum.at(grid, (iy, ix), z)
     empty = ~np.isfinite(grid)
+    measured = empty if coverage_mask is None else empty[coverage_mask]
+    filled_fraction = float(measured.mean()) if measured.size else 1.0
     if empty.all():
-        raise SystemExit("No lidar points in area")
-    if empty.any():  # fill holes (water, shadows, removed trees) from nearest cell
+        grid.fill(0)  # Honest empty result: a flat printable base, not invented terrain.
+    elif empty.any():  # fill holes (water, shadows, removed trees) from nearest cell
         idx = ndimage.distance_transform_edt(empty, return_distances=False, return_indices=True)
         grid = grid[tuple(idx)]
-    return grid
+    return (grid, filled_fraction) if with_coverage else grid
 
 
 def write_stl(path, tris):
@@ -151,6 +228,130 @@ def heightfield_solid(h, cell, base):
     return np.concatenate(tris)
 
 
+def clipped_heightfield_solid(h, polygon, xs, ys, scale, base=2):
+    """Clip grid triangles to the exact footprint, then close its sides and bottom."""
+    X, Y = np.meshgrid(xs, ys)
+    grid = np.stack([X, Y], -1)
+    a, b, c, d = grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]
+    cells = np.concatenate([np.stack([a, b, c], 2).reshape(-1, 3, 2), np.stack([a, c, d], 2).reshape(-1, 3, 2)])
+    triangles = shapely.polygons(cells)
+    inside = shapely.covers(polygon, triangles)
+    boundary = ~inside & shapely.intersects(polygon, triangles)
+    clipped = shapely.get_parts(shapely.intersection(triangles[boundary], polygon))
+    parts = shapely.get_parts(shapely.constrained_delaunay_triangles(clipped))
+    edge_triangles = shapely.get_coordinates(parts).reshape(-1, 4, 2)[:, :3]
+    xy = np.concatenate([cells[inside], edge_triangles])
+    # Weld in the STL's actual float32 XY precision before sampling heights or
+    # finding walls. Otherwise near-identical intersections can collapse only
+    # on export, leaving vertical/zero-area top faces and unmatched boundaries.
+    printed = ((xy.reshape(-1, 2) - [xs[0], ys[0]]) * scale).astype(np.float32)
+    xy, indices = np.unique(printed, axis=0, return_inverse=True)
+    xy = xy.astype(float)
+    indices = indices.reshape(-1, 3)
+    edge1, edge2 = xy[indices[:, 1]] - xy[indices[:, 0]], xy[indices[:, 2]] - xy[indices[:, 0]]
+    area = edge1[:, 0] * edge2[:, 1] - edge1[:, 1] * edge2[:, 0]
+    indices = indices[area != 0]
+    sample = ndimage.map_coordinates(h, [xy[:, 1] / scale / (ys[1] - ys[0]), xy[:, 0] / scale / (xs[1] - xs[0])], order=1, mode='nearest')
+    vertices = np.column_stack([xy, sample + base]).astype(np.float32).astype(float)
+    top = vertices[indices]
+    clockwise = np.cross(top[:, 1] - top[:, 0], top[:, 2] - top[:, 0])[:, 2] < 0
+    indices[clockwise] = indices[clockwise, ::-1]
+    top = vertices[indices]
+    edges = np.concatenate([indices[:, [0, 1]], indices[:, [1, 2]], indices[:, [2, 0]]])
+    _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
+    edge = vertices[edges[first[counts == 1]]]
+    low = edge.copy()
+    low[:, :, 2] = 0
+    walls = [np.stack([edge[:, 0], low[:, 0], low[:, 1]], 1), np.stack([edge[:, 0], low[:, 1], edge[:, 1]], 1)]
+    bottom = top[:, ::-1].copy()
+    bottom[:, :, 2] = 0
+    return np.concatenate([top, bottom, *walls])
+
+
+def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
+                   keep_veg=False, progress=print, max_nodes=None, footprint=None):
+    """Use available lidar, estimate gaps, and label a flat base if none is found."""
+    progress("Finding USGS lidar coverage…")
+    # Include both boundaries so the exported model is exactly `size` mm wide.
+    polygon = footprint_polygon(lat, lon, radius, footprint)
+    x0, y0, x1, y1 = polygon.bounds
+    width, depth = x1 - x0, y1 - y0
+    nx, ny = (max(2, int(np.ceil(span / res)) + 1) for span in (width, depth))
+    if footprint is not None:
+        nx, ny = min(nx, 401), min(ny, 401)
+    xs, ys = np.linspace(x0, x1, nx), np.linspace(y0, y1, ny)
+    dx, dy = xs[1] - xs[0], ys[1] - ys[0]
+    coverage_mask = shapely.intersects_xy(polygon, *np.meshgrid(xs, ys))
+    h = np.zeros((ny, nx))
+    filled_fraction, points, attempted, failed_tiles, outlier_points = 1.0, 0, 0, 0, 0
+    project, last_error = None, None
+    local = square_crs(lat, lon)
+    for candidate in project_candidates(lat, lon, radius, footprint)[:3]:
+        remaining = None if max_nodes is None else max_nodes - attempted
+        if remaining is not None and remaining <= 0:
+            break
+        try:
+            ept = Ept(candidate)
+            bbox = Transformer.from_crs(local, ept.crs, always_xy=True).transform_bounds(x0, y0, x1, y1)
+            keys = ept.nodes(bbox, res * 0.5, max_nodes=remaining)
+            attempted += len(keys)
+            if not keys:
+                continue
+            progress(f"Downloading {len(keys)} lidar tiles…")
+            parts = []
+            # One unavailable tile must not discard the usable part of a survey.
+            def read_tile(key):
+                try:
+                    return ept.points(key, bbox, keep_veg), None
+                except requests.RequestException as error:
+                    return None, error
+            with ThreadPoolExecutor(8) as ex:
+                for index, (part, error) in enumerate(ex.map(read_tile, keys)):
+                    if error is None:
+                        parts.append(part)
+                    else:
+                        failed_tiles += 1
+                        last_error = error
+                    progress(f"Reading lidar tiles: {index + 1} / {len(keys)}")
+            if not parts:
+                continue
+            x, y, z = (np.concatenate([p[i] for p in parts]) for i in range(3))
+            x, y = Transformer.from_crs(ept.crs, local, always_xy=True).transform(x, y)
+            keep = shapely.intersects_xy(polygon.buffer(1e-5), x, y) & np.isfinite(z)
+            x, y, z = x[keep], y[keep], z[keep] * ept.unit
+            if not len(x):
+                progress("No usable returns in this survey; trying another…")
+                continue
+            progress("Filtering isolated lidar returns…")
+            supported = supported_returns(x, y, z, res)
+            outlier_points = int((~supported).sum())
+            x, y, z = x[supported], y[supported], z[supported]
+            progress(f"Building surface from {len(x):,} points…")
+            h, filled_fraction = build_dsm(x, y, z, x0, y0, nx, ny, (dx, dy), with_coverage=True, coverage_mask=coverage_mask)
+            h = h - h.min()
+            project, points = candidate, len(x)
+            break
+        except requests.RequestException as error:
+            last_error = error
+    if not points:
+        if last_error is not None:
+            raise ValueError("Lidar service unavailable. Try again in a moment.") from last_error
+        progress("No usable lidar found; creating a flat base…")
+    scale = size / max(width, depth)
+    if footprint is None:
+        tris = heightfield_solid(h * vscale * scale, dx * scale, 2.0)
+    else:
+        tris = clipped_heightfield_solid(h * vscale * scale, polygon, xs, ys, scale)
+    return tris, {"points": points, "triangles": len(tris), "width_mm": width * scale, "depth_mm": depth * scale,
+                  "height_mm": float(tris[:, :, 2].max()),
+                  "relief_m": float(h.max()), "project": project,
+                  "radius": radius, "resolution": res, "size": size,
+                  "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
+                  "filled_fraction": filled_fraction, "failed_tiles": failed_tiles,
+                  "outlier_points": outlier_points,
+                  "north_axis": "+Y", "footprint": footprint}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("address")
@@ -164,28 +365,14 @@ def main():
 
     lat, lon = geocode(a.address)
     print(f"Geocoded: {lat:.6f}, {lon:.6f}")
-    ept = Ept(pick_project(lat, lon))
-    cx, cy = Transformer.from_crs(4326, ept.crs, always_xy=True).transform(lon, lat)
-    r = a.radius / ept.unit
-    bbox = (cx - r, cy - r, cx + r, cy + r)
-
-    keys = ept.nodes(bbox, a.res * 0.5)
-    print(f"Downloading {len(keys)} lidar nodes...")
-    with ThreadPoolExecutor(8) as ex:
-        parts = list(ex.map(lambda k: ept.points(k, bbox, a.veg), keys))
-    x = np.concatenate([p[0] for p in parts])
-    y = np.concatenate([p[1] for p in parts])
-    z = np.concatenate([p[2] for p in parts])
-    print(f"{len(x):,} points")
-
-    n = int(2 * a.radius / a.res)
-    h = build_dsm(x, y, z, bbox[0], bbox[1], n, n, a.res / ept.unit)
-    h = (h - h.min()) * ept.unit  # meters above lowest point
-    s = a.size / (2 * a.radius)   # mm per meter
-    tris = heightfield_solid(h * a.vscale * s, a.res * s, 2.0)
+    if min(a.radius, a.res, a.size, a.vscale) <= 0:
+        ap.error("radius, resolution, size, and vertical scale must be positive")
+    tris, info = generate_model(lat, lon, a.radius, a.res, a.size, a.vscale, a.veg)
+    if not info["points"]:
+        raise SystemExit("No usable lidar returns. Output file left unchanged.")
     write_stl(a.output, tris)
     print(f"Wrote {a.output}: {len(tris):,} triangles, {a.size:.0f} mm wide, "
-          f"{h.max() * a.vscale * s + 2:.1f} mm tall")
+          f"{info['height_mm']:.1f} mm tall")
 
 
 if __name__ == "__main__":

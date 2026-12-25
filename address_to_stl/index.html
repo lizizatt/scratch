@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0b0b" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Choose a location. Preview real USGS lidar in 3D. Download a printable STL." />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+  <title>Address to STL</title>
+</head>
+<body>
+  <header><h1>Address → STL</h1></header>
+  <main class="workspace">
+    <section class="location" aria-label="Location and model settings">
+      <form id="search-form" class="search-form">
+        <label class="sr-only" for="address">Address or place</label>
+        <input id="address" type="search" placeholder="Address or place" value="Oakland City Hall, California" maxlength="200" required />
+        <button id="search-button" type="submit">Find</button>
+      </form>
+      <div id="search-results" class="search-results" aria-live="polite"></div>
+      <div id="map" aria-label="Drag corners to reshape; drag the center pin to move the entire shape" title="Drag corners to reshape · Drag pin to move"></div>
+      <div class="map-caption"><span id="place-name">Oakland City Hall</span><span id="coordinates">37.8052, −122.2726</span></div>
+      <div class="quick-places" aria-label="Example places">
+        <button type="button" data-place="oakland">Oakland</button>
+        <button type="button" data-place="berkeley">UC Berkeley</button>
+        <button type="button" data-place="tamalpais">Mt. Tamalpais</button>
+        <button type="button" data-place="griffith">Griffith</button>
+      </div>
+      <div class="settings">
+        <div class="range-label"><label for="radius">Area size</label><output id="area-value" for="radius">300 × 300 m</output></div>
+        <input id="radius" type="range" min="25" max="2000" step="1" value="150" />
+        <div class="field-row">
+          <label for="resolution">Detail<select id="resolution"><option value="1">1 m · Fine</option><option value="2" selected>2 m · Balanced</option><option value="4">4 m · Quick</option><option value="10">10 m · Regional</option></select></label>
+          <label for="size">Print size<select id="size"><option value="80">80 mm</option><option value="120" selected>120 mm</option><option value="180">180 mm</option><option value="240">240 mm</option></select></label>
+        </div>
+        <div class="settings-bottom"><label class="checkbox-label"><input type="checkbox" id="vegetation" />Trees & vegetation</label></div>
+        <button type="button" id="generate" class="primary">Generate</button>
+      </div>
+    </section>
+    <section class="preview" aria-label="3D preview and STL download">
+      <div class="viewer-wrap">
+        <div id="viewer" role="img" aria-label="3D preview: drag to orbit, scroll to zoom, right-drag to pan" title="Drag to orbit · Scroll to zoom · Right-drag to pan"></div>
+        <span id="preview-kind" class="preview-kind">Illustrative sample</span>
+        <div class="viewer-toolbar"><button type="button" id="reset-view">Reset view</button><button type="button" id="wireframe" aria-pressed="false">Wireframe</button></div>
+      </div>
+      <div class="preview-bottom">
+        <div class="model-status"><h2 id="model-title">Generate a location to preview its lidar.</h2><p id="model-description" hidden></p></div>
+        <div id="progress" class="progress" hidden><div class="progress-track"><div></div></div><p id="progress-text" role="status" aria-live="polite"></p></div>
+        <p id="error" class="error" role="alert" hidden></p>
+        <div class="model-details">
+          <dl class="metrics"><div><dt>Size</dt><dd id="metric-size">—</dd></div><div><dt>Height</dt><dd id="metric-height">—</dd></div><div><dt>Triangles</dt><dd id="metric-triangles">—</dd></div></dl>
+          <a id="download" class="download disabled" aria-disabled="true" tabindex="-1" title="STL axes: +Y north, +X east, +Z up">Download STL</a>
+        </div>
+        <p id="source" class="source-note" hidden></p>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
