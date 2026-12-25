@@ -236,7 +236,7 @@ $('generate').addEventListener('click', async () => {
   $('error').hidden = true;
   if (Math.max(...dimensions) > 4000 + 1e-6) { $('error').textContent='Keep the footprint within 4 km across.'; $('error').hidden=false; return; }
   if (Math.max(...dimensions) > 400 * options.res + 1e-6) { $('error').textContent='Choose coarser detail or a smaller area.'; $('error').hidden=false; return; }
-  working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to USGS lidar…';
+  working=true; $('generate').disabled=true; $('generate').textContent='Generating…'; $('progress').hidden=false; $('progress-text').textContent='Connecting to lidar…';
   const version = selectionVersion;
   const name = selected.name;
   try {
@@ -258,7 +258,7 @@ $('generate').addEventListener('click', async () => {
     activeModel=result;
     const flat = result.points === 0;
     const partial = !flat && (result.filled_fraction >= 0.01 || result.failed_tiles > 0);
-    $('preview-kind').textContent=flat ? 'No lidar · flat base' : partial ? 'Partial lidar · gaps estimated' : 'USGS lidar';
+    $('preview-kind').textContent=flat ? 'No lidar · flat base' : partial ? 'Partial lidar · gaps estimated' : `${result.provider || 'USGS'} lidar`;
     $('model-title').textContent=selectionVersion===version ? name : 'Settings changed. Preview and download show the previous model.';
     $('model-description').hidden=false;
     $('model-description').textContent=flat ? 'No usable lidar returns. Flat base only.' : `${dimensions.map(Math.round).join(' × ')} m · ${result.points.toLocaleString()} points · ${options.res} m detail${partial ? ' · Missing areas estimated from nearby returns.' : ''}`;
@@ -268,7 +268,7 @@ $('generate').addEventListener('click', async () => {
     $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
     $('source').hidden=false;
     if (result.project) {
-      const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent='USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(` · 2 mm base${result.outlier_points ? ` · ${result.outlier_points.toLocaleString()} isolated returns removed` : ''}`));
+      const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent=result.source_label || 'USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(` · 2 mm base${result.outlier_points ? ` · ${result.outlier_points.toLocaleString()} isolated returns removed` : ''}`));
     } else { $('source').textContent='2 mm base · No measured terrain'; }
   } catch(error) { $('error').textContent=error.message; $('error').hidden=false; }
   finally { working=false; $('generate').disabled=false; $('generate').textContent='Generate'; $('progress').hidden=true; }

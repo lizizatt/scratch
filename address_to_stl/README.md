@@ -1,8 +1,9 @@
 # address_to_stl
 
 Turn an address or a point on a map into a solid, printable terrain model using
-public USGS 3DEP lidar. No API key is needed. California is a good starting point;
-coverage elsewhere in the contiguous US varies.
+public USGS 3DEP and NOAA coastal lidar (including the 2025 NOAA SF Bay & Delta
+EPT). No API key is needed. California is a good starting point; coverage
+elsewhere in the contiguous US varies.
 
 ## Web app — Terrain press
 

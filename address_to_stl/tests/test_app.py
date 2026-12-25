@@ -15,7 +15,7 @@ from pyproj import Geod, Transformer
 from shapely.geometry import Polygon, box, mapping
 
 import web
-from address_to_stl import build_dsm, clipped_heightfield_solid, footprint_polygon, generate_model, heightfield_solid, main, project_candidates, square_crs, supported_returns, write_stl
+from address_to_stl import NOAA_BAY_DELTA, build_dsm, clipped_heightfield_solid, footprint_polygon, generate_model, heightfield_solid, main, noaa_coverage, project_candidates, project_source_info, square_crs, supported_returns, survey_year, write_stl
 
 
 def geographic_footprint(offsets, lat=37, lon=-122):
@@ -226,6 +226,87 @@ class CoverageTests(unittest.TestCase):
             dict(geometry=mapping(box(-.002, -.002, .002, .002)), properties=dict(name='Full_2010', count=2000000, url='https://example.test/full/ept.json')),
         ]
         self.assertEqual(project_candidates(0, 0, 100), ['https://example.test/full', 'https://example.test/edge'])
+
+    def test_survey_year_parses_usgs_work_unit_codes_and_four_digit_years(self):
+        cases = {
+            'CA_SanFrancisco_1_B23': 2023,
+            'CA_CaliforniaGaps_3_B23': 2023,
+            'CA_NorthernCA_1_B22': 2022,
+            'CA_NorthCoastRanges_2_B23': 2023,
+            'CA_SolanoCounty_1_A23': 2023,
+            'AK_EMRI_1_D24': 2024,
+            'CA_SanDiego_2015_C17_1': 2017,
+            'CA_AlamedaCo_2_2021': 2021,
+            'USGS_LPC_CA_Sonoma_A4_2013_LAS_2017': 2017,
+            'ARRA-CA_GoldenGate_2010': 2010,
+            'IA_FullState': 0,
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(survey_year(name), expected)
+
+    @patch('address_to_stl.noaa_coverage', return_value=0.0)
+    @patch('address_to_stl.project_boundaries')
+    def test_work_unit_coded_surveys_outrank_older_four_digit_scans(self, boundaries, _noaa):
+        area = mapping(box(-122.5, 37.7, -122.3, 37.85))
+        boundaries.return_value = [
+            dict(geometry=area, properties=dict(name='ARRA-CA_GoldenGate_2010', count=5000000, url='https://example.test/2010/ept.json')),
+            dict(geometry=area, properties=dict(name='USGS_LPC_CA_NoCAL_Wildfires_B5b_2018', count=9000000, url='https://example.test/2018/ept.json')),
+            dict(geometry=area, properties=dict(name='CA_SanFrancisco_1_B23', count=3000000, url='https://example.test/b23/ept.json')),
+        ]
+        self.assertEqual(
+            project_candidates(37.77, -122.48, radius=100),
+            ['https://example.test/b23', 'https://example.test/2018', 'https://example.test/2010'],
+        )
+
+    @patch('address_to_stl.noaa_coverage')
+    @patch('address_to_stl.project_boundaries')
+    def test_noaa_2025_ranks_by_coverage_then_beats_older_usgs(self, boundaries, noaa_cov):
+        area = mapping(box(-122.5, 37.7, -122.2, 37.9))
+        boundaries.return_value = [
+            dict(geometry=area, properties=dict(name='CA_SanFrancisco_1_B23', count=5000000, url='https://example.test/b23/ept.json')),
+        ]
+        noaa_cov.return_value = 1.0
+        self.assertEqual(
+            project_candidates(37.8052, -122.2726, radius=150),
+            [NOAA_BAY_DELTA['url'], 'https://example.test/b23'],
+        )
+        noaa_cov.return_value = 0.4
+        self.assertEqual(
+            project_candidates(37.8052, -122.2726, radius=150),
+            ['https://example.test/b23', NOAA_BAY_DELTA['url']],
+        )
+
+    @patch('address_to_stl.noaa_index', side_effect=requests.ConnectionError('noaa down'))
+    @patch('address_to_stl.project_boundaries')
+    def test_noaa_outage_falls_back_to_usgs_and_usgs_outage_uses_noaa_when_covered(self, boundaries, _noaa_idx):
+        area = mapping(box(-122.5, 37.7, -122.2, 37.9))
+        boundaries.return_value = [
+            dict(geometry=area, properties=dict(name='CA_AlamedaCo_2_2021', count=5000000, url='https://example.test/alameda/ept.json')),
+        ]
+        self.assertEqual(project_candidates(37.8052, -122.2726, radius=150), ['https://example.test/alameda'])
+        boundaries.side_effect = requests.ConnectionError('usgs down')
+        with patch('address_to_stl.noaa_coverage', return_value=1.0):
+            self.assertEqual(project_candidates(37.8052, -122.2726, radius=150), [NOAA_BAY_DELTA['url']])
+        with patch('address_to_stl.noaa_coverage', return_value=0.0):
+            with self.assertRaises(requests.ConnectionError):
+                project_candidates(37.8052, -122.2726, radius=150)
+
+    def test_noaa_coverage_uses_octree_cells_in_projected_crs(self):
+        crs = 6339
+        cx, cy = Transformer.from_crs(4326, crs, always_xy=True).transform(-122.2726, 37.8052)
+        # Single depth-1 cell covering [cx - 500, cx + 500] x [cy - 500, cy + 500]
+        bounds = [cx - 500, cy - 500, 0, cx + 1500, cy + 1500, 2000]
+        with patch('address_to_stl.noaa_index', return_value=(crs, bounds, ((1, 0, 0),))):
+            inside = box(-122.273, 37.8048, -122.272, 37.8056)
+            outside = box(-122.25, 37.82, -122.24, 37.83)
+            self.assertEqual(noaa_coverage(inside), 1.0)
+            self.assertEqual(noaa_coverage(outside), 0.0)
+        self.assertEqual(project_source_info(NOAA_BAY_DELTA['url']), ('NOAA', NOAA_BAY_DELTA['label']))
+        self.assertEqual(
+            project_source_info('https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_SanFrancisco_1_B23'),
+            ('USGS', 'USGS 3DEP · CA_SanFrancisco_1_B23'),
+        )
 
     @patch('address_to_stl.project_candidates', return_value=[])
     def test_no_coverage_still_exports_a_labeled_flat_printable_base(self, _projects):

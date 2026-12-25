@@ -1,10 +1,11 @@
-"""Address (California) -> STL from USGS 3DEP lidar (public AWS EPT).
+"""Address (California) -> STL from USGS 3DEP and NOAA coastal lidar (public AWS EPT).
 
 pip install requests numpy scipy "laspy[lazrs]" pyproj shapely
 python address_to_stl.py "Oakland City Hall, Oakland CA" -r 200 -o city_hall.stl
 """
 import argparse
 import io
+import logging
 import re
 import struct
 from concurrent.futures import ThreadPoolExecutor
@@ -18,9 +19,18 @@ from pyproj import CRS, Transformer
 from scipy import ndimage
 from scipy.spatial import cKDTree
 from shapely.geometry import Point, Polygon, box, shape
+from shapely.ops import transform as shapely_transform
 
 UA = {"User-Agent": "address-to-stl/2.0"}
 BOUNDARIES = "https://usgs.entwine.io/boundaries/resources.geojson"
+NOAA_BAY_DELTA = {
+    "name": "NOAA_CA_2025_SFBayDelta",
+    "label": "NOAA 2025 SF Bay & Delta",
+    "year": 2025,
+    "count": 103_504_750_038,
+    "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/14673",
+    "bounds_wgs84": (-122.67, 37.36, -121.16, 38.80),
+}
 VEG = {3, 4, 5}
 NOISE = {7, 18}
 
@@ -68,6 +78,82 @@ def footprint_polygon(lat, lon, radius, footprint=None):
     return polygon
 
 
+def survey_year(name):
+    """Extract 4-digit survey year from USGS 3DEP naming conventions.
+
+    Handles trailing 4-digit years (e.g. CA_AlamedaCo_2_2021, _LAS_2017),
+    USGS work-unit year codes (e.g. _B23, _A23, _B22, _D24, _C17_1),
+    and embedded 4-digit years as a fallback.
+    """
+    m = re.search(r"(?:^|[^0-9])(19\d\d|20\d\d)$", name)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"_[A-Z](\d\d)(?:_\d+)?$", name)
+    if m:
+        yy = int(m.group(1))
+        return (1900 if yy >= 90 else 2000) + yy
+    years = [int(y) for y in re.findall(r"(?:^|[^0-9])(19\d\d|20\d\d)(?=$|[^0-9])", name)]
+    return max(years) if years else 0
+
+
+@lru_cache(maxsize=1)
+def noaa_index():
+    """Load NOAA 2025 SF Bay & Delta EPT CRS, bounds, and coarse 2D octree cells."""
+    ept = Ept(NOAA_BAY_DELTA["url"])
+    ept.load_hier("0-0-0-0")
+    max_d = max(int(k.split("-")[0]) for k in ept.hier)
+    cells = set()
+    for k, v in ept.hier.items():
+        d, x, y, z = map(int, k.split("-"))
+        if d == max_d:
+            cells.add((d, x, y))
+        elif v > 0 and not any(
+            f"{d + 1}-{2 * x + dx}-{2 * y + dy}-{2 * z + dz}" in ept.hier
+            for dx in (0, 1) for dy in (0, 1) for dz in (0, 1)
+        ):
+            cells.add((d, x, y))
+    return ept.crs, ept.bounds, tuple(cells)
+
+
+def noaa_coverage(area):
+    """Fraction of WGS84 `area` covered by the NOAA 2025 SF Bay & Delta EPT."""
+    if not box(*NOAA_BAY_DELTA["bounds_wgs84"]).intersects(area):
+        return 0.0
+    try:
+        crs, bounds, cells = noaa_index()
+    except requests.RequestException:
+        logging.warning("NOAA lidar index unavailable; falling back to USGS 3DEP")
+        return 0.0
+    to_noaa = Transformer.from_crs(4326, crs, always_xy=True).transform
+    area_proj = shapely_transform(to_noaa, area)
+    ax0, ay0, ax1, ay1 = area_proj.bounds
+    width = bounds[3] - bounds[0]
+    hit_boxes = []
+    for d, x, y in cells:
+        size = width / (2 ** d)
+        nx0, ny0 = bounds[0] + x * size, bounds[1] + y * size
+        if nx0 <= ax1 and nx0 + size >= ax0 and ny0 <= ay1 and ny0 + size >= ay0:
+            hit_boxes.append(box(nx0, ny0, nx0 + size, ny0 + size))
+    if not hit_boxes:
+        return 0.0
+    covered = shapely.union_all(hit_boxes)
+    if not covered.intersects(area_proj):
+        return 0.0
+    if covered.covers(area_proj) or area_proj.area == 0:
+        return 1.0
+    return covered.intersection(area_proj).area / area_proj.area
+
+
+def project_source_info(url):
+    """Return (provider, display_label) for a lidar EPT base URL."""
+    if url is None:
+        return None, None
+    if url == NOAA_BAY_DELTA["url"]:
+        return "NOAA", NOAA_BAY_DELTA["label"]
+    name = url.rstrip("/").rsplit("/", 1)[-1]
+    return "USGS", f"USGS 3DEP · {name}" if name else "USGS 3DEP"
+
+
 def project_candidates(lat, lon, radius=0, footprint=None):
     """Prefer recent, dense surveys intersecting any part of the footprint."""
     if footprint is not None:
@@ -78,13 +164,29 @@ def project_candidates(lat, lon, radius=0, footprint=None):
     else:
         area = Point(lon, lat)
     hits = []
-    for f in project_boundaries():
+    usgs_error = None
+    try:
+        features = project_boundaries()
+    except requests.RequestException as error:
+        features = []
+        usgs_error = error
+    for f in features:
         name = f["properties"]["name"]
-        footprint = shape(f["geometry"])
-        if footprint.intersects(area):
-            m = re.search(r"(20\d\d|19\d\d)$", name)
-            coverage = 1.0 if footprint.covers(area) else footprint.intersection(area).area / area.area
-            hits.append((coverage, int(m.group(1)) if m else 0, f["properties"]["count"], name, f["properties"]["url"]))
+        survey_footprint = shape(f["geometry"])
+        if survey_footprint.intersects(area):
+            coverage = 1.0 if survey_footprint.covers(area) else survey_footprint.intersection(area).area / area.area
+            hits.append((coverage, survey_year(name), f["properties"]["count"], name, f["properties"]["url"]))
+    noaa_cov = noaa_coverage(area)
+    if noaa_cov > 0:
+        hits.append((
+            noaa_cov,
+            NOAA_BAY_DELTA["year"],
+            NOAA_BAY_DELTA["count"],
+            NOAA_BAY_DELTA["name"],
+            f"{NOAA_BAY_DELTA['url']}/ept.json",
+        ))
+    if not hits and usgs_error is not None:
+        raise usgs_error
     hits.sort(key=lambda h: (h[0], h[2] > 1_000_000, h[1], h[2], h[3]), reverse=True)
     return list(dict.fromkeys(h[4].rsplit("/", 1)[0] for h in hits))
 
@@ -92,7 +194,7 @@ def project_candidates(lat, lon, radius=0, footprint=None):
 def pick_project(lat, lon):
     projects = project_candidates(lat, lon)
     if not projects:
-        raise SystemExit("No USGS 3DEP lidar coverage at this location")
+        raise SystemExit("No lidar coverage at this location")
     return projects[0]
 
 
@@ -271,7 +373,7 @@ def clipped_heightfield_solid(h, polygon, xs, ys, scale, base=2):
 def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
                    keep_veg=False, progress=print, max_nodes=None, footprint=None):
     """Use available lidar, estimate gaps, and label a flat base if none is found."""
-    progress("Finding USGS lidar coverage…")
+    progress("Finding lidar coverage…")
     # Include both boundaries so the exported model is exactly `size` mm wide.
     polygon = footprint_polygon(lat, lon, radius, footprint)
     x0, y0, x1, y1 = polygon.bounds
@@ -342,9 +444,11 @@ def generate_model(lat, lon, radius=200, res=2, size=120, vscale=1.5,
         tris = heightfield_solid(h * vscale * scale, dx * scale, 2.0)
     else:
         tris = clipped_heightfield_solid(h * vscale * scale, polygon, xs, ys, scale)
+    provider, source_label = project_source_info(project)
     return tris, {"points": points, "triangles": len(tris), "width_mm": width * scale, "depth_mm": depth * scale,
                   "height_mm": float(tris[:, :, 2].max()),
                   "relief_m": float(h.max()), "project": project,
+                  "provider": provider, "source_label": source_label,
                   "radius": radius, "resolution": res, "size": size,
                   "vscale": vscale, "vegetation": keep_veg, "lat": lat, "lon": lon,
                   "filled_fraction": filled_fraction, "failed_tiles": failed_tiles,
@@ -370,6 +474,8 @@ def main():
     tris, info = generate_model(lat, lon, a.radius, a.res, a.size, a.vscale, a.veg)
     if not info["points"]:
         raise SystemExit("No usable lidar returns. Output file left unchanged.")
+    if info.get("source_label"):
+        print(f"Using lidar source: {info['source_label']}")
     write_stl(a.output, tris)
     print(f"Wrote {a.output}: {len(tris):,} triangles, {a.size:.0f} mm wide, "
           f"{info['height_mm']:.1f} mm tall")
