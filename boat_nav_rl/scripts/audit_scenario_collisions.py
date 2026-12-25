@@ -16,21 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import prepare as P
-from scenario_risk import audit_naive_collisions, default_audit_workers
+from scenario_risk import (
+    audit_naive_collisions,
+    default_audit_workers,
+    naive_goal_seeking_action,
+)
 from scenarios import generate_all_scenarios, split_train_eval
 from train import BoatNavEnv, filter_seeds_for_mode
 
 
-def goal_seeking_action(env: BoatNavEnv) -> np.ndarray:
+def hold_course_action(env: BoatNavEnv) -> np.ndarray:
+    """Command heading north; a0 is an offset from the waypoint bearing."""
     brg, _ = P.bearing_range(env.own.x_m, env.own.y_m, env.goal_x, env.goal_y)
-    dh = P.wrap_angle(brg - env.own.heading_rad) / math.pi
-    cruise = P.V_MAX_MPS * 0.65
-    dv = (cruise - env.own.speed_mps) / max(P.V_MAX_MPS - P.V_MIN_MPS, 1e-6)
-    return np.array([float(np.clip(dh, -1, 1)), float(np.clip(dv * 2, -1, 1))], dtype=np.float32)
-
-
-def hold_course_action(_env: BoatNavEnv) -> np.ndarray:
-    return np.array([0.0, 0.0], dtype=np.float32)
+    return np.array([P.wrap_angle(-brg) / math.pi, 0.0], dtype=np.float32)
 
 
 def audit_sequential(seeds, name: str, policy_fn) -> tuple[float, float]:
@@ -144,9 +142,9 @@ def main() -> None:
         audit_parallel(avoid_train, "avoid train", args.workers)
         audit_parallel(avoid_eval, "avoid eval", args.workers)
     else:
-        audit_sequential(avoid, "all avoid", goal_seeking_action)
-        audit_sequential(avoid_train, "avoid train", goal_seeking_action)
-        audit_sequential(avoid_eval, "avoid eval", goal_seeking_action)
+        audit_sequential(avoid, "all avoid", naive_goal_seeking_action)
+        audit_sequential(avoid_train, "avoid train", naive_goal_seeking_action)
+        audit_sequential(avoid_eval, "avoid eval", naive_goal_seeking_action)
 
     print("\nPolicy: hold course\n")
     audit_sequential(avoid, "all avoid", hold_course_action)

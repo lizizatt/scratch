@@ -1,5 +1,6 @@
 """Scenario library must include a substantial collision-prone traffic set."""
 
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -12,10 +13,12 @@ from scenario_risk import (
     audit_kinematic_risk,
     audit_naive_collisions,
     is_kinematically_risky,
+    naive_goal_seeking_action,
     rollout_collides,
     seeds_for_category,
 )
 from scenarios import generate_all_scenarios, split_train_eval
+from scripts.audit_scenario_collisions import hold_course_action
 from train import BoatNavEnv, filter_seeds_for_mode
 
 
@@ -46,6 +49,16 @@ class TestScenarioCollisionCoverage(unittest.TestCase):
             0.22,
             msg=f"only {stats['risky']}/{stats['n']} scenarios CPA<safe under hold course",
         )
+
+    def test_baseline_actions_command_intended_heading(self):
+        seed = self.all_avoid[0]
+        self.env.reset(seed=seed.seed, options={"scenario": seed})
+        self.env.goal_x = self.env.own.x_m + 100.0
+        self.env.goal_y = self.env.own.y_m - 100.0
+        bearing = 0.75 * math.pi
+        for policy, heading in ((naive_goal_seeking_action, bearing), (hold_course_action, 0.0)):
+            cmd_heading, _ = P.action_to_command(policy(self.env), bearing)
+            self.assertAlmostEqual(cmd_heading, heading, places=6)
 
     def test_head_on_always_collide_under_naive_navigate(self):
         head_on = seeds_for_category(self.all_avoid, "head_on")
