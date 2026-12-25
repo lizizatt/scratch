@@ -99,6 +99,12 @@ class TestPlaygroundPlanners(unittest.TestCase):
         self.assertEqual(command(session, "clear_contacts")["contacts"], [])
         self.assertEqual(len(command(session, "reset")["contacts"]), 1)
 
+    def test_colregs_cpa_includes_water_current(self):
+        session = new("colregs")["session"]
+        still = step(session, 1)["colregs"][0]["r_cpa_m"]
+        drifting = command(session, "current", speed=0.5, toward_deg=90)["colregs"][0]["r_cpa_m"]
+        self.assertGreater(abs(drifting - still), 10.0)
+
     def test_current_and_waypoint_queue(self):
         session = new("nominal")["session"]
         state = command(session, "current", speed=0.5, toward_deg=90)

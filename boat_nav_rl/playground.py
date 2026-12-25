@@ -319,7 +319,8 @@ class PoweredSession:
             own = self.boats[0]["env"].own
             goal = self.waypoints[self.boats[0]["leg"]] if self.waypoints else (own.x_m, own.y_m)
             step = P.snapshot_step(self.time_s, own, goal[0], goal[1], self.contacts)
-            live = live_status_for_step(step)["live_contacts"]
+            step["own"]["sway"] = own.sway_mps
+            live = live_status_for_step(step, water_current=self.current)["live_contacts"]
         return {
             "planner": self.planner,
             "time_s": self.time_s,
