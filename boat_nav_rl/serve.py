@@ -541,8 +541,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     port = int(os.environ.get("BOAT_NAV_PORT", DEFAULT_PORT))
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
-    host = os.environ.get("BOAT_NAV_HOST", "127.0.0.1")
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"[viz] Playground: http://127.0.0.1:{port}/playground.html")
     print(f"[viz] Train:     http://127.0.0.1:{port}/train.html")
     print(f"[viz] Exercise:  http://127.0.0.1:{port}/exercise.html")
