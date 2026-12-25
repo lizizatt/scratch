@@ -383,6 +383,9 @@ class SailingSession:
             self.tws = min(max(tws, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
             self.sim.wind_from[:] = math.radians(self.wind_from_deg)
             self.sim.tws[:] = self.tws
+            # A wind shift across the boat is not a tack or gybe.
+            side = torch.sign(S.wrap(self.sim.heading - self.sim.wind_from))
+            self.sim.tack_side = torch.where(side != 0, side, self.sim.tack_side)
         else:
             raise PlaygroundError(f"unknown action {action!r} for sailing")
 

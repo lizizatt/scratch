@@ -105,6 +105,12 @@ class TestPlaygroundPlanners(unittest.TestCase):
         drifting = command(session, "current", speed=0.5, toward_deg=90)["colregs"][0]["r_cpa_m"]
         self.assertGreater(abs(drifting - still), 10.0)
 
+    def test_wind_shift_across_the_boat_is_not_a_manoeuvre(self):
+        session = new("sailing")["session"]
+        command(session, "wind", from_deg=180)
+        boat = step(session, 1)["boats"][0]
+        self.assertEqual((boat["tacks"], boat["gybes"]), (0, 0))
+
     def test_current_and_waypoint_queue(self):
         session = new("nominal")["session"]
         state = command(session, "current", speed=0.5, toward_deg=90)
