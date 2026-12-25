@@ -298,6 +298,49 @@ class TestTrainingFeatures(unittest.TestCase):
         self.assertGreater(frac, 0.05, "stretch goal resampling never triggered")
         self.assertLess(frac, 0.5, "too many goals resampled (expected ~20%)")
 
+    def test_training_resets_load_waypoint_missions(self):
+        multi = P.ScenarioSeed(
+            "two_targets", "navigate", 3, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0,
+            waypoint_events=[
+                {"goal_x_m": 0.0, "goal_y_m": 100.0, "trigger": "start"},
+                {"goal_x_m": 200.0, "goal_y_m": 0.0, "trigger": "hold_complete"},
+            ],
+        )
+        sim = self._make(train_seeds=[multi], n_envs=8)
+        sim.reset(seed=0)
+        self.assertEqual(sim.m_count.tolist(), [2] * 8)
+        self.assertEqual(sim.goal_y.tolist(), [100.0] * 8)
+        self.assertEqual(sim.dest_x.tolist(), [200.0] * 8)
+
+        cpu = BoatNavEnv(train_seeds=[multi], current_enabled=False, goal_hold_sec=0)
+        cpu.reset(seed=0)
+        self.assertFalse(cpu.mission.is_on_final_leg())
+        self.assertEqual((cpu.goal_x, cpu.goal_y), (0.0, 100.0))
+        self.assertEqual((cpu.dest_x, cpu.dest_y), (200.0, 0.0))
+        self.assertEqual(cpu.max_steps, int(sim.max_steps_t[0]))
+
+    def test_stretch_reset_replaces_mission_goal(self):
+        single = P.ScenarioSeed("one_target", "navigate", 4, 0.0, 0.0, 0.0, 0.0, 0.0, 400.0)
+        sim = self._make(train_seeds=[single], n_envs=256)
+        sim.reset(seed=0)
+        self.assertTrue(bool((sim.goal_y != 400.0).any()))
+        torch.testing.assert_close(sim.m_goal_x[:, 0], sim.goal_x)
+        torch.testing.assert_close(sim.m_goal_y[:, 0], sim.goal_y)
+        torch.testing.assert_close(sim.dest_x, sim.goal_x)
+        torch.testing.assert_close(sim.dest_y, sim.goal_y)
+
+    def test_zero_heading_offset_steers_at_goal(self):
+        seed = P.ScenarioSeed("east", "navigate", 5, 0.0, 0.0, 0.0, 0.0, 400.0, 0.0)
+        cpu = BoatNavEnv(scenario=seed, training_randomize=False, current_enabled=False)
+        cpu.reset(seed=seed.seed)
+        gpu = self._make(mode="navigate", n_envs=1)
+        gpu.sync_from_cpu_env(cpu)
+        action = np.array([0.0, 0.0], dtype=np.float32)
+        cpu.step(action)
+        gpu.step(torch.as_tensor(action.reshape(1, 2)))
+        self.assertAlmostEqual(cpu.own.cmd_heading_rad, math.pi / 2, places=5)
+        self.assertAlmostEqual(float(gpu.cmd_heading[0]), math.pi / 2, places=5)
+
     def test_autoreset_returns_fresh_obs(self):
         sim = self._make(mode="navigate", n_envs=4, max_episode_steps=3)
         sim.reset(seed=1)

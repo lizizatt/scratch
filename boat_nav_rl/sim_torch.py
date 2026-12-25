@@ -389,6 +389,27 @@ class BatchedBoatSim:
         self.dest_x[idx] = self.goal_x[idx]
         self.dest_y[idx] = self.goal_y[idx]
 
+    def _set_bank_mission(
+        self, idx: torch.Tensor, bank: ScenarioBank, s: torch.Tensor
+    ) -> None:
+        """Load the waypoint mission of bank rows ``s`` into env rows ``idx``."""
+        self.goal_x[idx] = bank.ev_x[s, 0]
+        self.goal_y[idx] = bank.ev_y[s, 0]
+        self.dest_x[idx] = bank.ev_x[s, bank.ev_count[s] - 1]
+        self.dest_y[idx] = bank.ev_y[s, bank.ev_count[s] - 1]
+        self.m_goal_x[idx] = bank.ev_x[s]
+        self.m_goal_y[idx] = bank.ev_y[s]
+        self.m_kind[idx] = bank.ev_kind[s]
+        self.m_count[idx] = bank.ev_count[s]
+        self.m_leg[idx] = 0
+        # Sample per-episode trigger params like NavigationMission._build_pending.
+        u = torch.rand((idx.numel(), E_MAX), device=self.device, generator=self._rng)
+        param = bank.ev_lo[s] + u * (bank.ev_hi[s] - bank.ev_lo[s])
+        delay_steps = torch.clamp(torch.round(param / P.DT_S), min=1.0)
+        self.m_param[idx] = torch.where(
+            bank.ev_kind[s] == KIND_DELAY_SEC, delay_steps, param
+        )
+
     def _reset_random(self, idx: torch.Tensor) -> None:
         m = idx.numel()
         self.heading[idx] = self._rand((m,), -PI, PI)
@@ -427,8 +448,6 @@ class BatchedBoatSim:
         self.y[idx] = bank.own_y[s]
         self.origin_x[idx] = bank.own_x[s]
         self.origin_y[idx] = bank.own_y[s]
-        gx = bank.ev_x[s, 0]
-        gy = bank.ev_y[s, 0]
 
         c_x = bank.c_x[s]
         c_y = bank.c_y[s]
@@ -447,6 +466,7 @@ class BatchedBoatSim:
         self.c_radius[idx] = c_radius
         self.c_active[idx] = active
 
+        self._set_bank_mission(idx, bank, s)
         # ~20% stretch goals on scenarios that allow it (single-leg, no relocate).
         do_stretch = bank.allows_stretch[s] & (
             torch.rand((m,), device=self.device, generator=self._rng) < P.STRETCH_GOAL_PROB
@@ -454,12 +474,15 @@ class BatchedBoatSim:
         if bool(do_stretch.any()):
             force = torch.ones(m, dtype=torch.bool, device=self.device)
             sgx, sgy = self._sample_goal_xy(self.x[idx], self.y[idx], force)
-            gx = torch.where(do_stretch, sgx, gx)
-            gy = torch.where(do_stretch, sgy, gy)
-        self.goal_x[idx] = gx
-        self.goal_y[idx] = gy
-        # Training uses single-goal missions (parity with BoatNavEnv training path).
-        self._set_single_goal_mission(idx)
+            for values, sampled in (
+                (self.goal_x, sgx),
+                (self.goal_y, sgy),
+                (self.dest_x, sgx),
+                (self.dest_y, sgy),
+                (self.m_goal_x[:, 0], sgx),
+                (self.m_goal_y[:, 0], sgy),
+            ):
+                values[idx] = torch.where(do_stretch, sampled, values[idx])
 
     def _assign_plant(self, idx: torch.Tensor) -> None:
         m = idx.numel()
@@ -556,20 +579,7 @@ class BatchedBoatSim:
         self.c_sog[:] = bank.c_sog
         self.c_radius[:] = bank.c_radius
         self.c_active[:] = bank.c_active
-        self.goal_x[:] = bank.ev_x[:, 0]
-        self.goal_y[:] = bank.ev_y[:, 0]
-        self.dest_x[:] = bank.ev_x[idx, bank.ev_count - 1]
-        self.dest_y[:] = bank.ev_y[idx, bank.ev_count - 1]
-        self.m_goal_x[:] = bank.ev_x
-        self.m_goal_y[:] = bank.ev_y
-        self.m_kind[:] = bank.ev_kind
-        self.m_count[:] = bank.ev_count
-        self.m_leg[:] = 0
-        # Sample per-episode trigger params like NavigationMission._build_pending.
-        u = torch.rand((self.n, E_MAX), device=self.device, generator=self._rng)
-        param = bank.ev_lo + u * (bank.ev_hi - bank.ev_lo)
-        delay_steps = torch.clamp(torch.round(param / P.DT_S), min=1.0)
-        self.m_param[:] = torch.where(bank.ev_kind == KIND_DELAY_SEC, delay_steps, param)
+        self._set_bank_mission(idx, bank, idx)
         self._finalize_reset(idx)
         return self._pack_obs()
 
@@ -590,7 +600,8 @@ class BatchedBoatSim:
 
     def _apply_action(self, actions: torch.Tensor) -> None:
         a = actions.to(self.device, dtype=torch.float32)
-        self.cmd_heading = wrap_angle_torch(a[:, 0] * PI)
+        goal_bearing = torch.atan2(self.goal_x - self.x, self.goal_y - self.y)
+        self.cmd_heading = wrap_angle_torch(goal_bearing + a[:, 0] * PI)
         self.cmd_speed = P.V_MIN_MPS + (a[:, 1] + 1.0) * 0.5 * (P.V_MAX_MPS - P.V_MIN_MPS)
 
     def _step_plant(self) -> None:

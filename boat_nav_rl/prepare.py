@@ -430,10 +430,15 @@ def cross_track_m(
     return abs((point_x - leg_start_x) * dy - (point_y - leg_start_y) * dx) / math.sqrt(seg_len_sq)
 
 
-def action_to_command(action: np.ndarray) -> Tuple[float, float]:
-    """Map normalized [-1, 1] actions to heading and speed."""
+def action_to_command(
+    action: np.ndarray, goal_bearing_rad: float = 0.0
+) -> Tuple[float, float]:
+    """Map normalized [-1, 1] actions to heading and speed.
+
+    a0 is a heading offset from the active-waypoint bearing.
+    """
     a0, a1 = float(action[0]), float(action[1])
-    heading = wrap_angle(a0 * math.pi)
+    heading = wrap_angle(goal_bearing_rad + a0 * math.pi)
     speed = V_MIN_MPS + (a1 + 1.0) * 0.5 * (V_MAX_MPS - V_MIN_MPS)
     return heading, speed
 

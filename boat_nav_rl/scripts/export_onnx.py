@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -22,12 +23,22 @@ RUNS_DIR = ROOT / "runs"
 
 
 class _OnnxPolicy(torch.nn.Module):
+    """Adds the observed goal bearing so the graph outputs absolute heading / pi."""
+
     def __init__(self, policy: torch.nn.Module) -> None:
         super().__init__()
         self.policy = policy
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        return self.policy.get_distribution(obs).mode().clamp(-1.0, 1.0)
+        action = self.policy.get_distribution(obs).mode().clamp(-1.0, 1.0)
+        # Without a goal both terms are zero, and the exported atan2(0, 0) is NaN.
+        goal_bearing = torch.atan2(
+            obs[:, P.OBS_GOAL_OFFSET],
+            obs[:, P.OBS_GOAL_OFFSET + 1] + (1.0 - obs[:, P.OBS_HAS_GOAL_OFFSET]),
+        )
+        turns = goal_bearing / math.pi + action[:, 0]
+        heading = turns - 2.0 * torch.floor((turns + 1.0) / 2.0)
+        return torch.stack([heading, action[:, 1]], dim=1)
 
 
 def export_onnx(run_id: str, output_path: Path) -> Path:
@@ -65,7 +76,7 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         "obs_schema_version": P.OBS_SCHEMA_VERSION,
         "obs_dim": P.OBS_DIM,
         "action_dim": 2,
-        "action_space": "box[-1,1] -> heading/speed via prepare.action_to_command",
+        "action_space": "box[-1,1] -> absolute heading/pi (0 = north, +CW), speed v_min..v_max",
         "v_min_mps": P.V_MIN_MPS,
         "v_max_mps": P.V_MAX_MPS,
         "run_id": run_id,

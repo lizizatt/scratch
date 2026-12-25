@@ -157,7 +157,8 @@ class BoatNavEnv(gym.Env):
             return False
         return True
 
-    def _sample_training_scenario(self) -> None:
+    def _sample_training_scenario(self) -> Optional[P.ScenarioSeed]:
+        """Returns the scenario whose waypoint mission applies, else None."""
         loaded: Optional[P.ScenarioSeed] = None
         if self.train_seeds:
             loaded = self.train_seeds[int(self.rng.integers(len(self.train_seeds)))]
@@ -195,6 +196,8 @@ class BoatNavEnv(gym.Env):
                 goal_hold_sec=self.goal_hold_sec,
                 force_stretch=True,
             )
+            return None
+        return loaded
 
     def _load_scenario(self, scenario: P.ScenarioSeed) -> None:
         self.own = P.VesselState(
@@ -267,10 +270,16 @@ class BoatNavEnv(gym.Env):
                 self.goal_x, self.goal_y, self.rng, dt_s=P.DT_S
             )
         else:
-            self._sample_training_scenario()
-            self.mission = NavigationMission.single_goal(
-                self.goal_x, self.goal_y, self.rng, dt_s=P.DT_S
-            )
+            mission_scenario = self._sample_training_scenario()
+            if mission_scenario is not None:
+                self.mission = NavigationMission.from_scenario(
+                    mission_scenario, self.rng, dt_s=P.DT_S
+                )
+                self.goal_x, self.goal_y = self.mission.initial_goal()
+            else:
+                self.mission = NavigationMission.single_goal(
+                    self.goal_x, self.goal_y, self.rng, dt_s=P.DT_S
+                )
 
         self.dest_x, self.dest_y = self.mission.destination()
         self._recompute_max_steps()
@@ -304,7 +313,10 @@ class BoatNavEnv(gym.Env):
         return obs, info
 
     def step(self, action: np.ndarray, *, advance_contacts: bool = True) -> Tuple[np.ndarray, float, bool, bool, dict]:
-        cmd_h, cmd_v = P.action_to_command(action)
+        goal_bearing, _ = P.bearing_range(
+            self.own.x_m, self.own.y_m, self.goal_x, self.goal_y
+        )
+        cmd_h, cmd_v = P.action_to_command(action, goal_bearing)
         self.plant.apply_command(self.own, cmd_h, cmd_v)
         self.plant.step(self.own, P.DT_S)
         P.apply_water_current(self.own, self.water_current, P.DT_S)
