@@ -88,7 +88,7 @@ class _Maneuver:
             }
         if rule.rule_id == "R15/16":
             astern = abs(pose.alpha_deg) > 90.0
-            bow_crossing = abs(pose.alpha_deg) <= 60.0 and self.port_deg > self.starboard_deg
+            bow_crossing = abs(pose.alpha_deg) <= 60.0
             if astern:
                 score = 1.0
             elif bow_crossing:

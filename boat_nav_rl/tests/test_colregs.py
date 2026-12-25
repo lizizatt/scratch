@@ -156,8 +156,8 @@ class TestColregsEvaluateTrace(unittest.TestCase):
         initial = self._step(0, (400, 400, -90, 4))
         astern = self._step(1, (-200, 0, -90, 4))
         bow = self._step(1, (200, 0, -90, 4), heading_deg=-30)
-        starboard = self._step(1, (200, 0, -90, 4), heading_deg=30)
-        slowed = self._step(1, (200, 0, -90, 4), speed=2)
+        starboard = self._step(1, (56, 192, -90, 4), heading_deg=30)
+        slowed = self._step(1, (56, 192, -90, 4), speed=2)
         good = self._evaluate("crossing_stbd", initial, astern)
         bad = self._evaluate("crossing_stbd", initial, bow)
         self.assertEqual(good.safety_S, bad.safety_S)
@@ -167,6 +167,15 @@ class TestColregsEvaluateTrace(unittest.TestCase):
         self.assertGreater(good.protocol_R, bad.protocol_R)
         self.assertEqual(self._evaluate("crossing_stbd", initial, starboard).protocol_R, good.protocol_R)
         self.assertGreater(self._evaluate("crossing_stbd", initial, slowed).protocol_R, bad.protocol_R)
+
+    def test_crossing_give_way_starboard_turn_does_not_excuse_cutting_bow(self):
+        initial = self._step(0, (400, 400, -90, 4))
+        bow = self._step(1, (200, 0, -90, 4), heading_deg=30)
+        result = self._evaluate("crossing_stbd", initial, bow)
+        self.assertLessEqual(abs(result.pose_cpa.alpha_deg), 60.0)
+        self.assertAlmostEqual(result.breakdown["starboard_turn_deg"], 30.0)
+        self.assertEqual(result.breakdown["bow_crossing"], 1.0)
+        self.assertEqual(result.breakdown["maneuver_score"], 0.2)
 
     def test_stand_on_scores_hold_above_unnecessary_turn_or_speed_change(self):
         initial = self._step(0, (-400, 400, 90, 4))
