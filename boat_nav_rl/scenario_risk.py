@@ -42,12 +42,10 @@ def is_kinematically_risky(seed: ScenarioSeed) -> bool:
 
 def naive_goal_seeking_action(env) -> np.ndarray:
     """Blind navigate: steer toward goal at cruise speed (no avoidance)."""
-    brg, _ = P.bearing_range(env.own.x_m, env.own.y_m, env.goal_x, env.goal_y)
-    dh = P.wrap_angle(brg - env.own.heading_rad) / math.pi
     cruise = P.V_MAX_MPS * 0.65
     dv = (cruise - env.own.speed_mps) / max(P.V_MAX_MPS - P.V_MIN_MPS, 1e-6)
     return np.array(
-        [float(np.clip(dh, -1.0, 1.0)), float(np.clip(dv * 2.0, -1.0, 1.0))],
+        [0.0, float(np.clip(dv * 2.0, -1.0, 1.0))],
         dtype=np.float32,
     )
 

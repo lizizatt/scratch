@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,8 +30,15 @@ class TestExportOnnx(unittest.TestCase):
         with torch.no_grad():
             model.policy.action_net.bias[1] = 2.0
         obs, _ = env.reset(seed=0)
-        observations = np.stack([obs, np.zeros(P.OBS_DIM, dtype=np.float32)])
-        expected, _ = model.predict(observations, deterministic=True)
+        observations = [obs, np.zeros(P.OBS_DIM, dtype=np.float32)]
+        # Goal bearings on both sides of the +-pi seam.
+        for bearing_deg in (90.0, 179.0, -179.0, -90.0):
+            rotated = obs.copy()
+            rotated[P.OBS_GOAL_OFFSET] = np.sin(np.radians(bearing_deg))
+            rotated[P.OBS_GOAL_OFFSET + 1] = np.cos(np.radians(bearing_deg))
+            observations.append(rotated)
+        observations = np.stack(observations)
+        actions, _ = model.predict(observations, deterministic=True)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             run_dir = tmp_path / "test-run"
@@ -50,9 +58,15 @@ class TestExportOnnx(unittest.TestCase):
             self.assertEqual(session.get_inputs()[0].shape, ["batch", 89])
             self.assertEqual(session.get_outputs()[0].shape, ["batch", 2])
             actual, = session.run(["action"], {"obs": observations})
-            np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6)
+            self.assertTrue(np.all(np.abs(actual) <= 1.0))
+            for row, action, exported in zip(observations, actions, actual):
+                bearing = math.atan2(row[P.OBS_GOAL_OFFSET], row[P.OBS_GOAL_OFFSET + 1])
+                heading, speed = P.action_to_command(action, bearing)
+                onnx_heading, onnx_speed = P.action_to_command(exported)
+                self.assertAlmostEqual(P.wrap_angle(onnx_heading - heading), 0.0, places=5)
+                self.assertAlmostEqual(onnx_speed, speed, places=5)
             single, = session.run(["action"], {"obs": observations[:1]})
-            np.testing.assert_allclose(single, expected[:1], rtol=1e-5, atol=1e-6)
+            np.testing.assert_allclose(single, actual[:1], rtol=1e-5, atol=1e-6)
 
     def test_rejects_legacy_observation_width(self):
         from gymnasium import spaces

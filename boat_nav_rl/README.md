@@ -459,7 +459,7 @@ See [`TESTING.md`](TESTING.md) for manual smoke steps.
 
 ## Deployment path (future)
 
-[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 89` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v6 checkpoint with `python -m scripts.export_onnx <run_id>`. Schema v5 checkpoints are not compatible with the v6 observation space. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
+[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 89` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v6 checkpoint with `python -m scripts.export_onnx <run_id>`. The policy action `a0` is a heading offset from the active-waypoint bearing (`heading = goal_bearing + a0·π`); the exported ONNX graph adds the bearing itself, so its output stays absolute `heading/π`. Checkpoints trained with an absolute-heading `a0` must be retrained. Schema v5 checkpoints are not compatible with the v6 observation space. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
 
 ---
 
