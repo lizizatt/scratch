@@ -139,6 +139,10 @@ Training rollouts run as one torch batch on CUDA (`VECENV_BACKEND=auto` picks th
 
 Set mode in `train_config.py` `CONFIG` or via CLI `--mode`. Curriculum phases override mode and scenario subsets automatically.
 
+### Sailing mode
+
+`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. It is CLI-only; the UI, curriculum, reward configs and `exercise.py` cover the powered-boat modes. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+
 ---
 
 ## Repository layout
@@ -154,6 +158,8 @@ boat_nav_rl/
 ├── batched_boat_vecenv.py    ← SB3 VecEnv wrapper for BatchedBoatSim
 ├── env.py                    ← BoatNavEnv (Gymnasium environment, eval/serving)
 ├── env_factory.py            ← make_env() for vectorized training
+├── sailing.py                ← sailing sim, polar, observation ABI, VMG metrics
+├── sailing_train.py          ← sailing PPO training and evaluation
 ├── scenario_seeds.py         ← train/eval seed loading and filters
 ├── eval_runner.py            ← run_eval(), run_robust_eval()
 ├── run_outputs.py            ← metrics, traces, checkpoint persistence
