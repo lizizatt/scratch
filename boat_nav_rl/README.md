@@ -141,7 +141,7 @@ Set mode in `train_config.py` `CONFIG` or via CLI `--mode`. Curriculum phases ov
 
 ### Sailing mode
 
-`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. It is CLI-only; the UI, curriculum, reward configs and `exercise.py` cover the powered-boat modes. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. It is CLI-only; the UI, curriculum, reward configs and `exercise.py` cover the powered-boat modes. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
 
 ---
 

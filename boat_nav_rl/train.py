@@ -105,7 +105,7 @@ def main() -> None:
     if C.MODE == "sailing":
         sailing_train.train(
             budget_sec=C.TRAIN_BUDGET_SEC,
-            n_envs=args.n_envs or sailing_train.DEFAULT_N_ENVS,
+            n_envs=C.N_ENVS,
             device=C.DEVICE,
             resume=resume_run_id,
             notes=C.NOTES,

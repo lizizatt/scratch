@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ import torch
 import prepare as P
 import sailing as S
 import sailing_train
+import train
 from scripts import export_onnx
 
 HEADER = Path(__file__).resolve().parents[1] / "interface" / "boat_nav_rl_interface.h"
@@ -165,6 +167,13 @@ class TrainExportTests(unittest.TestCase):
         self.assertTrue(done.all())
         self.assertTrue(infos[0]["TimeLimit.truncated"])
         self.assertEqual(infos[0]["terminal_observation"].shape, (S.SAILING_OBS_DIM,))
+
+    def test_train_cli_honors_configured_n_envs(self) -> None:
+        with patch.object(sys, "argv", ["train.py", "--mode", "sailing"]), patch.multiple(
+            train.C, MODE=train.C.MODE, N_ENVS=64
+        ), patch.object(sailing_train, "train") as run:
+            train.main()
+        self.assertEqual(run.call_args.kwargs["n_envs"], 64)
 
     def test_onnx_export_matches_policy(self) -> None:
         try:
