@@ -21,12 +21,26 @@ Open pages **via the server** (not `file://`):
 
 | Page | URL | Purpose |
 |------|-----|---------|
+| Planner playground | http://127.0.0.1:8765/playground.html | Drive the planners in `models/` live |
 | Train dashboard | http://127.0.0.1:8765/train.html | Start/stop training, live eval charts |
 | Scenario overview | http://127.0.0.1:8765/scenarios.html | Thumbnail grid of all eval scenarios |
 | Episode replay | http://127.0.0.1:8765/ | Step through eval traces + COLREGS panel |
 | Exercise sandbox | http://127.0.0.1:8765/exercise.html | Interactive 3-boat playground |
 
 GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
+
+## Planner playground
+
+`playground.html` drives whichever trained planners are in `models/`; a planner without a checkpoint is greyed out. Only the sailing checkpoint is committed. To enable the others, copy a trained run's `model.zip` to:
+
+| Planner | Checkpoint |
+|---------|------------|
+| Nominal | `models/nominal/model.zip` |
+| Vessel classes | `models/vessels/model.zip` |
+| COLREGs | `models/colregs/model.zip` |
+| Sailing | `models/sailing/sailing_model.zip` |
+
+An optional `info.json` beside it (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session. Set `BOAT_NAV_HOST=0.0.0.0` to open it from another machine on a trusted network (the server has no authentication and can start training runs).
 
 ## HMS Jazzy helm policy
 
@@ -367,6 +381,8 @@ All routes return JSON. Training pages poll these endpoints.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/health` | Server + torch device info |
+| GET | `/api/play/planners` | Playground planners and their held-out results |
+| POST | `/api/play/new`, `/command`, `/step` | Playground session: create, edit the scene, advance |
 | GET | `/api/runs` | List recent runs |
 | GET | `/api/latest` | Latest completed run payload |
 | GET | `/api/runs/<id>` | Metrics + enriched eval traces |
