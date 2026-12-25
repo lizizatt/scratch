@@ -48,7 +48,9 @@ class TestVesselGeneralizationEval(unittest.TestCase):
             _result(0.8, 0.75),
         ]
 
-        report = run_vessel_generalization_eval(model, "avoid", mc_samples=2, mc_scenarios=12, workers=3)
+        report = run_vessel_generalization_eval(
+            model, "avoid", mc_samples=2, mc_scenarios=12, workers=3, current_enabled=False,
+        )
 
         self.assertEqual(list(report["per_class"]), list(P.VESSEL_CLASS_PLANTS))
         self.assertEqual(report["per_class"]["nominal_usv"], {
@@ -66,13 +68,14 @@ class TestVesselGeneralizationEval(unittest.TestCase):
             "directness_score": 0.8,
         })
         class_calls = [
-            mock.call(model, "avoid", eval_plant=P.plant_from_dict(params), collect_traces=False, workers=3)
+            mock.call(model, "avoid", eval_plant=P.plant_from_dict(params), current_enabled=False,
+                      collect_traces=False, workers=3)
             for params in P.VESSEL_CLASS_PLANTS.values()
         ]
         draws = [P.sample_plant_params(np.random.default_rng(9100 + i)) for i in range(2)]
         mc_calls = [
             mock.call(model, "avoid", max_scenarios=12, sample_seed=8100 + i,
-                      eval_plant=plant, collect_traces=False, workers=3)
+                      eval_plant=plant, current_enabled=False, collect_traces=False, workers=3)
             for i, plant in enumerate(draws)
         ]
         self.assertEqual(run_eval.call_args_list, class_calls + mc_calls)
@@ -146,3 +149,26 @@ class TestVesselGeneralizationEval(unittest.TestCase):
         self.assertEqual(report["monte_carlo"]["scenarios_per_sample"], 12)
         self.assertIn("cargo_ship", stdout.getvalue())
         self.assertIn("75.00%", stdout.getvalue())
+
+    @mock.patch("eval_runner.run_eval", return_value=_result())
+    @mock.patch.object(eval_vessel_generalization.PPO, "load")
+    def test_cli_infers_mode_and_current_with_no_explicit_mode(self, load, run_eval):
+        cases = [
+            (None, [], "navigate", None),
+            ({"mode": "avoid", "current_enabled": False}, [], "avoid", False),
+            ({"mode": "avoid", "current_enabled": True}, ["--mode", "all"], "all", True),
+        ]
+        for saved, options, mode, current_enabled in cases:
+            with self.subTest(saved=saved, options=options), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run"
+                run_dir.mkdir()
+                if saved is not None:
+                    (run_dir / "metrics.json").write_text(json.dumps(saved), encoding="utf-8")
+                args = ["eval_vessel_generalization.py", "run", "--mc-samples", "0", *options]
+                run_eval.reset_mock()
+                with mock.patch.object(P, "RUNS_DIR", Path(tmp)), mock.patch.object(sys, "argv", args):
+                    with redirect_stdout(io.StringIO()):
+                        eval_vessel_generalization.main()
+                self.assertEqual(run_eval.call_count, len(P.VESSEL_CLASS_PLANTS))
+                self.assertEqual(run_eval.call_args.args, (load.return_value, mode))
+                self.assertIs(run_eval.call_args.kwargs["current_enabled"], current_enabled)

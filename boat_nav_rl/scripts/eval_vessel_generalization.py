@@ -20,16 +20,20 @@ from eval_runner import run_vessel_generalization_eval
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", help="Run with model.zip")
-    parser.add_argument("--mode", choices=("navigate", "avoid", "all"), default=P.DEFAULT_MODE)
+    parser.add_argument("--mode", choices=("navigate", "avoid", "all"))
     parser.add_argument("--mc-samples", type=int, default=10)
     parser.add_argument("--mc-scenarios", type=int, default=40)
     parser.add_argument("--workers", type=int)
     args = parser.parse_args()
 
     run_dir = P.RUNS_DIR / args.run_id
+    metrics_path = run_dir / "metrics.json"
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.exists() else {}
+    mode = args.mode or metrics.get("mode", P.DEFAULT_MODE)
     model = PPO.load(str(run_dir / "model"), device="cpu")
     report = run_vessel_generalization_eval(
-        model, args.mode, mc_samples=args.mc_samples, mc_scenarios=args.mc_scenarios, workers=args.workers,
+        model, mode, mc_samples=args.mc_samples, mc_scenarios=args.mc_scenarios, workers=args.workers,
+        current_enabled=metrics.get("current_enabled"),
     )
     output = run_dir / "vessel_generalization.json"
     output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")

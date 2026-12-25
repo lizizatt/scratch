@@ -108,6 +108,7 @@ def run_vessel_generalization_eval(
     mc_samples: int = 10,
     mc_scenarios: int = 40,
     workers: Optional[int] = None,
+    current_enabled: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Score fixed vessel classes and seeded plant draws on held-out scenarios."""
     if mc_samples < 0:
@@ -118,7 +119,8 @@ def run_vessel_generalization_eval(
     per_class: Dict[str, Dict[str, Any]] = {}
     for name, params in P.VESSEL_CLASS_PLANTS.items():
         metrics = run_eval(
-            model, mode, eval_plant=P.plant_from_dict(params), collect_traces=False, workers=workers,
+            model, mode, eval_plant=P.plant_from_dict(params), current_enabled=current_enabled,
+            collect_traces=False, workers=workers,
         ).metrics
         per_class[name] = {
             "plant": dict(params),
@@ -146,7 +148,7 @@ def run_vessel_generalization_eval(
         plant = P.sample_plant_params(np.random.default_rng(9100 + i))
         metrics = run_eval(
             model, mode, max_scenarios=mc_scenarios, sample_seed=8100 + i, eval_plant=plant,
-            collect_traces=False, workers=workers,
+            current_enabled=current_enabled, collect_traces=False, workers=workers,
         ).metrics
         draws.append({
             "plant": plant.to_dict(),
