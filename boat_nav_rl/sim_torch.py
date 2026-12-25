@@ -1,8 +1,8 @@
 """GPU-batched boat navigation simulation (Torch).
 
 Vectorized plant, contacts, missions, observation packing, and rewards for
-navigate / avoid training without SubprocVecEnv. Feature-parity target is the
-CPU BoatNavEnv training path (see tests/test_sim_torch.py).
+navigate / avoid training without SubprocVecEnv. COLREGs turn shaping is
+specific to batched traffic training.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ PI = math.pi
 K_MAX = P.N_MAX_CONTACTS
 TRAIN_K_MAX = 4  # default cap on randomized training contacts
 E_MAX = 8  # max mission legs per episode (start event + pending)
+COLREGS_TURN_WEIGHT = 0.5
 
 # Mission trigger kinds (m_kind values). 0 = start/none.
 KIND_NONE = 0
@@ -716,13 +717,15 @@ class BatchedBoatSim:
     # Contact metrics and rewards
     # ------------------------------------------------------------------
 
-    def _contact_metrics(self) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns cpa_penalty, threat, collision, cpa_unsafe per env."""
+    def _contact_metrics(
+        self,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Returns CPA penalty, threat, collision, unsafe flag and COLREGs shaping per env."""
         cfg = self.reward_cfg
         active = self.c_active
         if not bool(active.any()):
             z = torch.zeros(self.n, device=self.device)
-            return z, z, torch.zeros(self.n, device=self.device, dtype=torch.bool), z
+            return z, z, torch.zeros(self.n, device=self.device, dtype=torch.bool), z, z
 
         own_vx, own_vy = self._own_ground_velocity()
         c_vx = self.c_sog * torch.sin(self.c_cog)
@@ -763,7 +766,28 @@ class BatchedBoatSim:
         )
         cpa_unsafe = hard.any(dim=1)
         collision_any = collision.any(dim=1)
-        return cpa_penalty, threat, collision_any, cpa_unsafe.float()
+
+        colregs_turn = torch.zeros_like(cpa_penalty)
+        if self.mode == "avoid":
+            heading = self.heading.unsqueeze(1)
+            bearing_rel = wrap_angle_torch(torch.atan2(rx, ry) - heading)
+            heading_gap = wrap_angle_torch(self.c_cog - heading).abs()
+            head_on = (bearing_rel.abs() < math.radians(25.0)) & (heading_gap > math.radians(155.0))
+            contact_aspect = wrap_angle_torch(self.c_cog - torch.atan2(-rx, -ry)).abs()
+            crossing_limit = math.radians(112.5)
+            starboard_crossing = (
+                (bearing_rel > 0.0) & (bearing_rel < crossing_limit) & (contact_aspect <= crossing_limit)
+            )
+            warning_range = safe * cfg.cpa_warning_mult
+            give_way = (
+                active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
+                & (cpa_m < warning_range) & (head_on | starboard_crossing)
+            )
+            severity = (1.0 - cpa_m / warning_range.clamp(min=1e-6)).clamp(0.0, 1.0)
+            max_severity = torch.where(give_way, severity, 0.0).max(dim=1).values
+            turn = (self.yaw_rate / self.max_yaw.clamp(min=1e-6)).clamp(-1.0, 1.0)
+            colregs_turn = COLREGS_TURN_WEIGHT * max_severity * turn
+        return cpa_penalty, threat, collision_any, cpa_unsafe.float(), colregs_turn
 
     def _compute_rewards(
         self,
@@ -774,6 +798,7 @@ class BatchedBoatSim:
         threat: torch.Tensor,
         collision: torch.Tensor,
         cpa_unsafe: torch.Tensor,
+        colregs_turn: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         cfg = self.reward_cfg
         n = self.n
@@ -882,7 +907,7 @@ class BatchedBoatSim:
         reward = reward + approach_r
 
         smooth = -cfg.w_smooth * torch.linalg.vector_norm(actions - self.prev_action, dim=1)
-        reward = reward + smooth - cpa_penalty
+        reward = reward + smooth - cpa_penalty + colregs_turn
         reward = torch.where(collision, reward - cfg.w_collision, reward)
         reward = torch.clamp(reward, -cfg.reward_clip, cfg.reward_clip)
         reward = torch.where(torch.isfinite(reward), reward, torch.zeros_like(reward))
@@ -1018,10 +1043,10 @@ class BatchedBoatSim:
         if bool(fired_sched.any()):
             curr_goal_range = self._goal_range()
         in_goal = curr_goal_range < P.GOAL_SUCCESS_RANGE_M
-        cpa_penalty, threat, collision, cpa_unsafe = self._contact_metrics()
+        cpa_penalty, threat, collision, cpa_unsafe, colregs_turn = self._contact_metrics()
 
         reward, ghs = self._compute_rewards(
-            actions, curr_goal_range, in_goal, cpa_penalty, threat, collision, cpa_unsafe
+            actions, curr_goal_range, in_goal, cpa_penalty, threat, collision, cpa_unsafe, colregs_turn
         )
         self.prev_goal_range = curr_goal_range
         self.prev_action = actions.clone()

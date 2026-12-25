@@ -7,6 +7,8 @@
 | 1 — Same, `approach_slow` = 0 | `20261225_101301` | 206 (69) | 0.8749 | 201/206 (97.57%) | 0% / 0% | 22.52 m | 5.405 m/s | 0.3588 | 0.6200 |
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
+| 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
+| 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
 
@@ -152,4 +154,91 @@ run_id=<run_id printed by training>
 
 Training also writes the evaluation above to `runs/<run_id>/sailing_metrics.json`.
 
-The [JSON ledger](metrics_ledger.json) holds the full per-category sailing metrics under `sailing` and reserves `colregs` for Stage 4 compliance scores.
+The [JSON ledger](metrics_ledger.json) holds the full per-category sailing metrics under `sailing`.
+
+## Stage 4 — COLREGs baseline
+
+`20261225_153545` is a fresh PPO `avoid` run on a Tesla T4: 512 batched CUDA environments, 9,882,624 steps, and 902.7 s before final evaluation (900 s training budget). It used the fixed nominal 3-DOF plant (3 s heading and 4 s speed time constants, 15°/s yaw cap), without plant jitter, current, or robust eval. Training sampled from 550 traffic seeds, used `approach_slow=0`, and applied up to ±0.5 reward per step for starboard/port turns while an approaching head-on or starboard-bow threat was active.
+
+The final checkpoint scored all 296 held-out traffic scenarios. Mean safety **S = 61.1676/100**, mean protocol **R = 43.4565/100**, and mean mission score **0.0655**. Just **6/296 (2.03%)** missions succeeded, all in the overtaking category; **23/296 (7.77%)** collided and **28/296 (9.46%)** ended CPA-unsafe (none recorded a CPA violation in the goal zone). Head-on encounters accounted for 3 collisions in 11 episodes and had a mean protocol score of 0.4245/100. This run establishes a baseline, but does **not** demonstrate strong compliance or low collision risk.
+
+| Traffic category | Episodes | Success | Collision | CPA unsafe at end | Mission score | Mean safety S | Mean protocol R |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| traffic/beam | 6 | 0 | 0 | 0 | 0.0755 | 54.46 | 54.46 |
+| traffic/close_quarters | 13 | 0 | 0 | 0 | 0.0058 | 59.45 | 53.57 |
+| traffic/crossing_port | 84 | 0 | 9 | 9 | 0.0213 | 70.38 | 36.60 |
+| traffic/crossing_stbd | 84 | 0 | 4 | 4 | 0.0212 | 74.68 | 65.12 |
+| traffic/head_on | 11 | 0 | 3 | 8 | 0.0000 | 0.42 | 0.42 |
+| traffic/high_conflict | 11 | 0 | 2 | 2 | 0.0204 | 60.45 | 31.43 |
+| traffic/multi_2 | 8 | 0 | 0 | 0 | 0.0392 | 67.79 | 55.77 |
+| traffic/multi_3 | 6 | 0 | 0 | 0 | 0.0174 | 60.63 | 52.60 |
+| traffic/overtaken | 28 | 0 | 5 | 5 | 0.1758 | 71.49 | 37.17 |
+| traffic/overtaking | 35 | 6 | 0 | 0 | 0.2517 | 6.94 | 4.07 |
+| traffic/stationary | 10 | 0 | 0 | 0 | 0.0919 | 100.00 | 100.00 |
+
+Protocol combines safety with rule-specific maneuvers and is zero for a collided contact. Overall and category scores average the episode means; each rule row averages the per-episode mean for that rule, so an episode with several contacts under the same rule is not counted multiple times in that rule's mean.
+
+| Rule | Episodes | Encounters | Mean protocol R |
+| --- | ---: | ---: | ---: |
+| R13/16 | 41 | 41 | 9.0432 |
+| R13/17 | 28 | 28 | 37.1736 |
+| R14 | 11 | 11 | 0.4245 |
+| R15/16 | 101 | 104 | 62.3862 |
+| R15/17 | 100 | 102 | 37.0656 |
+| R_cpa | 29 | 30 | 77.2959 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus the active-waypoint bearing on 9,340 observations sampled every 10 steps along all 296 held-out trajectories. Maximum absolute normalized action difference was `5.96e-07` (heading differences wrap at ±π). The graph takes `[batch, 92]` and outputs `[batch, 2]` (absolute heading/π and normalized speed), matching `interface/boat_nav_rl_interface.h` schema v7. This evaluation covered only single-leg traffic routes; Stage 2 covers distinct waypoint and destination inputs.
+
+To repeat from `boat_nav_rl/` (training is unseeded):
+
+```sh
+.venv/bin/python prepare.py
+PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 \
+  .venv/bin/python train.py --mode avoid --device cuda --n-envs 512 --budget 900 --reward-config experiments/stage1_nominal.json --notes stage4_colregs_baseline
+run_id=20261225_153545 # Replace with the ID printed by the new training run.
+.venv/bin/python scripts/export_onnx.py "$run_id"
+```
+
+## Stage 4 — COLREGs curriculum
+
+The 300 s `navigate` warm-start (`20261225_155401`) recorded 3,703,296 steps in 302.8 s and succeeded on all 20 sampled held-out navigation cases at a mean speed of 5.599 m/s (mission score 0.8609). The 600 s `avoid` phase (`20261225_155914`) resumed that checkpoint and added 6,409,216 steps in 602.8 s, for 10,112,512 steps across both phases. Both used a Tesla T4, 512 batched CUDA environments, and the same fixed nominal 3-DOF plant and reward configuration as the fresh baseline.
+
+On all 296 held-out traffic cases, the curriculum checkpoint reached **284/296 missions (95.95%)**, up from 6/296, and mean speed rose from 0.810 to 5.984 m/s. Collisions fell from 23 to **12/296 (4.05%)**; the same 12 episodes were CPA-unsafe at termination. Separately, 28/296 (9.46%) recorded an unsafe CPA while in the goal zone. Mean mission score rose from 0.0655 to **0.7626**. Mean safety **S = 32.0954/100** and protocol **R = 23.3317/100** fell from 61.1676 and 43.4565, respectively. The warm-start overcame the low-speed behavior in this run, but strong COLREGs compliance remains unmet, especially for crossing and when being overtaken. Head-on success rose from 0/11 to 11/11, with no head-on collisions in the curriculum run.
+
+| Traffic category | Episodes | Success | Collision | CPA unsafe at end | Mission score | Mean safety S | Mean protocol R |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| traffic/beam | 6 | 6 | 0 | 0 | 0.7888 | 100.00 | 100.00 |
+| traffic/close_quarters | 13 | 13 | 0 | 0 | 0.7798 | 38.34 | 34.67 |
+| traffic/crossing_port | 84 | 83 | 1 | 1 | 0.8203 | 20.34 | 10.58 |
+| traffic/crossing_stbd | 84 | 81 | 3 | 3 | 0.7278 | 23.98 | 14.28 |
+| traffic/head_on | 11 | 11 | 0 | 0 | 0.7323 | 87.58 | 45.54 |
+| traffic/high_conflict | 11 | 9 | 2 | 2 | 0.6632 | 6.91 | 3.70 |
+| traffic/multi_2 | 8 | 8 | 0 | 0 | 0.7614 | 74.30 | 57.58 |
+| traffic/multi_3 | 6 | 6 | 0 | 0 | 0.7695 | 65.19 | 55.45 |
+| traffic/overtaken | 28 | 24 | 4 | 4 | 0.7436 | 7.18 | 3.73 |
+| traffic/overtaking | 35 | 33 | 2 | 2 | 0.7448 | 43.54 | 39.96 |
+| traffic/stationary | 10 | 10 | 0 | 0 | 0.7891 | 92.93 | 92.93 |
+
+| Rule | Episodes | Encounters | Mean protocol R |
+| --- | ---: | ---: | ---: |
+| R13/16 | 41 | 41 | 46.9334 |
+| R13/17 | 28 | 28 | 3.7350 |
+| R14 | 11 | 11 | 45.5409 |
+| R15/16 | 101 | 104 | 15.9395 |
+| R15/17 | 100 | 102 | 11.9974 |
+| R_cpa | 29 | 30 | 84.5621 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus the active-waypoint bearing on 5,402 observations sampled every 10 steps across all 296 held-out trajectories. The maximum normalized action difference was `2.98e-07` (heading differences wrap at ±π). The ONNX graph remains compatible with the C header: schema v7, `[batch, 92]` observations and `[batch, 2]` actions.
+
+To repeat from `boat_nav_rl/`, replace the run IDs with the ones printed by the respective training commands:
+
+```sh
+.venv/bin/python prepare.py
+PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=20 EVAL_WORKERS=4 OMP_NUM_THREADS=1 \
+  .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 300 --reward-config experiments/stage1_nominal.json --notes stage4_nav_warmstart
+nav_run_id=20261225_155401
+PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 \
+  .venv/bin/python train.py --mode avoid --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --resume "$nav_run_id" --notes stage4_colregs_curriculum
+colregs_run_id=20261225_155914
+.venv/bin/python scripts/export_onnx.py "$colregs_run_id"
+```

@@ -11,8 +11,10 @@ sys.path.insert(0, str(ROOT))
 import prepare as P
 from colregs.config import ColregsConfig, SafetyCombineMode, load_config
 from colregs.entry import assign_rule_from_category, assign_rule_from_pose
+from colregs.frame_series import frame_score_series
 from colregs.geometry import Pose, pose_at, pose_from_track_at_cpa
-from colregs.evaluate import evaluate_trace
+from colregs.evaluate import evaluate_contact_encounter, evaluate_trace
+from colregs.live import live_status_for_step
 from colregs.safety import analyze_safety, safety_range_score
 
 
@@ -97,8 +99,133 @@ class TestColregsEntry(unittest.TestCase):
         rule = assign_rule_from_pose(Pose(alpha_deg=5.0, beta_deg=45.0), cfg)
         self.assertEqual(rule.rule_id, "R15/16")
 
+    def test_category_crossing_roles_and_geometry_fallback(self):
+        for kind, rule_id, role in (
+            ("crossing_port", "R15/17", "stand_on"),
+            ("crossing_stbd", "R15/16", "give_way"),
+        ):
+            with self.subTest(kind=kind):
+                rule = assign_rule_from_category(f"traffic/base_t_{kind}")
+                self.assertEqual((rule.rule_id, rule.own_role), (rule_id, role))
+        for kind in ("multi_2", "high_conflict", "close_quarters"):
+            with self.subTest(kind=kind):
+                self.assertIsNone(assign_rule_from_category(f"traffic/base_t_{kind}"))
+
 
 class TestColregsEvaluateTrace(unittest.TestCase):
+    @staticmethod
+    def _step(t, *contacts, heading_deg=0.0, speed=4.0):
+        return {
+            "t": t,
+            "own": {"x": 0.0, "y": 0.0, "heading": math.radians(heading_deg), "speed": speed},
+            "contacts": [
+                {"x": x, "y": y, "cog": math.radians(cog), "sog": sog}
+                for x, y, cog, sog in contacts
+            ],
+        }
+
+    def _evaluate(self, category, *steps):
+        cfg = ColregsConfig(safety_combine_mode=SafetyCombineMode.RANGE_ONLY)
+        return evaluate_contact_encounter(steps, 0, cfg, scenario_category=f"traffic/base_t_{category}")
+
+    def test_head_on_scores_port_to_port_above_starboard_to_starboard(self):
+        initial = self._step(0, (0, 400, 180, 4))
+        starboard_turn = self._step(1, (-200, 0, 180, 4), heading_deg=25)
+        port_turn = self._step(1, (200, 0, 180, 4), heading_deg=-25)
+        good = self._evaluate("head_on", initial, starboard_turn)
+        bad = self._evaluate("head_on", initial, port_turn)
+        self.assertEqual(good.t_cpa_step, 1)
+        self.assertEqual(good.r_cpa_m, 200.0)
+        self.assertEqual(good.safety_S, bad.safety_S)
+        self.assertAlmostEqual(good.breakdown["starboard_turn_deg"], 25.0)
+        self.assertEqual(good.breakdown["maneuver_score"], 1.0)
+        self.assertEqual(bad.breakdown["maneuver_score"], 0.2)
+        self.assertGreater(good.protocol_R, bad.protocol_R)
+
+    def test_replay_uses_trace_maneuver_score_not_instantaneous_safety(self):
+        initial = self._step(0, (0, 400, 180, 4))
+        port_turn = self._step(1, (200, 0, 180, 4), heading_deg=-25)
+        cfg = ColregsConfig(safety_combine_mode=SafetyCombineMode.RANGE_ONLY)
+        series = frame_score_series([initial, port_turn], scenario_category="traffic/base_t_head_on", cfg=cfg)
+        result = self._evaluate("head_on", initial, port_turn)
+        self.assertEqual(series[-1]["encounters"], [result.to_dict()])
+        self.assertLess(series[-1]["mean_protocol_R"], series[-1]["mean_safety_S"])
+        self.assertIsNone(live_status_for_step(port_turn, cfg)["mean_live_protocol_R"])
+
+    def test_crossing_give_way_scores_pass_astern_above_cutting_bow(self):
+        initial = self._step(0, (400, 400, -90, 4))
+        astern = self._step(1, (-200, 0, -90, 4))
+        bow = self._step(1, (200, 0, -90, 4), heading_deg=-30)
+        starboard = self._step(1, (56, 192, -90, 4), heading_deg=30)
+        slowed = self._step(1, (56, 192, -90, 4), speed=2)
+        good = self._evaluate("crossing_stbd", initial, astern)
+        bad = self._evaluate("crossing_stbd", initial, bow)
+        self.assertEqual(good.safety_S, bad.safety_S)
+        self.assertEqual(good.breakdown["pass_astern"], 1.0)
+        self.assertEqual(bad.breakdown["bow_crossing"], 1.0)
+        self.assertEqual(bad.breakdown["maneuver_score"], 0.2)
+        self.assertGreater(good.protocol_R, bad.protocol_R)
+        self.assertEqual(self._evaluate("crossing_stbd", initial, starboard).protocol_R, good.protocol_R)
+        self.assertGreater(self._evaluate("crossing_stbd", initial, slowed).protocol_R, bad.protocol_R)
+
+    def test_crossing_give_way_starboard_turn_does_not_excuse_cutting_bow(self):
+        initial = self._step(0, (400, 400, -90, 4))
+        bow = self._step(1, (200, 0, -90, 4), heading_deg=30)
+        result = self._evaluate("crossing_stbd", initial, bow)
+        self.assertLessEqual(abs(result.pose_cpa.alpha_deg), 60.0)
+        self.assertAlmostEqual(result.breakdown["starboard_turn_deg"], 30.0)
+        self.assertEqual(result.breakdown["bow_crossing"], 1.0)
+        self.assertEqual(result.breakdown["maneuver_score"], 0.2)
+
+    def test_stand_on_scores_hold_above_unnecessary_turn_or_speed_change(self):
+        initial = self._step(0, (-400, 400, 90, 4))
+        hold = self._step(1, (-200, 0, 90, 4))
+        turn = self._step(1, (-200, 0, 90, 4), heading_deg=35)
+        speed_change = self._step(1, (-200, 0, 90, 4), speed=3)
+        after_cpa = self._step(2, (300, 0, 90, 4), heading_deg=55)
+        for category in ("crossing_port", "overtaken"):
+            with self.subTest(category=category):
+                good = self._evaluate(category, initial, hold, after_cpa)
+                self.assertEqual(good.t_cpa_step, 1)
+                self.assertEqual(good.protocol_R, good.safety_S)
+                self.assertGreater(good.protocol_R, self._evaluate(category, initial, turn).protocol_R)
+                self.assertGreater(good.protocol_R, self._evaluate(category, initial, speed_change).protocol_R)
+
+    def test_stand_on_evasive_turn_excused_in_extremis(self):
+        initial = self._step(0, (-400, 400, 90, 4))
+        evasive = self._step(1, (-35, 0, 90, 4), heading_deg=35)
+        result = self._evaluate("crossing_port", initial, evasive)
+        self.assertFalse(result.collision)
+        self.assertEqual(result.breakdown["in_extremis"], 1.0)
+        self.assertEqual(result.breakdown["maneuver_score"], 1.0)
+        self.assertEqual(result.protocol_R, result.safety_S)
+
+    def test_complex_categories_assign_each_contact_from_detection_pose(self):
+        step = self._step(0, (400, 400, -90, 4), (-400, 400, 90, 4), (0, 400, 180, 4))
+        for category in ("multi_3", "high_conflict", "close_quarters", "unclassified"):
+            with self.subTest(category=category):
+                results = evaluate_trace([step], scenario_category=f"traffic/base_t_{category}")
+                self.assertEqual([e.rule.rule_id for e in results], ["R15/16", "R15/17", "R14"])
+
+    def test_overtaking_needs_clearance_and_general_uses_safety(self):
+        clear = self._step(0, (0, 250, 0, 2))
+        near = self._step(0, (0, 45, 0, 2))
+        good = self._evaluate("overtaking", clear)
+        bad = self._evaluate("overtaking", near)
+        general = self._evaluate("stationary", near)
+        self.assertEqual(good.breakdown["maneuver_score"], 1.0)
+        self.assertAlmostEqual(bad.breakdown["maneuver_score"], bad.safety_S / 50.0)
+        self.assertEqual(general.protocol_R, general.safety_S)
+
+    def test_collision_zeroes_scores_and_no_contact_has_no_result(self):
+        collision = self._step(0, (0, 10, 180, 4))
+        result = self._evaluate("head_on", collision)
+        self.assertTrue(result.collision)
+        self.assertEqual(result.protocol_R, 0.0)
+        self.assertEqual(result.breakdown["maneuver_score"], 0.0)
+        self.assertIsNone(self._evaluate("head_on", self._step(0)))
+        self.assertEqual(evaluate_trace([]), [])
+
     def test_evaluate_trace_on_synthetic_episode(self):
         contact = P.ContactState(
             x_m=400.0,
