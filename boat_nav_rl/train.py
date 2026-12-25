@@ -26,6 +26,7 @@ from vecenv_util import (
 )
 
 import prepare as P
+import sailing_train
 from checkpoint_util import copy_best_to_final, load_best_metrics, resolve_resume_checkpoint
 from device_util import configure_training_backend, resolve_device, torch_device_info
 from callbacks import CurriculumCheckpointCallback, LiveMetricsCallback, PeriodicSnapshotCallback, TimeBudgetCallback
@@ -100,6 +101,16 @@ from train_config import (  # noqa: E402, F401
 def main() -> None:
     args = parse_args()
     resume_run_id = apply_args(args)
+
+    if C.MODE == "sailing":
+        sailing_train.train(
+            budget_sec=C.TRAIN_BUDGET_SEC,
+            n_envs=args.n_envs or sailing_train.DEFAULT_N_ENVS,
+            device=C.DEVICE,
+            resume=resume_run_id,
+            notes=C.NOTES,
+        )
+        return
 
     if not P.EVAL_SEEDS_PATH.exists() or not P.TRAIN_SEEDS_PATH.exists():
         P.write_scenario_splits()

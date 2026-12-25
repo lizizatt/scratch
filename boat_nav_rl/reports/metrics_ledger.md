@@ -6,6 +6,7 @@
 | 1 — Goal-relative + multi-leg | `20261225_094448` | 206 (69) | 0.7353 | 120/206 (58.25%) | 0% / 0% | 54.39 m | 4.516 m/s | 0.4595 | 0.2912 |
 | 1 — Same, `approach_slow` = 0 | `20261225_101301` | 206 (69) | 0.8749 | 201/206 (97.57%) | 0% / 0% | 22.52 m | 5.405 m/s | 0.3588 | 0.6200 |
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
+| 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
 
@@ -112,4 +113,43 @@ print(f"ONNX Runtime {ort.__version__}: {len(scenarios) * len(P.VESSEL_CLASS_PLA
 PY
 ```
 
-The [JSON ledger](metrics_ledger.json) reserves `sailing` for Stage 3 VMG and upwind metrics and `colregs` for Stage 4 compliance scores.
+## Sailing
+
+`20261225_125036_sailing` is a fresh PPO run of the sailing mode on a Tesla T4: 2048 batched CUDA environments, 18,483,200 steps in 601.5 s (torch 2.16.0+cu132), training seed 0. It uses its own observation layout (sailing schema v1, 19 floats) and action (heading offset from the waypoint bearing, sail trim). The powered-boat schema v7 and its results above are unaffected.
+
+The boat follows a polar table (true wind 4–12 m/s, no boat speed inside ±40° of the wind), loses way gradually in the no-go zone, loses 15% of its speed on a gybe, and drifts with a current of up to 0.5 m/s in training. There is no leeway, traffic, gusting or wind shift, and the polar is a generic placeholder rather than a measured hull.
+
+The held-out set has 155 fixed cases: single legs of 300 and 600 m at several angles to the wind and 4, 6, 8, 10 and 12 m/s, plus 15 windward-leeward courses. Success means coming within 50 m of the final mark within 900 s.
+
+| Point of sail | Cases | Success | Course VMG (m/s) | VMG efficiency | Upwind VMG (m/s) / efficiency | Downwind VMG (m/s) / efficiency | Tacks / gybes per episode |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Upwind (mark 0–30° off the wind) | 50 | 100.0% | 2.03 | 0.939 | 1.88 / 0.937 | — | 2.12 / 0.04 |
+| Close reach (60°) | 20 | 100.0% | 3.20 | 0.950 | — | — | 0.30 / 0.05 |
+| Beam reach (90°) | 20 | 100.0% | 3.51 | 0.914 | — | — | 0.35 / 0.30 |
+| Broad reach (135°) | 20 | 100.0% | 3.50 | 0.935 | — | — | 0.15 / 0.30 |
+| Downwind (165–180°) | 30 | 100.0% | 2.84 | 0.948 | — | 2.79 / 0.953 | 0.03 / 1.47 |
+| Windward-leeward (2 legs) | 15 | 100.0% | 2.33 | 0.983 | 1.88 / 0.937 | 2.75 / 0.941 | 2.40 / 1.53 |
+| All | 155 | 100.0% | 2.75 | 0.943 | 1.89 / 0.937 | 2.73 / 0.956 | 1.03 / 0.53 |
+
+*Course VMG* is course length divided by elapsed time. *VMG efficiency* is the polar-optimal time (instant tacks, no current) divided by the achieved time, 0 on failure. *Upwind / downwind VMG* is through-water speed made good toward or away from the wind while the mark is within 40° of dead upwind or 20° of dead downwind; efficiency compares it with the polar's best. Boat momentum can push a short sample slightly above 1.
+
+| Controller | Success (all / upwind) | VMG efficiency (all / upwind) | Downwind-case VMG efficiency | Windward-leeward VMG efficiency |
+|---|---:|---:|---:|---:|
+| PPO | 100.0% / 100.0% | 0.943 / 0.939 | 0.948 | 0.983 |
+| PPO, 0.4 m/s current | 100.0% / 100.0% | 0.940 / 0.947 | 0.938 | 0.970 |
+| Scripted layline | 100.0% / 100.0% | 0.926 / 0.912 | 0.925 | 0.950 |
+| Point at mark | 58.1% / 0.0% | 0.537 / 0.000 | 0.910 | 0.000 |
+
+Both scripted controllers sail at full trim. The layline baseline (45° upwind, 150° downwind) also completes every case, so the learned policy's margin over hand-written rules is small.
+
+ONNX Runtime 1.32.0 matched the PPO policy on 27,900 observations sampled every 10 s along the held-out trajectories, with and without current (maximum difference `1.43e-06`). The exported graph outputs absolute `heading/π` and a speed setpoint (trim × polar speed at that heading). Sailing checkpoints are saved as `sailing_model.zip` so the powered-boat UI does not load them.
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600 --notes stage3-sailing-t4
+run_id=<run_id printed by training>
+.venv/bin/python -m scripts.export_onnx "$run_id"
+```
+
+Training also writes the evaluation above to `runs/<run_id>/sailing_metrics.json`.
+
+The [JSON ledger](metrics_ledger.json) holds the full per-category sailing metrics under `sailing` and reserves `colregs` for Stage 4 compliance scores.

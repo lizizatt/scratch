@@ -6,6 +6,8 @@
  * Version bumps require BNRL_SCHEMA_VERSION increment and ONNX re-export.
  * v6: appends the final destination and its validity flag after the active waypoint.
  * v7: appends three log-ratio plant features at indices 89..91.
+ * Sailing mode has its own layout (BNRL_SAILING_*, matches sailing.pack_sailing_obs)
+ * and leaves the powered-boat schema unchanged.
  */
 #ifndef BOAT_NAV_RL_INTERFACE_H
 #define BOAT_NAV_RL_INTERFACE_H
@@ -136,6 +138,58 @@ int bnrl_action_from_flat(
     bnrl_vessel_state_t* state,
     const float in[2],
     bnrl_action_t* action_out
+);
+
+/*
+ * Sailing mode (sailing schema v1). Angles: 0 = north, +CW; wind direction is where
+ * the wind blows FROM. TWA = heading - wind_from, positive = starboard of the wind.
+ * The policy assumes a waypoint; repeat it as the destination on the final leg.
+ *
+ * Flat obs:
+ *   [0..1]   sin, cos of true wind angle (heading relative to wind_from)
+ *   [2..3]   sin, cos of apparent wind angle off the bow
+ *   [4]      apparent wind speed / WIND_SCALE (16 m/s)
+ *   [5]      true wind speed / WIND_SCALE
+ *   [6]      boat speed through water / V_MAX
+ *   [7]      yaw rate / (15 degrees/s in rad/s)
+ *   [8..9]   sin, cos of (waypoint bearing - wind_from)
+ *   [10]     min(waypoint range / RANGE_SCALE, 1)
+ *   [11]     min(waypoint range / 200 m, 1)
+ *   [12..13] sin, cos of (destination bearing - wind_from)
+ *   [14]     min(destination range / RANGE_SCALE, 1)
+ *   [15..16] water current toward wind_from, and 90 degrees CW of it, / CURRENT_MAX
+ *   [17..18] sin, cos of wind_from (used only to form the absolute heading)
+ *
+ * ONNX action[0] = desired heading / pi (absolute). action[1] = desired speed mapped
+ * from [v_min, v_max] to [-1, 1]; it is sail trim times the training polar speed at
+ * the desired heading, so it is zero-speed inside the no-go zone (|TWA| < 40 degrees).
+ * bnrl_action_from_flat applies to both modes' ONNX outputs.
+ */
+#define BNRL_SAILING_SCHEMA_VERSION 1
+#define BNRL_SAILING_OBS_WAYPOINT_OFFSET 8
+#define BNRL_SAILING_OBS_DEST_OFFSET 12
+#define BNRL_SAILING_OBS_WIND_FROM_OFFSET 17
+#define BNRL_SAILING_OBS_FLAT_LEN 19
+#define BNRL_SAILING_NO_GO_DEG 40
+
+typedef struct {
+    double timestamp_s;
+    double heading_rad;
+    double speed_mps;             /* through water */
+    double yaw_rate_rps;
+    double true_wind_from_rad;
+    double true_wind_speed_mps;
+    double waypoint_bearing_rad;  /* absolute */
+    double waypoint_range_m;
+    double dest_bearing_rad;      /* absolute */
+    double dest_range_m;
+    double current_speed_mps;
+    double current_toward_rad;
+} bnrl_sailing_observation_t;
+
+int bnrl_sailing_observation_to_flat(
+    const bnrl_sailing_observation_t* obs,
+    float out[BNRL_SAILING_OBS_FLAT_LEN]
 );
 
 #ifdef __cplusplus

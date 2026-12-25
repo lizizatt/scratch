@@ -18,6 +18,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import prepare as P
+import sailing as S
+from sailing_train import CHECKPOINT_NAME
 
 RUNS_DIR = ROOT / "runs"
 
@@ -41,20 +43,38 @@ class _OnnxPolicy(torch.nn.Module):
         return torch.stack([heading, action[:, 1]], dim=1)
 
 
+class _SailingOnnxPolicy(torch.nn.Module):
+    """Sailing actions -> absolute heading / pi and speed setpoint in [-1, 1]."""
+
+    def __init__(self, policy: torch.nn.Module) -> None:
+        super().__init__()
+        self.policy = policy
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        action = self.policy.get_distribution(obs).mode().clamp(-1.0, 1.0)
+        heading, speed, _ = S.action_to_setpoints(obs, action)
+        speed_action = 2.0 * (speed - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1.0
+        return torch.stack([heading / math.pi, speed_action], dim=1)
+
+
 def export_onnx(run_id: str, output_path: Path) -> Path:
     ckpt = RUNS_DIR / run_id / "model"
+    if (RUNS_DIR / run_id / f"{CHECKPOINT_NAME}.zip").exists():
+        ckpt = RUNS_DIR / run_id / CHECKPOINT_NAME
     if not (ckpt.with_suffix(".zip").exists() or ckpt.exists()):
         raise FileNotFoundError(f"No checkpoint for run {run_id}")
 
     model = PPO.load(str(ckpt), device="cpu")
-    if model.observation_space.shape != (P.OBS_DIM,):
+    sailing = model.observation_space.shape == (S.SAILING_OBS_DIM,)
+    if not sailing and model.observation_space.shape != (P.OBS_DIM,):
         raise ValueError(
             f"Checkpoint observation shape {model.observation_space.shape} does not match "
             f"schema v{P.OBS_SCHEMA_VERSION} ({P.OBS_DIM},)"
         )
-    onnxable = _OnnxPolicy(model.policy)
+    onnxable = (_SailingOnnxPolicy if sailing else _OnnxPolicy)(model.policy)
     onnxable.eval()
-    dummy = torch.zeros(1, P.OBS_DIM, dtype=torch.float32)
+    obs_dim = S.SAILING_OBS_DIM if sailing else P.OBS_DIM
+    dummy = torch.zeros(1, obs_dim, dtype=torch.float32)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     export_options = {}
@@ -73,8 +93,8 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
 
     meta_path = output_path.with_suffix(".metadata.json")
     meta = {
-        "obs_schema_version": P.OBS_SCHEMA_VERSION,
-        "obs_dim": P.OBS_DIM,
+        "obs_schema_version": S.SAILING_SCHEMA_VERSION if sailing else P.OBS_SCHEMA_VERSION,
+        "obs_dim": obs_dim,
         "action_dim": 2,
         "action_space": "box[-1,1] -> absolute heading/pi (0 = north, +CW), speed v_min..v_max",
         "v_min_mps": P.V_MIN_MPS,
@@ -82,7 +102,9 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         "run_id": run_id,
     }
     metrics_path = RUNS_DIR / run_id / "metrics.json"
-    if metrics_path.exists():
+    if sailing:
+        meta["training_mode"] = "sailing"
+    elif metrics_path.exists():
         meta["training_mode"] = json.loads(metrics_path.read_text(encoding="utf-8")).get("mode")
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return output_path
