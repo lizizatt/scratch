@@ -1224,9 +1224,9 @@
         "verified": true,
         "obs_dim": 26,
         "action_dim": 2,
-        "max_abs_diff_vs_ppo": 8.940696716308594e-7,
-        "max_abs_heading_diff_normalized": 4.76837158203125e-7,
-        "max_abs_speed_diff_normalized": 8.940696716308594e-7,
+        "max_abs_diff_vs_ppo": 8.940696716308594e-07,
+        "max_abs_heading_diff_normalized": 4.76837158203125e-07,
+        "max_abs_speed_diff_normalized": 8.940696716308594e-07,
         "onnxruntime_version": "1.32.0",
         "observations_checked": 16131,
         "observations_by_condition": {
@@ -1814,11 +1814,11 @@
         "verified": true,
         "obs_dim": 19,
         "action_dim": 3,
-        "max_abs_diff_vs_ppo": 0.0000010132789611816406,
+        "max_abs_diff_vs_ppo": 1.0132789611816406e-06,
         "max_abs_diff_per_action": {
-          "heading_over_pi": 4.76837158203125e-7,
-          "speed_action": 0.0000010132789611816406,
-          "motor_throttle": 1.1920928955078125e-7
+          "heading_over_pi": 4.76837158203125e-07,
+          "speed_action": 1.0132789611816406e-06,
+          "motor_throttle": 1.1920928955078125e-07
         },
         "onnxruntime_version": "1.32.0",
         "observations_checked": 4942,
@@ -3758,6 +3758,139 @@
         "resume": "OMP_NUM_THREADS=1 .venv/bin/python scripts/train_slow_vessels.py --refine --checkpoint \"runs/$pilot_run_id/step-3276800/model.zip\"",
         "eval": "OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$selected_run_id\" --workers 4",
         "export_onnx": "OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$selected_run_id\""
+      }
+    },
+    {
+      "stage": "stage4_colregs_heading_commitment",
+      "run_id": "colregs_commit_20261226_203748/step-983040",
+      "timestamp_utc": "2026-12-26T20:59:16.455512+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "avoid",
+        "stage": "commit",
+        "seed": 28,
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "wall_time_sec": 90.2,
+        "total_timesteps": 983040,
+        "cumulative_timesteps": 7078400,
+        "parent_run_id": "20261226_004640",
+        "current_enabled": false,
+        "learning_rate_start": 0.00015,
+        "learning_rate_end": 3e-05,
+        "init_log_std": -1.2,
+        "ent_coef": 0.002,
+        "reward_overrides": {
+          "approach_slow": 0.0,
+          "cpa": 48.0,
+          "cpa_soft": 15.0,
+          "collision": 160.0
+        },
+        "colregs_shaping": {
+          "heading_commit_weight": 0.8,
+          "turn_reversal_weight": 0.4,
+          "head_on_starboard_weight": 1.5,
+          "meander_scale": 2.5,
+          "give_way_range_mult": 5.0,
+          "overtaking_commit": true,
+          "cross_track_relief": true
+        }
+      },
+      "metrics": {
+        "mission_score": 0.7438,
+        "nav_score_strict": 0.4241,
+        "avoid_score_strict": 0.4183,
+        "success_rate": 0.9155,
+        "successful_episodes": 271,
+        "collision_rate": 0.0135,
+        "collisions": 4,
+        "cpa_unsafe_rate": 0.0135,
+        "cpa_violation_in_goal_rate": 0.0845,
+        "mean_final_range_m": 37.44,
+        "median_final_range_m": 36.76,
+        "mean_speed_mps": 8.782,
+        "energy_score": 0.4632,
+        "directness_score": 0.3632,
+        "eval_scenarios": 296,
+        "mean_goal_zone_speed_mps": 2.007,
+        "pct_goal_zone_at_min_speed": 0.5754,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 2.926e-07,
+        "max_abs_speed_diff_norm": 8.345e-07,
+        "max_abs_diff_vs_ppo": 8.345e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 3952,
+        "unique_scenarios_checked": 296,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "57aa79d80756d3f0215446e72109af7e8799c51b7c077410cb5ecad3c0d4bde9"
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": {
+        "mean_safety_S": 29.1,
+        "mean_protocol_R": 22.8928,
+        "colregs_give_way_encounters": 156,
+        "colregs_unclear_turn_rate": 0.4359,
+        "colregs_no_clear_turn_rate": 0.0385,
+        "colregs_wide_meander_rate": 0.4038,
+        "colregs_clear_turn_rate": 0.5641,
+        "by_rule": {
+          "R_cpa": 83.8531,
+          "R15/16": 8.9254,
+          "R15/17": 9.0396,
+          "R14": 41.3173,
+          "R13/16": 70.4168,
+          "R13/17": 4.4254
+        },
+        "episodes_scored": 296
+      },
+      "failed_attempts": [
+        {
+          "run_id": "colregs_refine_20261226_205207/step-327680",
+          "description": "Refine checkpoint with lower unclear rate (39.10%) but higher collisions (7/296)",
+          "successful_episodes": 273,
+          "collisions": 7,
+          "eval_scenarios": 296,
+          "colregs_unclear_turn_rate": 0.391
+        },
+        {
+          "run_id": "colregs_refine_20261226_205505/step-655360",
+          "description": "Low-LR refine checkpoint matching 4/296 collisions with slightly higher unclear rate (48.08%)",
+          "successful_episodes": 268,
+          "collisions": 4,
+          "eval_scenarios": 296,
+          "colregs_unclear_turn_rate": 0.4808
+        }
+      ],
+      "reproduction": {
+        "prepare": ".venv/bin/python prepare.py",
+        "train": "git show 4c9489e4158e8526a25f45a48e1b04073de7090f:boat_nav_rl/models/colregs/model.zip > runs/colregs_v8_baseline.zip && OMP_NUM_THREADS=1 .venv/bin/python scripts/train_colregs_clear_turn.py --stage commit --checkpoint runs/colregs_v8_baseline.zip --seed 28",
+        "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_run.py \"$run_id/step-983040\" --mode avoid",
+        "export_onnx": "OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$run_id/step-983040\""
       }
     }
   ]

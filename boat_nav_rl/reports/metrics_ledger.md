@@ -15,6 +15,7 @@
 | 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
 | 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
 | 2 — Slow-hull recovery, 30 kn (nominal USV) | `slow_vessels_20261226_153833` | 206 (69) | 0.8268 | 201/206 (97.57%) | 0.00% / 0.00% | 28.42 m | 7.991 m/s | 0.5291 | 0.4094 |
+| 4 — COLREGs heading-commitment, 30 kn | `colregs_commit_20261226_203748/step-983040` | 296 (0) | 0.7438 | 271/296 (91.55%) | 1.35% / 1.35% | 37.44 m | 8.782 m/s | 0.4632 | 0.3632 |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
 
@@ -401,6 +402,10 @@ All rows use the same 296 scenarios and 156 give-way/head-on encounters. Safety 
 | Longer experimental shaping `20261226_200328` | 280/296 (94.59%) | 10/296 (3.38%) | 80.77% | 11.54% | 75.64% | 19.23% | 28.6807 | 21.6949 | 0.7846 |
 | Higher safety weights `20261226_200846` (stopped at 147 s) | 270/296 (91.22%) | 5/296 (1.69%) | 73.72% | 3.85% | 73.08% | 26.28% | 30.9643 | 23.5852 | 0.7483 |
 | Intermediate safety weights `20261226_201210` | 274/296 (92.57%) | 6/296 (2.03%) | 89.10% | 8.97% | 87.18% | 10.90% | 30.2132 | 23.2376 | 0.7710 |
+| Heading-commitment `colregs_commit_20261226_203748/step-983040` **(promoted)** | 271/296 (91.55%) | 4/296 (1.35%) | 43.59% | 3.85% | 40.38% | 56.41% | 29.1000 | 22.8928 | 0.7438 |
+| Refine runner-up `colregs_refine_20261226_205207/step-327680` | 273/296 (92.23%) | 7/296 (2.36%) | 39.10% | 5.13% | 35.90% | 60.90% | 28.0600 | 22.2700 | — |
+
+Promoted `colregs_commit_20261226_203748/step-983040` to `models/colregs/model.zip`. Warm-starting from `20261226_004640` with `scripts/train_colregs_clear_turn.py --stage commit --seed 28` (Tesla T4, 512 CUDA envs, 983,040 steps in 90.2 s, heading-commitment hold reward + turn-reversal penalty + head-on starboard bias + overtaking commitment + scaled meander penalty + cross-track relief, `init_log_std=-1.2`, `ent_coef=0.002`, `w_cpa=48`, `w_collision=160`) cut collisions from 7/296 (2.36%) to **4/296 (1.35%)**, cut unclear turns by 28.20 pp (71.79% -> **43.59%**), cut wide meanders by 28.21 pp (68.59% -> **40.38%**), and cut below-5° turns from 16.03% to **3.85%** (doubling clear turns from 28.21% to **56.41%**). ONNX Runtime 1.32.0 verified schema v8 (`[batch, 92]` -> `[batch, 2]`) against deterministic PPO across 3,952 observations sampled every 10 steps over all 296 held-out scenarios (max circular heading diff `2.926e-07`, max speed diff `8.345e-07`, SHA-256 `57aa79d80756d3f0215446e72109af7e8799c51b7c077410cb5ecad3c0d4bde9`).
 
 The short trial lowered unclear turns by 17.94 percentage points but added three collisions and reduced both safety and protocol scores. The final safety-weighted checkpoints cut collisions but increased unclear turns. No tested checkpoint met both objectives at approximately 90% or better goal completion, so the checked-in model and its metadata remain unchanged. The short trial's ONNX export matched deterministic PPO with a maximum normalized difference of `8.34e-07` across 3,562 observations from all 296 scenarios (schema v8, 92 inputs, 2 outputs).
 
