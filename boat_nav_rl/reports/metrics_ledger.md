@@ -9,6 +9,8 @@
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
+| 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
+| 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
 
@@ -242,3 +244,25 @@ PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURR
 colregs_run_id=20261225_155914
 .venv/bin/python scripts/export_onnx.py "$colregs_run_id"
 ```
+
+## 30-knot speed envelope (schema v8)
+
+The powered-boat speed limit is 30 knots (15.43 m/s), up from 8 m/s. Up to 8 m/s the yaw-rate cap is the plant's `max_yaw_rate`, as before. Above 8 m/s it is `max_yaw_rate * 8 / speed`, which holds lateral acceleration constant, so turning radius grows with speed squared. Schema v8 keeps 92 floats but rescales the speed and relative-velocity features and `action[1]`, so v7 checkpoints must be retrained. The stage 1 and 4 rows above dated 20261225 were measured at the 8 m/s limit. Sailing keeps its own 8 m/s scale and was not retrained.
+
+Both 30 kn runs used a Tesla T4 with 512 batched environments (torch 2.16.0+cu132), with the same reward weights and time budgets as the 8 m/s runs. Contact speeds, scenarios and world bounds are unchanged.
+
+Stage 4 (`20261226_004640`): 274/296 successes, 2.36% collisions (v7: 284/296, 4.05%), mission 0.7543 (v7: 0.7626), mean speed 8.971 m/s (v7: 5.984), COLREGs S 30.39 / R 23.32 (v7: 32.10 / 23.33). Collisions are tested at step ends; a swept check between steps over the same 296 episodes found no additional ones.
+
+Stage 2 (`20261226_010704`) per vessel class. The slow-turning classes lost many missions:
+
+| Class | Max yaw rate (deg/s) | Radius at 8 m/s | Radius at 30 kn | v7 successes | v8 successes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cargo_ship | 3.5 | 131 m | 487 m | 104/206 | 63/206 |
+| freighter | 6.0 | 76 m | 284 m | 183/206 | 109/206 |
+| nominal_usv | 15.0 | 31 m | 114 m | 202/206 | 199/206 |
+| patrol_craft | 22.0 | 21 m | 78 m | 202/206 | 200/206 |
+| jetski | 45.0 | 10 m | 38 m | 200/206 | 199/206 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus the active-waypoint bearing on 3,863 stage 4 and 2,746 stage 2 observations, sampled every 10 steps over the held-out trajectories (maximum normalized difference `1.31e-06`).
+
+Artifacts: [stage 4 model.zip](https://app.devin.ai/attachments/cdc14925-6761-4f33-8fae-75bd9743c763/colregs_30kn_20261226_004640_model.zip), [stage 4 policy.onnx](https://app.devin.ai/attachments/acee62f4-3618-4d49-8dc4-0210fdf1f5f9/colregs_30kn_policy.onnx), [stage 2 model.zip](https://app.devin.ai/attachments/cdf9f1f7-e82c-49cd-9006-bab2fd1292d7/vessel_30kn_20261226_010704_model.zip), [stage 2 policy.onnx](https://app.devin.ai/attachments/ea0c6989-4aa1-4300-9d01-d1e10ae67912/vessel_30kn_policy.onnx). Reproduction commands are in `metrics_ledger.json`.

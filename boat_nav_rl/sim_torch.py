@@ -605,6 +605,11 @@ class BatchedBoatSim:
         self.cmd_heading = wrap_angle_torch(goal_bearing + a[:, 0] * PI)
         self.cmd_speed = P.V_MIN_MPS + (a[:, 1] + 1.0) * 0.5 * (P.V_MAX_MPS - P.V_MIN_MPS)
 
+    def _yaw_limit(self) -> torch.Tensor:
+        return P.yaw_rate_limit(
+            self.max_yaw, self.speed, lambda v, lo, hi: torch.clamp(v, lo, hi),
+        )
+
     def _step_plant(self) -> None:
         dt = P.DT_S
         cur_vx = self.cur_speed * self.cur_sin
@@ -632,7 +637,8 @@ class BatchedBoatSim:
             return
         err = wrap_angle_torch(self.cmd_heading - self.heading)
         yaw_rate = err / self.tau_h.clamp(min=1e-3)
-        yaw_rate = torch.clamp(yaw_rate, -self.max_yaw, self.max_yaw)
+        max_r = self._yaw_limit()
+        yaw_rate = torch.maximum(torch.minimum(yaw_rate, max_r), -max_r)
         self.yaw_rate = yaw_rate
         self.heading = wrap_angle_torch(self.heading + yaw_rate * dt)
         speed_err = self.cmd_speed - self.speed
@@ -785,7 +791,7 @@ class BatchedBoatSim:
             )
             severity = (1.0 - cpa_m / warning_range.clamp(min=1e-6)).clamp(0.0, 1.0)
             max_severity = torch.where(give_way, severity, 0.0).max(dim=1).values
-            turn = (self.yaw_rate / self.max_yaw.clamp(min=1e-6)).clamp(-1.0, 1.0)
+            turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
             colregs_turn = COLREGS_TURN_WEIGHT * max_severity * turn
         return cpa_penalty, threat, collision_any, cpa_unsafe.float(), colregs_turn
 
