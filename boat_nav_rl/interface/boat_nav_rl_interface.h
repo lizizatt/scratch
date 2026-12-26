@@ -151,7 +151,7 @@ int bnrl_action_from_flat(
 );
 
 /*
- * Sailing mode (sailing schema v1). Angles: 0 = north, +CW; wind direction is where
+ * Sailing mode (sailing schema v2). Angles: 0 = north, +CW; wind direction is where
  * the wind blows FROM. TWA = heading - wind_from, positive = starboard of the wind.
  * The policy assumes a waypoint; repeat it as the destination on the final leg.
  *
@@ -168,19 +168,30 @@ int bnrl_action_from_flat(
  *   [12..13] sin, cos of (destination bearing - wind_from)
  *   [14]     min(destination range / RANGE_SCALE, 1)
  *   [15..16] water current toward wind_from, and 90 degrees CW of it, / CURRENT_MAX
- *   [17..18] sin, cos of wind_from (used only to form the absolute heading)
+ *   [17..18] heel / HEEL_SCALE, pitch / PITCH_SCALE (radians)
+ *   [19..20] heel rate / HEEL_RATE_SCALE, pitch rate / PITCH_RATE_SCALE (rad/s)
+ *   [21]     wave height / WAVE_HEIGHT_SCALE (m)
+ *   [22..23] sin, cos of (wave_from - wind_from)
+ *   [24..25] sin, cos of wind_from (used only to form the absolute heading)
  *
  * ONNX action[0] = desired heading / pi (absolute). action[1] = desired speed mapped
  * from [0, BNRL_SAILING_SPEED_SCALE_MPS] to [-1, 1]; it is sail trim times the training polar speed at
- * the desired heading, so it is zero-speed inside the no-go zone (|TWA| < 40 degrees).
- * bnrl_action_from_flat applies to both modes' ONNX outputs.
+ * the desired heading, so it is zero-speed in calm wind or inside the no-go zone
+ * (|TWA| < 40 degrees).
+ * Use the sailing speed scale when decoding a sailing ONNX action.
  */
-#define BNRL_SAILING_SCHEMA_VERSION 1
+#define BNRL_SAILING_SCHEMA_VERSION 2
 #define BNRL_SAILING_OBS_WAYPOINT_OFFSET 8
 #define BNRL_SAILING_OBS_DEST_OFFSET 12
-#define BNRL_SAILING_OBS_WIND_FROM_OFFSET 17
-#define BNRL_SAILING_OBS_FLAT_LEN 19
+#define BNRL_SAILING_OBS_WIND_FROM_OFFSET 24
+#define BNRL_SAILING_OBS_FLAT_LEN 26
+#define BNRL_SAILING_POLICY_FEATURES (BNRL_SAILING_OBS_FLAT_LEN - 2)
 #define BNRL_SAILING_NO_GO_DEG 40
+#define BNRL_SAILING_HEEL_SCALE 1.0471975511965976
+#define BNRL_SAILING_PITCH_SCALE 0.5235987755982988
+#define BNRL_SAILING_HEEL_RATE_SCALE 1.0
+#define BNRL_SAILING_PITCH_RATE_SCALE 1.0
+#define BNRL_SAILING_WAVE_HEIGHT_SCALE 2.0
 #define BNRL_SAILING_SPEED_SCALE_MPS 8.0
 
 typedef struct {
@@ -196,6 +207,12 @@ typedef struct {
     double dest_range_m;
     double current_speed_mps;
     double current_toward_rad;
+    double heel_rad;
+    double pitch_rad;
+    double heel_rate_rps;
+    double pitch_rate_rps;
+    double wave_height_m;
+    double wave_from_rad;
 } bnrl_sailing_observation_t;
 
 int bnrl_sailing_observation_to_flat(
@@ -207,10 +224,10 @@ int bnrl_sailing_observation_to_flat(
  * Motorsailing mode shares the sailing observation layout. Use
  * bnrl_sailing_observation_to_flat to pack its observations.
  * ONNX action[0] = desired heading / pi (absolute, 0 = north, +CW).
- * action[1] = desired speed using the sailing mode's [v_min, v_max] mapping.
+ * action[1] = desired speed mapped from [0, BNRL_V_MAX_MPS] to [-1, 1].
  * action[2] = motor throttle in [0, 1] (0 = off).
  */
-#define BNRL_MOTORSAILING_SCHEMA_VERSION 1
+#define BNRL_MOTORSAILING_SCHEMA_VERSION BNRL_SAILING_SCHEMA_VERSION
 #define BNRL_MOTORSAILING_OBS_FLAT_LEN BNRL_SAILING_OBS_FLAT_LEN
 #define BNRL_MOTORSAILING_ACTION_DIM 3
 

@@ -10,7 +10,7 @@ import torch
 import prepare as P
 import sailing as S
 
-MOTORSAILING_SCHEMA_VERSION = 1
+MOTORSAILING_SCHEMA_VERSION = S.SAILING_SCHEMA_VERSION
 MOTORSAILING_OBS_DIM = S.SAILING_OBS_DIM
 MOTORSAILING_ACTION_DIM = 3
 MOTOR_MAX_SPEED_MPS = 5.0
@@ -53,9 +53,13 @@ def action_to_setpoints(
 class MotorsailingSim(S.SailingSim):
     def __init__(
         self, n_envs: int, device: str = "cpu", *, max_steps: int = S.MAX_STEPS,
-        current_enabled: bool = True, seed: int = 0,
+        current_enabled: bool = True, gusts_enabled: bool = True, waves_enabled: bool = True,
+        turbulence_enabled: bool = True, seed: int = 0,
     ) -> None:
-        super().__init__(n_envs, device, max_steps=max_steps, current_enabled=current_enabled, seed=seed)
+        super().__init__(
+            n_envs, device, max_steps=max_steps, current_enabled=current_enabled, seed=seed,
+            gusts_enabled=gusts_enabled, waves_enabled=waves_enabled, turbulence_enabled=turbulence_enabled,
+        )
         self.energy_wh = torch.zeros(self.n, device=self.device)
         self.motor_steps = torch.zeros_like(self.step_count)
 
@@ -127,7 +131,7 @@ def evaluate(
     if max_steps <= 0:
         raise ValueError("max_steps must be positive")
     n = len(cases)
-    sim = MotorsailingSim(n, max_steps=max_steps)
+    sim = MotorsailingSim(n, max_steps=max_steps, gusts_enabled=False, waves_enabled=False, turbulence_enabled=False)
     obs = sim.reset_to(cases)
     done = torch.zeros(n, dtype=torch.bool)
     success = done.clone()

@@ -65,9 +65,10 @@ class MotorsailingPhysicsTests(unittest.TestCase):
             torch.tensor([0.0, 0.0, 2.5, 20.0, 20.0]),
         )
         base = S.SailingCase("upwind", 0.0, 8.0, 0.0, 0.0, 0.0, 300.0, 0.0, 300.0)
-        sim = M.MotorsailingSim(2)
+        weather = dict(gusts_enabled=False, waves_enabled=False, turbulence_enabled=False)
+        sim = M.MotorsailingSim(2, **weather)
         obs = sim.reset_to([base, base])
-        sailing = S.SailingSim(1)
+        sailing = S.SailingSim(1, **weather)
         sailing_obs = sailing.reset_to([base])
         torch.testing.assert_close(obs[0], sailing_obs[0])
         out = sim.step(torch.tensor([[0.0, 1.0, -1.0], [0.0, 1.0, -0.5]]))
@@ -79,6 +80,21 @@ class MotorsailingPhysicsTests(unittest.TestCase):
         sim.reset_indices(torch.tensor([1]))
         torch.testing.assert_close(sim.energy_wh, torch.zeros(2))
         torch.testing.assert_close(sim.motor_steps, torch.zeros(2, dtype=torch.long))
+
+    def test_only_motor_produces_thrust_in_calm_wind(self) -> None:
+        case = S.SailingCase("calm_wind", 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 300.0)
+        sim = M.MotorsailingSim(2)
+        obs = sim.reset_to([case, case])
+        actions = torch.tensor([[0.0, 1.0, -1.0], [0.0, 1.0, 1.0]])
+        self.assertEqual(obs.shape, (2, S.SAILING_OBS_DIM))
+        torch.testing.assert_close(M.action_to_setpoints(obs, actions)[1], torch.tensor([0.0, M.MOTOR_MAX_SPEED_MPS]))
+        for _ in range(20):
+            sim.step(actions)
+        torch.testing.assert_close(sim.tws, torch.zeros(2))
+        self.assertEqual(float(sim.speed[0]), 0.0)
+        self.assertEqual(float(sim.energy_wh[0]), 0.0)
+        self.assertGreater(float(sim.speed[1]), 4.0)
+        self.assertGreater(float(sim.energy_wh[1]), 0.0)
 
 
 class MotorsailingMetricsTests(unittest.TestCase):
@@ -109,7 +125,8 @@ class TrainExportTests(unittest.TestCase):
         text = HEADER.read_text(encoding="utf-8")
         self.assertIn("#define BNRL_MOTORSAILING_OBS_FLAT_LEN BNRL_SAILING_OBS_FLAT_LEN", text)
         self.assertRegex(text, rf"#define BNRL_SAILING_OBS_FLAT_LEN {M.MOTORSAILING_OBS_DIM}\b")
-        self.assertRegex(text, rf"#define BNRL_MOTORSAILING_SCHEMA_VERSION {M.MOTORSAILING_SCHEMA_VERSION}\b")
+        self.assertIn("#define BNRL_MOTORSAILING_SCHEMA_VERSION BNRL_SAILING_SCHEMA_VERSION", text)
+        self.assertEqual(M.MOTORSAILING_SCHEMA_VERSION, S.SAILING_SCHEMA_VERSION)
         self.assertRegex(text, rf"#define BNRL_MOTORSAILING_ACTION_DIM {M.MOTORSAILING_ACTION_DIM}\b")
         self.assertIn("double motor_throttle;", text)
         self.assertIn("bnrl_motorsailing_action_from_flat(", text)
@@ -144,6 +161,8 @@ class TrainExportTests(unittest.TestCase):
         model = MT.make_model(env, "cpu", n_steps=4, batch_size=24, n_epochs=1, seed=9)
         model.learn(total_timesteps=24)
         obs = env.reset()
+        env.sim.set_wind(0.0, 0.0)
+        obs[0] = env.sim.observe()[0].numpy()
         actions, _ = model.predict(obs, deterministic=True)
         heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(obs), torch.from_numpy(actions))
 
@@ -157,6 +176,7 @@ class TrainExportTests(unittest.TestCase):
             self.assertEqual(meta["obs_dim"], M.MOTORSAILING_OBS_DIM)
             self.assertEqual(meta["obs_schema_version"], M.MOTORSAILING_SCHEMA_VERSION)
             self.assertEqual(meta["action_dim"], M.MOTORSAILING_ACTION_DIM)
+            self.assertEqual(meta["v_max_mps"], P.V_MAX_MPS)
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1
             session = ort.InferenceSession(str(out), sess_options=options, providers=["CPUExecutionProvider"])

@@ -34,10 +34,10 @@ class WindFrameExtractor(BaseFeaturesExtractor):
     """Hide the absolute wind direction so the policy is rotation invariant."""
 
     def __init__(self, observation_space: spaces.Box) -> None:
-        super().__init__(observation_space, S.SAILING_POLICY_FEATURES)
+        super().__init__(observation_space, observation_space.shape[-1] - 2)
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        return observations[:, : S.SAILING_POLICY_FEATURES]
+        return observations[:, : self.features_dim]
 
 
 class SailingVecEnv(VecEnv):
@@ -131,17 +131,22 @@ def policy_controller(model: PPO) -> S.Controller:
 
 def evaluate_report(model: PPO) -> Dict[str, Any]:
     """Held-out metrics for the policy, plus scripted baselines on the same cases."""
-    calm = S.build_eval_cases()
+    steady = S.build_eval_cases()
     drifting = S.build_eval_cases(current_mps=EVAL_CURRENT_MPS)
+    calm_wind = S.build_eval_cases(calm_wind=True)
+    controller = policy_controller(model)
+    realistic = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
     return {
-        "eval_scenarios": len(calm),
+        "eval_scenarios": len(steady),
         "arrival_radius_m": S.ARRIVAL_RADIUS_M,
         "max_episode_steps": S.MAX_STEPS,
-        "policy": S.evaluate(policy_controller(model), calm),
-        "policy_with_current": {"current_mps": EVAL_CURRENT_MPS, **S.evaluate(policy_controller(model), drifting)},
+        "policy": S.evaluate(controller, steady),
+        "policy_with_current": {"current_mps": EVAL_CURRENT_MPS, **S.evaluate(controller, drifting)},
+        "calm_wind": S.evaluate(controller, calm_wind, **realistic),
+        "realistic": S.evaluate(controller, steady, **realistic),
         "baselines": {
-            "layline": S.evaluate(S.layline_controller, calm),
-            "direct_to_mark": S.evaluate(S.direct_controller, calm),
+            "layline": S.evaluate(S.layline_controller, steady),
+            "direct_to_mark": S.evaluate(S.direct_controller, steady),
         },
     }
 

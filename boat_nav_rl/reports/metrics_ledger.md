@@ -7,6 +7,7 @@
 | 1 — Same, `approach_slow` = 0 | `20261225_101301` | 206 (69) | 0.8749 | 201/206 (97.57%) | 0% / 0% | 22.52 m | 5.405 m/s | 0.3588 | 0.6200 |
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
+| 3 — Sailing v2 fidelity (see below) | `20261226_195633_sailing` | 155 (15 two-leg) | — | 123/155 (79.35%) | — | — | — | — | — |
 | Motorsailing (see below) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
@@ -160,6 +161,31 @@ run_id=<run_id printed by training>
 Training also writes the evaluation above to `runs/<run_id>/sailing_metrics.json`.
 
 The [JSON ledger](metrics_ledger.json) holds the full per-category sailing metrics under `sailing`.
+
+### Stage 3 — Sailing v2 fidelity
+
+`20261226_195633_sailing` is a fresh Tesla T4 PPO run with 512 batched CUDA environments, 1,596,416 steps in 180.2 s (180 s budget, torch 2.14.1+cu126, training seed 0). Sailing schema v2 adds seven attitude and wave features (26 floats total); the trailing absolute wind direction is not a policy feature. Training used the 0–12 m/s wind envelope, current, gusts and wind shifts, waves, water turbulence, and coupled heel, pitch and leeway.
+
+Steady, realistic and current evaluation each use the same 155 held-out routes as v1. Steady evaluation disables gusts, waves and turbulence but retains the new boat dynamics; realistic evaluation enables all three. Calm wind uses six separate no-current routes (0, 90 and 180 degrees relative to the reference wind direction, at 300 and 600 m). A sailboat is not expected to finish these routes under sail; VMG efficiency is reported as zero when the reference polar cannot make progress.
+
+| Controller and condition | Cases | Success | Course VMG (m/s) | VMG efficiency |
+|---|---:|---:|---:|---:|
+| PPO, steady wind | 155 | 123/155 (79.35%) | 1.9455 | 0.5977 |
+| PPO, gusts + waves + turbulence | 155 | 151/155 (97.42%) | 1.9394 | 0.6341 |
+| PPO, calm wind (0 m/s) | 6 | 0/6 (0.00%) | 0.0088 | 0.0000 |
+| PPO, steady wind + 0.4 m/s current | 155 | 128/155 (82.58%) | 1.9786 | 0.6117 |
+| Scripted layline, steady wind | 155 | 155/155 (100.00%) | 2.5574 | 0.8769 |
+| Point at mark, steady wind | 155 | 90/155 (58.06%) | 1.7984 | 0.5228 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus sailing setpoint conversion on 16,131 observations sampled every 10 s before termination on the held-out trajectories (5,534 steady, 4,609 realistic, 540 calm wind, 5,448 current). Maximum absolute normalized action difference: `8.94e-07` (heading differences wrap at ±π). All calm-wind speed setpoints were zero. The graph takes `[batch, 26]` and returns `[batch, 2]` (absolute heading/π and normalized speed).
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --budget 180 --notes stage3_sailing_v2_fidelity
+run_id=<run_id printed by training>
+.venv/bin/python scripts/export_onnx.py "$run_id"
+```
+
+Training wrote the full per-category results to `runs/20261226_195633_sailing/sailing_metrics.json`; they are also recorded under `sailing` in the [JSON ledger](metrics_ledger.json).
 
 ## Motorsailing
 

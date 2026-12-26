@@ -81,7 +81,9 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
 
     model = PPO.load(str(ckpt), device="cpu")
     motorsailing = ckpt.name == MOTORSAILING_CHECKPOINT_NAME
-    sailing = not motorsailing and model.observation_space.shape == (S.SAILING_OBS_DIM,)
+    sailing = not motorsailing and (
+        ckpt.name == SAILING_CHECKPOINT_NAME or model.observation_space.shape == (S.SAILING_OBS_DIM,)
+    )
     if motorsailing:
         obs_dim, schema, action_dim = M.MOTORSAILING_OBS_DIM, M.MOTORSAILING_SCHEMA_VERSION, M.MOTORSAILING_ACTION_DIM
         wrapper = _MotorsailingOnnxPolicy
@@ -92,9 +94,10 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         obs_dim, schema, action_dim = P.OBS_DIM, P.OBS_SCHEMA_VERSION, 2
         wrapper = _OnnxPolicy
     if model.observation_space.shape != (obs_dim,):
+        mode = "motorsailing " if motorsailing else "sailing " if sailing else ""
         raise ValueError(
             f"Checkpoint observation shape {model.observation_space.shape} does not match "
-            f"schema v{schema} ({obs_dim},)"
+            f"{mode}schema v{schema} ({obs_dim},)"
         )
     if model.action_space.shape != (action_dim,):
         raise ValueError(f"Checkpoint action shape {model.action_space.shape} does not match ({action_dim},)")

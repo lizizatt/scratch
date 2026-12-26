@@ -13,6 +13,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -20,6 +22,7 @@ if str(ROOT) not in sys.path:
 import motorsailing as M
 import playground as PG
 import prepare as P
+import sailing as S
 from serve import Handler
 from tests.test_api import free_port, get_json
 
@@ -84,6 +87,33 @@ class TestPlaygroundPlanners(unittest.TestCase):
         boat = state["boats"][0]
         self.assertIsNotNone(boat["arrived_s"])
         self.assertGreater(boat["tacks"], 0)
+
+    def test_calm_wind_persists_with_v2_sailing_and_motorsailing_policies(self):
+        for planner, active_motor in (("sailing", False), ("motorsailing", True)):
+            with self.subTest(planner=planner):
+                action = [[0.0, 1.0, 1.0]] if active_motor else [[0.0, 1.0]]
+                model = mock.Mock()
+                model.observation_space.shape = (S.SAILING_OBS_DIM,)
+                model.predict.return_value = (np.asarray(action, dtype=np.float32), None)
+                with mock.patch.object(PG, "load_model", return_value=model):
+                    session = new(planner)["session"]
+                command(session, "waypoint", x=0, y=500)
+                step(session, 3)
+                command(session, "wind", from_deg=90, tws=0)
+                step(session)
+                state = step(session)
+                sim = PG._sessions[session].sim
+                self.assertEqual(state["wind"]["tws"], 0.0)
+                self.assertEqual(float(sim.tws[0]), 0.0)
+                self.assertEqual(float(sim.wave_height[0]), 0.0)
+                obs = model.predict.call_args.args[0]
+                self.assertEqual(obs.shape, (1, S.SAILING_OBS_DIM))
+                self.assertEqual(obs[0, 5], 0.0)
+                if active_motor:
+                    self.assertGreater(state["boats"][0]["energy_wh"], 0.0)
+                    self.assertGreater(state["boats"][0]["speed"], 0.0)
+                else:
+                    self.assertEqual(state["boats"][0]["speed"], 0.0)
 
     def test_motorsailing_uses_the_motor_and_reaches_an_upwind_mark(self):
         state = new("motorsailing")

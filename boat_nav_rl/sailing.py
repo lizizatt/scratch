@@ -19,25 +19,28 @@ import torch
 
 import prepare as P
 
-SAILING_SCHEMA_VERSION = 1
-SAILING_OBS_DIM = 19
+SAILING_SCHEMA_VERSION = 2
+SAILING_OBS_DIM = 26
+SAILING_V1_OBS_DIM = 19
 # The trailing absolute wind direction is only used to turn actions into headings.
-SAILING_POLICY_FEATURES = 17
-SAILING_OBS_WIND_FROM_OFFSET = 17
+SAILING_POLICY_FEATURES = SAILING_OBS_DIM - 2
+SAILING_OBS_WIND_FROM_OFFSET = SAILING_POLICY_FEATURES
 SAILING_OBS_WAYPOINT_OFFSET = 8
 SAILING_OBS_DEST_OFFSET = 12
 
 SPEED_SCALE_MPS = 8.0  # speed normalization, independent of the powered-boat limit
 WIND_SCALE_MPS = 16.0
-TWS_MIN_MPS = 4.0
+TWS_MIN_MPS = 0.0
 TWS_MAX_MPS = 12.0
 NEAR_RANGE_SCALE_M = 200.0
 NO_GO_DEG = 40.0
 
 POLAR_TWA_DEG = (40.0, 45.0, 52.0, 60.0, 75.0, 90.0, 110.0, 120.0, 135.0, 150.0, 165.0, 180.0)
-POLAR_TWS_MPS = (4.0, 6.0, 8.0, 10.0, 12.0)
+POLAR_TWS_MPS = (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0)
 # Steady-state boat speed (m/s) by [TWS][TWA]; a generic cruising monohull.
 POLAR_SPEED_MPS = (
+    (0.0,) * len(POLAR_TWA_DEG),
+    (0.8, 0.95, 1.05, 1.15, 1.25, 1.3, 1.3, 1.25, 1.1, 0.9, 0.75, 0.65),
     (1.6, 1.9, 2.1, 2.3, 2.5, 2.6, 2.6, 2.5, 2.2, 1.8, 1.5, 1.3),
     (2.2, 2.6, 2.9, 3.1, 3.4, 3.5, 3.6, 3.5, 3.2, 2.7, 2.3, 2.1),
     (2.6, 3.0, 3.4, 3.6, 3.9, 4.0, 4.2, 4.1, 3.9, 3.5, 3.0, 2.8),
@@ -53,6 +56,23 @@ STEERAGE_SPEED_MPS = 1.5
 MIN_STEERAGE = 0.3  # backed sails can always turn a stalled boat slowly
 GYBE_SPEED_FACTOR = 0.85
 SUBSTEPS = 5
+GRAVITY_MPS2 = 9.81
+K_HEEL = 1.8
+C_HEEL = 1.4
+K_PITCH = 2.8
+C_PITCH = 1.8
+MAX_HEEL = math.pi / 3
+MAX_PITCH = math.pi / 6
+HEEL_SCALE = MAX_HEEL
+PITCH_SCALE = MAX_PITCH
+HEEL_RATE_SCALE = 1.0
+PITCH_RATE_SCALE = 1.0
+WAVE_HEIGHT_SCALE = 2.0
+GUST_TAU_S = 8.0
+SHIFT_TAU_S = 15.0
+TURBULENCE_TAU_S = 2.0
+GUST_SPEED_FRACTION = 0.12
+WIND_SHIFT_STD_RAD = math.radians(6.0)
 ARRIVAL_RADIUS_M = P.GOAL_SUCCESS_RANGE_M
 MAX_STEPS = 900
 
@@ -114,6 +134,12 @@ def pack_sailing_obs(
     dest_y: torch.Tensor,
     current_x: torch.Tensor,
     current_y: torch.Tensor,
+    heel: torch.Tensor,
+    pitch: torch.Tensor,
+    heel_rate: torch.Tensor,
+    pitch_rate: torch.Tensor,
+    wave_height: torch.Tensor,
+    wave_from: torch.Tensor,
 ) -> torch.Tensor:
     twa = wrap(heading - wind_from)
     awa, aws = apparent_wind(twa, tws, speed)
@@ -145,12 +171,27 @@ def pack_sailing_obs(
             (d_range / P.RANGE_SCALE_M).clamp(max=1.0),
             (current_x * ws + current_y * wc) / scale,
             (current_x * wc - current_y * ws) / scale,
+            heel / HEEL_SCALE,
+            pitch / PITCH_SCALE,
+            heel_rate / HEEL_RATE_SCALE,
+            pitch_rate / PITCH_RATE_SCALE,
+            wave_height / WAVE_HEIGHT_SCALE,
+            torch.sin(wave_from - wind_from),
+            torch.cos(wave_from - wind_from),
             ws,
             wc,
         ),
         dim=-1,
     )
     return torch.nan_to_num(obs).clamp(-10.0, 10.0)
+
+
+def policy_observation(obs: torch.Tensor, obs_dim: int) -> torch.Tensor:
+    if obs_dim == SAILING_V1_OBS_DIM:
+        return torch.cat((obs[..., : SAILING_V1_OBS_DIM - 2], obs[..., -2:]), dim=-1)
+    if obs_dim != SAILING_OBS_DIM:
+        raise ValueError(f"Unsupported sailing policy observation width: {obs_dim}")
+    return obs
 
 
 def waypoint_bearing_from_obs(obs: torch.Tensor) -> torch.Tensor:
@@ -187,6 +228,12 @@ class SailingCase:
     dest_y: float
     current_x: float = 0.0
     current_y: float = 0.0
+    wave_height: Optional[float] = None
+    wave_period: Optional[float] = None
+    wave_from: Optional[float] = None
+    wave_phase: Optional[float] = None
+    gust_speed_fraction: float = GUST_SPEED_FRACTION
+    wind_shift_std_rad: float = WIND_SHIFT_STD_RAD
 
 
 # Mark direction relative to the wind, in degrees.
@@ -200,9 +247,12 @@ EVAL_LEG_ANGLES = {
 EVAL_TWS = (4.0, 6.0, 8.0, 10.0, 12.0)
 EVAL_RANGES_M = (300.0, 600.0)
 COURSE_CATEGORY = "windward_leeward"
+CALM_WIND_CATEGORY = "calm_wind"
 
 
-def build_eval_cases(seed: int = 7100, current_mps: float = 0.0) -> List[SailingCase]:
+def build_eval_cases(
+    seed: int = 7100, current_mps: float = 0.0, *, calm_wind: bool = False,
+) -> List[SailingCase]:
     rng = np.random.default_rng(seed)
     cases: List[SailingCase] = []
 
@@ -224,6 +274,11 @@ def build_eval_cases(seed: int = 7100, current_mps: float = 0.0) -> List[Sailing
             )
         )
 
+    if calm_wind:
+        for angle in (0.0, 90.0, 180.0):
+            for dist in EVAL_RANGES_M:
+                add(CALM_WIND_CATEGORY, angle, None, 0.0, dist)
+        return cases
     for category, angles in EVAL_LEG_ANGLES.items():
         for angle in angles:
             for tws in EVAL_TWS:
@@ -245,19 +300,31 @@ class SailingSim:
         *,
         max_steps: int = MAX_STEPS,
         current_enabled: bool = True,
+        gusts_enabled: bool = True,
+        waves_enabled: bool = True,
+        turbulence_enabled: bool = True,
         seed: int = 0,
     ) -> None:
         self.n = int(n_envs)
         self.device = torch.device(device)
         self.max_steps = int(max_steps)
         self.current_enabled = current_enabled
+        self.gusts_enabled = gusts_enabled
+        self.waves_enabled = waves_enabled
+        self.turbulence_enabled = turbulence_enabled
         self.rng = torch.Generator(device=self.device)
         self.rng.manual_seed(int(seed))
         for name in (
             "x", "y", "heading", "speed", "yaw_rate", "wind_from", "tws", "wp_x", "wp_y",
             "dest_x", "dest_y", "current_x", "current_y", "prev_range", "prev_a0", "tack_side",
+            "base_tws", "base_wind_from", "gust_speed", "wind_shift",
+            "heel", "heel_rate", "pitch", "pitch_rate", "sway",
+            "wave_height", "wave_period", "wave_from", "wave_phase",
+            "gust_speed_fraction", "wind_shift_std_rad",
+            "surge_turbulence", "sway_turbulence", "yaw_turbulence",
         ):
             setattr(self, name, torch.zeros(self.n, device=self.device))
+        self.wave_period.fill_(4.0)
         self.step_count = torch.zeros(self.n, dtype=torch.long, device=self.device)
         self.on_final = torch.ones(self.n, dtype=torch.bool, device=self.device)
 
@@ -268,8 +335,8 @@ class SailingSim:
         m = idx.numel()
         self.x[idx] = 0.0
         self.y[idx] = 0.0
-        self.wind_from[idx] = self._uniform(m, -math.pi, math.pi)
-        self.tws[idx] = self._uniform(m, TWS_MIN_MPS, TWS_MAX_MPS)
+        self.base_wind_from[idx] = self._uniform(m, -math.pi, math.pi)
+        self.base_tws[idx] = self._uniform(m, TWS_MIN_MPS, TWS_MAX_MPS)
         self.heading[idx] = self._uniform(m, -math.pi, math.pi)
         self.speed[idx] = self._uniform(m, 0.0, 3.0)
         bearing = self._uniform(m, -math.pi, math.pi)
@@ -290,11 +357,37 @@ class SailingSim:
         self._start(idx)
 
     def _start(self, idx: torch.Tensor) -> None:
-        self.yaw_rate[idx] = 0.0
+        for name in ("yaw_rate", "heel", "heel_rate", "pitch", "pitch_rate", "sway"):
+            getattr(self, name)[idx] = 0.0
+        self.gust_speed_fraction[idx] = GUST_SPEED_FRACTION
+        self.wind_shift_std_rad[idx] = WIND_SHIFT_STD_RAD
+        self._reset_weather(idx)
         self.step_count[idx] = 0
         self.prev_a0[idx] = float("nan")
-        self.tack_side[idx] = torch.sign(wrap(self.heading[idx] - self.wind_from[idx]))
         self.prev_range[idx] = torch.hypot(self.wp_x[idx] - self.x[idx], self.wp_y[idx] - self.y[idx])
+
+    def _reset_weather(self, idx: torch.Tensor) -> None:
+        for name in ("gust_speed", "wind_shift", "surge_turbulence", "sway_turbulence", "yaw_turbulence"):
+            getattr(self, name)[idx] = 0.0
+        self.tws[idx] = self.base_tws[idx]
+        self.wind_from[idx] = self.base_wind_from[idx]
+        self.tack_side[idx] = torch.sign(wrap(self.heading[idx] - self.wind_from[idx]))
+        wind = self.base_tws[idx]
+        if self.waves_enabled:
+            m = idx.numel()
+            self.wave_height[idx] = 0.01 * wind.square() * self._uniform(m, 0.7, 1.3)
+            self.wave_period[idx] = 3.0 + 0.3 * wind
+            self.wave_from[idx] = wrap(self.base_wind_from[idx] + self._uniform(m, -0.45, 0.45))
+            self.wave_phase[idx] = self._uniform(m, -math.pi, math.pi)
+        else:
+            self.wave_height[idx] = 0.0
+            self.wave_from[idx] = self.base_wind_from[idx]
+            self.wave_phase[idx] = 0.0
+
+    def set_wind(self, wind_from_rad: float, tws_mps: float) -> None:
+        self.base_wind_from.fill_(wind_from_rad)
+        self.base_tws.fill_(tws_mps)
+        self._reset_weather(torch.arange(self.n, device=self.device))
 
     def reset(self) -> torch.Tensor:
         self.reset_indices(torch.arange(self.n, device=self.device))
@@ -307,13 +400,29 @@ class SailingSim:
             "heading", "speed", "wind_from", "tws", "wp_x", "wp_y",
             "dest_x", "dest_y", "current_x", "current_y",
         ):
-            getattr(self, name)[:] = torch.tensor(
+            state_name = {"tws": "base_tws", "wind_from": "base_wind_from"}.get(name, name)
+            getattr(self, state_name)[:] = torch.tensor(
                 [getattr(c, name) for c in cases], dtype=torch.float32, device=self.device
             )
         self.x[:] = 0.0
         self.y[:] = 0.0
         self.on_final[:] = (self.wp_x == self.dest_x) & (self.wp_y == self.dest_y)
         self._start(torch.arange(self.n, device=self.device))
+        fields = ()
+        if self.waves_enabled:
+            fields += ("wave_height", "wave_period", "wave_from", "wave_phase")
+        if self.gusts_enabled:
+            fields += ("gust_speed_fraction", "wind_shift_std_rad")
+        for name in fields:
+            for i, case in enumerate(cases):
+                value = getattr(case, name)
+                if value is not None:
+                    nonnegative = name in ("wave_height", "gust_speed_fraction", "wind_shift_std_rad")
+                    if not math.isfinite(value) or (nonnegative and value < 0.0) or (
+                        name == "wave_period" and value <= 0.0
+                    ):
+                        raise ValueError(f"invalid {name}: {value}")
+                    getattr(self, name)[i] = value
         return self.observe()
 
     def observe(self) -> torch.Tensor:
@@ -322,7 +431,36 @@ class SailingSim:
             wind_from=self.wind_from, tws=self.tws, wp_x=self.wp_x, wp_y=self.wp_y,
             dest_x=self.dest_x, dest_y=self.dest_y,
             current_x=self.current_x, current_y=self.current_y,
+            heel=self.heel, pitch=self.pitch, heel_rate=self.heel_rate, pitch_rate=self.pitch_rate,
+            wave_height=self.wave_height, wave_from=self.wave_from,
         )
+
+    def _ou(self, state: torch.Tensor, sigma: torch.Tensor, tau: float) -> torch.Tensor:
+        decay = math.exp(-P.DT_S / tau)
+        noise = torch.randn(self.n, device=self.device, generator=self.rng)
+        return decay * state + math.sqrt(1.0 - decay**2) * sigma * noise
+
+    def _advance_weather(self) -> None:
+        wind_fraction = (self.base_tws / TWS_MAX_MPS).clamp(0.0, 1.0)
+        if self.gusts_enabled:
+            self.gust_speed = self._ou(self.gust_speed, self.gust_speed_fraction * self.base_tws, GUST_TAU_S)
+            self.wind_shift = self._ou(self.wind_shift, self.wind_shift_std_rad * wind_fraction, SHIFT_TAU_S)
+            self.tws = (self.base_tws + self.gust_speed).clamp(min=0.0)
+            self.wind_from = wrap(self.base_wind_from + self.wind_shift)
+        if self.turbulence_enabled:
+            intensity = (wind_fraction + self.wave_height / 2.0).clamp(max=1.0)
+            self.surge_turbulence = self._ou(self.surge_turbulence, 0.06 * intensity, TURBULENCE_TAU_S)
+            self.sway_turbulence = self._ou(self.sway_turbulence, 0.08 * intensity, TURBULENCE_TAU_S)
+            self.yaw_turbulence = self._ou(self.yaw_turbulence, 0.012 * intensity, TURBULENCE_TAU_S)
+
+    @staticmethod
+    def _attitude(
+        angle: torch.Tensor, rate: torch.Tensor, accel: torch.Tensor, limit: float, dt: float,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        rate = rate + dt * accel
+        angle = angle + dt * rate
+        rate = torch.where((angle.abs() >= limit) & (angle * rate > 0.0), 0.0, rate)
+        return angle.clamp(-limit, limit), rate
 
     def _target_speed(
         self, twa: torch.Tensor, trim: torch.Tensor, throttle: Optional[torch.Tensor]
@@ -336,26 +474,64 @@ class SailingSim:
         h = P.DT_S / SUBSTEPS
         tacked = torch.zeros(self.n, dtype=torch.bool, device=self.device)
         gybed = tacked.clone()
+        self._advance_weather()
+        if self.waves_enabled:
+            omega = 2 * math.pi / self.wave_period
+            wave_number = omega.square() / GRAVITY_MPS2
+            steepness = 0.5 * self.wave_height * wave_number
         for _ in range(SUBSTEPS):
             steerage = (MIN_STEERAGE + self.speed / STEERAGE_SPEED_MPS).clamp(max=1.0)
             max_r = MAX_YAW_RATE_RPS * steerage
             err = wrap(cmd_heading - self.heading)
-            self.yaw_rate = torch.maximum(torch.minimum(err / TAU_HELM_S, max_r), -max_r)
+            weather_helm = -0.015 * torch.sin(self.heel)
+            helm_rate = err / TAU_HELM_S + weather_helm + self.yaw_turbulence
+            self.yaw_rate = helm_rate.clamp(-max_r, max_r)
             self.heading = wrap(self.heading + h * self.yaw_rate)
             twa = wrap(self.heading - self.wind_from)
             side = torch.sign(twa)
-            crossed = side * self.tack_side < 0
+            crossed = (side * self.tack_side < 0) & (self.tws > 0.0)
             through_bow = twa.abs() < math.pi / 2
             tacked |= crossed & through_bow
             gybe = crossed & ~through_bow
             gybed |= gybe
             self.speed = torch.where(gybe, self.speed * GYBE_SPEED_FACTOR, self.speed)
             self.tack_side = torch.where(side != 0, side, self.tack_side)
-            target = self._target_speed(twa, trim, throttle)
+            awa, aws = apparent_wind(twa, self.tws, self.speed)
+            loaded = twa.abs() >= math.radians(NO_GO_DEG - 1e-3)
+            lateral_load = torch.where(loaded, aws.square() * torch.sin(awa) * trim, 0.0)
+            wave_roll = wave_pitch = wave_drag = 0.0
+            if self.waves_enabled:
+                wave_rel = self.heading - self.wave_from
+                head, beam = torch.cos(wave_rel), torch.sin(wave_rel)
+                # Boat velocity toward the wave source increases encounter frequency.
+                encounter = omega + wave_number * (self.speed * head - self.sway * beam)
+                self.wave_phase = wrap(self.wave_phase + h * encounter)
+                slope = steepness * torch.cos(self.wave_phase)
+                wave_roll = slope * beam
+                wave_pitch = slope * head
+                wave_drag = steepness * (0.7 + 2.5 * head.clamp(min=0.0).square()) * (
+                    1.0 + 2.0 * self.pitch.abs()
+                )
+            self.heel, self.heel_rate = self._attitude(
+                self.heel, self.heel_rate,
+                0.006 * lateral_load - K_HEEL * torch.sin(self.heel) - C_HEEL * self.heel_rate + wave_roll,
+                MAX_HEEL, h,
+            )
+            target = self._target_speed(twa, trim * torch.cos(self.heel), throttle) / (1.0 + wave_drag)
             tau = torch.where(target > self.speed, TAU_ACCEL_S, TAU_DECEL_S)
-            self.speed = (self.speed + h * (target - self.speed) / tau).clamp(0.0, SPEED_SCALE_MPS)
-            self.x = self.x + h * (self.speed * torch.sin(self.heading) + self.current_x)
-            self.y = self.y + h * (self.speed * torch.cos(self.heading) + self.current_y)
+            accel = (target - self.speed) / tau + self.surge_turbulence
+            speed = (self.speed + h * accel).clamp(0.0, SPEED_SCALE_MPS)
+            self.pitch, self.pitch_rate = self._attitude(
+                self.pitch, self.pitch_rate,
+                K_PITCH * (wave_pitch - torch.sin(self.pitch)) - C_PITCH * self.pitch_rate
+                + 0.15 * (speed - self.speed) / h,
+                MAX_PITCH, h,
+            )
+            self.speed = speed
+            self.sway = 0.25 * torch.sin(self.heel) + 0.003 * lateral_load + self.sway_turbulence
+            sn, cs = torch.sin(self.heading), torch.cos(self.heading)
+            self.x = self.x + h * (self.speed * sn + self.sway * cs + self.current_x)
+            self.y = self.y + h * (self.speed * cs - self.sway * sn + self.current_y)
         return tacked, gybed
 
     def _advance(
@@ -402,6 +578,8 @@ class SailingSim:
 
 def optimal_vmg_mps(mark_angle_rad: float, tws: float) -> float:
     """Best sustained speed toward a direction, mixing two headings when that is faster."""
+    if tws <= 0.0:
+        return 0.0
     heads = torch.deg2rad(torch.arange(-180.0, 180.0, 1.0, dtype=torch.float64))
     speeds = polar_speed(heads, torch.full_like(heads, float(tws)))
     keep = speeds > 0
@@ -454,10 +632,16 @@ def evaluate(
     *,
     max_steps: int = MAX_STEPS,
     collect_tracks: bool = False,
+    gusts_enabled: bool = False,
+    waves_enabled: bool = False,
+    turbulence_enabled: bool = False,
 ) -> Dict[str, object]:
     """Roll out every case once on CPU and aggregate VMG and point-of-sail metrics."""
     n = len(cases)
-    sim = SailingSim(n, "cpu", max_steps=max_steps)
+    sim = SailingSim(
+        n, "cpu", max_steps=max_steps, gusts_enabled=gusts_enabled,
+        waves_enabled=waves_enabled, turbulence_enabled=turbulence_enabled,
+    )
     obs = sim.reset_to(cases)
     done = torch.zeros(n, dtype=torch.bool)
     success = done.clone()
@@ -472,21 +656,21 @@ def evaluate(
             break
         live = ~done
         px, py = sim.x.clone(), sim.y.clone()
-        mark_rel = wrap(torch.atan2(sim.wp_x - px, sim.wp_y - py) - sim.wind_from).abs()
+        mark_rel = wrap(torch.atan2(sim.wp_x - px, sim.wp_y - py) - sim.base_wind_from).abs()
         with torch.no_grad():
             out = sim.step(controller(obs))
         obs = sim.observe()
         dx, dy = (sim.x - px).double(), (sim.y - py).double()
-        # Through the water, so upwind/downwind VMG compares with the polar under current.
-        toward_wind = (dx - sim.current_x * P.DT_S) * torch.sin(sim.wind_from) + (
+        # Through-water VMG along the base wind direction, as in the polar reference.
+        toward_wind = (dx - sim.current_x * P.DT_S) * torch.sin(sim.base_wind_from) + (
             dy - sim.current_y * P.DT_S
-        ) * torch.cos(sim.wind_from)
+        ) * torch.cos(sim.base_wind_from)
         beat = live & (mark_rel < up_cone)
         run = live & (mark_rel > down_cone)
         steps += live
         tacks += live & out["tacked"]
         gybes += live & out["gybed"]
-        no_go += live & (wrap(sim.heading - sim.wind_from).abs() < math.radians(NO_GO_DEG))
+        no_go += live & (sim.tws > 0.0) & (wrap(sim.heading - sim.wind_from).abs() < up_cone)
         path += torch.hypot(dx, dy) * live
         up_time += beat * P.DT_S
         up_made += torch.where(beat, toward_wind, 0.0)
@@ -514,7 +698,9 @@ def evaluate(
             distance += length
             if len(marks) == 2 and (x1, y1) == marks[1] and not bool(sim.on_final[i]):
                 unstarted = length
-            ideal_s += length / optimal_vmg_mps(angle, case.tws)
+            ideal_vmg = optimal_vmg_mps(angle, case.tws)
+            if length > 0.0:
+                ideal_s += length / ideal_vmg if ideal_vmg > 0.0 else math.inf
             # The next leg starts where the arrival circle is entered, not at the mark.
             angle += case.wind_from
             x0, y0 = x0 + length * math.sin(angle), y0 + length * math.cos(angle)
@@ -530,7 +716,7 @@ def evaluate(
             "success": float(ok),
             "time_sec": seconds,
             "course_vmg_mps": made / max(seconds, P.DT_S),
-            "vmg_efficiency": ideal_s / max(seconds, P.DT_S) if ok else 0.0,
+            "vmg_efficiency": ideal_s / max(seconds, P.DT_S) if ok and math.isfinite(ideal_s) else 0.0,
             "path_ratio": float(path[i]) / max(distance, 1.0),
             "tacks": float(tacks[i]),
             "gybes": float(gybes[i]),
@@ -538,10 +724,12 @@ def evaluate(
         }
         if float(up_time[i]) > 0:
             row["upwind_vmg_mps"] = float(up_made[i] / up_time[i])
-            row["upwind_vmg_efficiency"] = row["upwind_vmg_mps"] / best_up[case.tws]
+            ref = best_up[case.tws]
+            row["upwind_vmg_efficiency"] = row["upwind_vmg_mps"] / ref if ref > 0.0 else 0.0
         if float(down_time[i]) > 0:
             row["downwind_vmg_mps"] = float(down_made[i] / down_time[i])
-            row["downwind_vmg_efficiency"] = row["downwind_vmg_mps"] / best_down[case.tws]
+            ref = best_down[case.tws]
+            row["downwind_vmg_efficiency"] = row["downwind_vmg_mps"] / ref if ref > 0.0 else 0.0
         rows.append(row)
 
     def summarize(selected: List[Dict[str, object]]) -> Dict[str, object]:

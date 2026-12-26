@@ -93,7 +93,8 @@ def load_policy(run_id: str) -> PPO:
         model = PPO.load(str(ckpt), device=device)
         obs_dim = M.MOTORSAILING_OBS_DIM if motorsailing else P.OBS_DIM
         schema = M.MOTORSAILING_SCHEMA_VERSION if motorsailing else P.OBS_SCHEMA_VERSION
-        if model.observation_space.shape != (obs_dim,):
+        supported = ((obs_dim,), (S.SAILING_V1_OBS_DIM,)) if motorsailing else ((obs_dim,),)
+        if model.observation_space.shape not in supported:
             raise ValueError(
                 f"Checkpoint observation shape {model.observation_space.shape} does not match "
                 f"schema v{schema} ({obs_dim},)"
@@ -496,9 +497,7 @@ class MotorsailingExerciseSession:
             raise ValueError("wind direction and speed must be finite")
         self.wind_from_deg = from_deg % 360.0
         self.tws_mps = min(max(tws_mps, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
-        self.sim.wind_from.fill_(math.radians(self.wind_from_deg))
-        self.sim.tws.fill_(self.tws_mps)
-        self.sim.tack_side = torch.sign(S.wrap(self.sim.heading - self.sim.wind_from))
+        self.sim.set_wind(math.radians(self.wind_from_deg), self.tws_mps)
 
     def set_goal(self, x_m: float, y_m: float) -> bool:
         if not math.isfinite(x_m) or not math.isfinite(y_m):
@@ -525,11 +524,14 @@ class MotorsailingExerciseSession:
         sim = self.sim
         n_steps = max(1, min(int(n_steps), EXERCISE_MAX_STEP_BATCH))
         for _ in range(n_steps):
-            action, _ = safe_model_predict(self.model, sim.observe().numpy(), deterministic=True)
+            obs = S.policy_observation(sim.observe(), self.model.observation_space.shape[0])
+            action, _ = safe_model_predict(self.model, obs.numpy(), deterministic=True)
             actions = torch.as_tensor(action, dtype=torch.float32).clamp(-1.0, 1.0)
             actions[self.arrived, 1:] = -1.0
             x, y, heading = sim.x, sim.y, sim.heading
             out = sim.step(actions)
+            sim.x = torch.where(self.arrived, x, sim.x)
+            sim.y = torch.where(self.arrived, y, sim.y)
             self.distance_m += torch.hypot(sim.x - x, sim.y - y)
             self.sail_trim = (actions[:, 1] + 1.0) * 0.5
             self.motor_throttle = out["motor_throttle"]

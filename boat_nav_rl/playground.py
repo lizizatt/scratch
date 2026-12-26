@@ -103,11 +103,12 @@ def load_model(planner: str) -> PPO:
     with _models_lock:
         if path not in _models or _models[path][0] != mtime:
             model = PPO.load(str(path), device="cpu")
-            if planner == "motorsailing":
-                if (model.observation_space.shape != (M.MOTORSAILING_OBS_DIM,)
-                        or model.action_space.shape != (M.MOTORSAILING_ACTION_DIM,)):
-                    raise PlaygroundError("motorsailing checkpoint must use 19 observations and 3 actions")
-            elif planner != "sailing":
+            if planner in ("sailing", "motorsailing"):
+                action_dim = M.MOTORSAILING_ACTION_DIM if planner == "motorsailing" else 2
+                if (model.observation_space.shape not in ((S.SAILING_V1_OBS_DIM,), (S.SAILING_OBS_DIM,))
+                        or model.action_space.shape != (action_dim,)):
+                    raise PlaygroundError(f"{planner} checkpoint must use sailing schema v1 or v2 and {action_dim} actions")
+            else:
                 size = model.observation_space.shape[0]
                 if size != P.OBS_DIM:
                     raise PlaygroundError(f"{planner} checkpoint expects {size} observations, not {P.OBS_DIM}")
@@ -392,11 +393,7 @@ class SailingSession:
             self.wind_from_deg = _number(body, "from_deg", self.wind_from_deg) % 360.0
             tws = _number(body, "tws", self.tws)
             self.tws = min(max(tws, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
-            self.sim.wind_from[:] = math.radians(self.wind_from_deg)
-            self.sim.tws[:] = self.tws
-            # A wind shift across the boat is not a tack or gybe.
-            side = torch.sign(S.wrap(self.sim.heading - self.sim.wind_from))
-            self.sim.tack_side = torch.where(side != 0, side, self.sim.tack_side)
+            self.sim.set_wind(math.radians(self.wind_from_deg), self.tws)
         else:
             raise PlaygroundError(f"unknown action {action!r} for {self.planner}")
 
@@ -416,7 +413,8 @@ class SailingSession:
                 self.waypoints[self.leg], self.waypoints[-1],
             )
             obs = sim.observe()
-            action, _ = safe_model_predict(self.model, obs.numpy(), deterministic=True)
+            policy_obs = S.policy_observation(obs, self.model.observation_space.shape[0])
+            action, _ = safe_model_predict(self.model, policy_obs.numpy(), deterministic=True)
             with torch.no_grad():
                 tacked, gybed = self._apply_action(obs, torch.as_tensor(action, dtype=torch.float32))
             self.time_s += 1
