@@ -941,7 +941,7 @@ class BatchedBoatSim:
             give_way_range = warning_range * max(float(self.cfg.colregs_give_way_range_mult), 1.0)
             in_gw_window = (
                 active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
-                & (dist <= 900.0) & (cpa_m < give_way_range)
+                & ((cpa_m < warning_range) | ((dist <= 900.0) & (cpa_m < give_way_range)))
             )
             head_on_gw = (in_gw_window & head_on) | (self._head_on_contacts & in_horizon)
             crossing_gw = in_gw_window & starboard_crossing

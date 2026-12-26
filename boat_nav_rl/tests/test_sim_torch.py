@@ -455,6 +455,28 @@ class TestColregsShaping(unittest.TestCase):
         self.assertGreater(float(r[0]), 0.0)
         self.assertEqual(float(sim._turn_commit_sign[0]), 1.0)
 
+    def test_head_on_beyond_900m_still_activates_give_way_shaping(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=1, current_enabled=False),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(10.0)
+        sim.c_active.zero_()
+        sim.c_active[0, 0] = True
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 1100.0
+        sim.c_cog[0, 0] = math.pi
+        sim.c_sog[0, 0] = 10.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0])])
+        r = sim._contact_metrics(sim.heading.clone())[-1]
+        self.assertTrue(bool(sim._give_way_contacts[0, 0]))
+        self.assertGreater(float(r[0]), 0.0)
+
     def test_step_reward_favors_starboard_in_head_on(self):
         sim = BatchedBoatSim(
             BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",
