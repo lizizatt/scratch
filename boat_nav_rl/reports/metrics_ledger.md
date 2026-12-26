@@ -7,6 +7,7 @@
 | 1 — Same, `approach_slow` = 0 | `20261225_101301` | 206 (69) | 0.8749 | 201/206 (97.57%) | 0% / 0% | 22.52 m | 5.405 m/s | 0.3588 | 0.6200 |
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
+| Motorsailing (see below) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
 
@@ -155,6 +156,112 @@ run_id=<run_id printed by training>
 Training also writes the evaluation above to `runs/<run_id>/sailing_metrics.json`.
 
 The [JSON ledger](metrics_ledger.json) holds the full per-category sailing metrics under `sailing`.
+
+## Motorsailing
+
+`20261226_002358_motorsailing` is a fresh PPO run on a Tesla T4: 2,048 batched CUDA environments, 11,929,600 steps in 300.3 s before evaluation (300 s budget, torch 2.10.0+cu126, seed 0). It uses sailing's 19-float wind-frame observation and adds motor throttle to the heading-offset and sail-trim actions. Training penalizes motor energy (`W_ENERGY = 0.45`).
+
+The simulator combines sail polar speed and motor thrust, capped at the boat's maximum speed. At full throttle the motor alone targets 5 m/s and draws 20 kW; modeled power scales with throttle to the 1.5 power. The pure-motor baseline furls its sails, points at the mark, and targets 4 m/s (64% throttle). These are simulation results, not measurements from a hull or powertrain.
+
+On the same 155 held-out cases as Sailing, including 15 two-leg courses, PPO reached every final mark (within 50 m, after rounding any intermediate waypoint, within 900 s). It used **91.07% less energy per episode** and **93.58% less energy per kilometer** than pure motoring. Mean course VMG was 2.95 m/s vs 3.73 m/s under pure motor—an energy saving at the cost of speed. PPO was faster than the pure-sail layline controller, which completed the same courses with no motor energy.
+
+| Point of sail | Cases | Success | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Wh saved vs pure motor | Wh/km saved vs pure motor |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Upwind (0–30°) | 50 | 100.0% | 2.3684 | 36.9189 | 74.4037 | 87.72% | 89.88% |
+| Close reach (60°) | 20 | 100.0% | 3.3355 | 5.7752 | 13.3310 | 98.06% | 98.19% |
+| Beam reach (90°) | 20 | 100.0% | 3.5694 | 2.3902 | 5.4623 | 99.21% | 99.26% |
+| Broad reach (135°) | 20 | 100.0% | 3.5646 | 2.2200 | 4.9773 | 99.26% | 99.32% |
+| Downwind (165–180°) | 30 | 100.0% | 2.9897 | 9.8587 | 21.6761 | 96.73% | 97.07% |
+| Windward-leeward (2 legs) | 15 | 100.0% | 2.6614 | 146.8159 | 164.6991 | 75.02% | 77.29% |
+| All | 155 | 100.0% | 2.9511 | 29.3655 | 47.2024 | 91.07% | 93.58% |
+
+*Course VMG* is course progress divided by elapsed time. *Energy intensity* averages per-episode motor Wh per kilometer traveled over ground. Savings compare each mean against the matching no-current pure-motor mean; the 0.4 m/s current row below has no current-matched baseline.
+
+| Controller | Success | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Wh saved vs pure motor | Wh/km saved vs pure motor |
+|---|---:|---:|---:|---:|---:|---:|
+| PPO | 100.0% | 2.9511 | 29.3655 | 47.2024 | 91.07% | 93.58% |
+| PPO, 0.4 m/s current | 100.0% | 2.9391 | 30.3200 | 49.8730 | — | — |
+| `pure_motor` | 100.0% | 3.7323 | 328.8361 | 735.1238 | 0.00% | 0.00% |
+| `scripted_motorsail` | 100.0% | 3.2119 | 85.3336 | 186.5959 | 74.05% | 74.62% |
+| `pure_sail_layline` | 100.0% | 2.6876 | 0.0000 | 0.0000 | 100.00% | 100.00% |
+
+ONNX Runtime 1.32.0 matched deterministic SB3 PPO setpoints for 4,942 observations sampled every 10 s along live held-out trajectories (2,455 without current, 2,487 with 0.4 m/s current). Maximum absolute difference: `1.01327896e-6`. The v1 graph accepts 19 floats and emits `[heading/π, normalized speed, motor throttle]`.
+
+To repeat from `boat_nav_rl/` with CUDA PyTorch, ONNX and ONNX Runtime installed (use the run ID printed by training):
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 2048 --budget 300 --notes motorsailing-t4
+run_id=20261226_002358_motorsailing  # Replace with the new run ID after retraining.
+.venv/bin/python scripts/export_onnx.py "$run_id"
+OMP_NUM_THREADS=1 .venv/bin/python - "$run_id" <<'PY'
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import onnx
+import onnxruntime as ort
+import torch
+from stable_baselines3 import PPO
+
+import motorsailing as M
+import prepare as P
+import sailing as S
+from motorsailing_train import CHECKPOINT_NAME, EVAL_CURRENT_MPS
+
+run = Path("runs") / sys.argv[1]
+model = PPO.load(run / CHECKPOINT_NAME, device="cpu")
+path = run / "policy.onnx"
+onnx.checker.check_model(str(path))
+options = ort.SessionOptions()
+options.intra_op_num_threads = 1
+session = ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+assert session.get_inputs()[0].shape == ["batch", M.MOTORSAILING_OBS_DIM]
+assert session.get_outputs()[0].shape == ["batch", M.MOTORSAILING_ACTION_DIM]
+counts, max_diff = {}, np.zeros(M.MOTORSAILING_ACTION_DIM, dtype=np.float64)
+for current in (0.0, EVAL_CURRENT_MPS):
+    cases = S.build_eval_cases(current_mps=current)
+    sim = M.MotorsailingSim(len(cases))
+    obs = sim.reset_to(cases)
+    live = torch.ones(len(cases), dtype=torch.bool)
+    samples = []
+    for step in range(S.MAX_STEPS):
+        if not live.any():
+            break
+        if step * P.DT_S % 10 == 0:
+            samples.append(obs[live].numpy())
+        action, _ = model.predict(obs.numpy(), deterministic=True)
+        out = sim.step(torch.from_numpy(action))
+        live &= ~(out["terminated"] | out["truncated"])
+        obs = sim.observe()
+    sampled = np.concatenate(samples)
+    counts[str(current)] = len(sampled)
+    for rows in np.array_split(sampled, max(1, math.ceil(len(sampled) / 1024))):
+        action, _ = model.predict(rows, deterministic=True)
+        heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(rows), torch.from_numpy(action))
+        expected = torch.stack((heading / math.pi, 2 * (speed - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1,
+                                throttle), dim=-1).numpy()
+        actual, = session.run(["action"], {"obs": rows})
+        np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=0)
+        max_diff = np.maximum(max_diff, np.abs(actual - expected).max(axis=0))
+
+print(json.dumps({
+    "verified": True,
+    "obs_dim": M.MOTORSAILING_OBS_DIM,
+    "action_dim": M.MOTORSAILING_ACTION_DIM,
+    "max_abs_diff_vs_ppo": float(max_diff.max()),
+    "max_abs_diff_per_action": dict(zip(("heading_over_pi", "speed_action", "motor_throttle"), max_diff.tolist())),
+    "onnxruntime_version": ort.__version__,
+    "observations_checked": sum(counts.values()),
+    "observations_by_current_mps": counts,
+    "sample_interval_sec": 10,
+}, indent=2))
+PY
+```
+
+Training writes `runs/<run_id>/motorsailing_metrics.json`. The [JSON ledger](metrics_ledger.json) contains the full policy and baseline results under `motorsailing`.
+
 
 ## Stage 4 — COLREGs baseline
 

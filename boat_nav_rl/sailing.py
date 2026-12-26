@@ -323,7 +323,14 @@ class SailingSim:
             current_x=self.current_x, current_y=self.current_y,
         )
 
-    def sail(self, cmd_heading: torch.Tensor, trim: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _target_speed(
+        self, twa: torch.Tensor, trim: torch.Tensor, throttle: Optional[torch.Tensor]
+    ) -> torch.Tensor:
+        return trim * polar_speed(twa, self.tws)
+
+    def sail(
+        self, cmd_heading: torch.Tensor, trim: torch.Tensor, throttle: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Advance one DT_S toward a commanded heading; return (tacked, gybed) flags."""
         h = P.DT_S / SUBSTEPS
         tacked = torch.zeros(self.n, dtype=torch.bool, device=self.device)
@@ -343,25 +350,25 @@ class SailingSim:
             gybed |= gybe
             self.speed = torch.where(gybe, self.speed * GYBE_SPEED_FACTOR, self.speed)
             self.tack_side = torch.where(side != 0, side, self.tack_side)
-            target = trim * polar_speed(twa, self.tws)
+            target = self._target_speed(twa, trim, throttle)
             tau = torch.where(target > self.speed, TAU_ACCEL_S, TAU_DECEL_S)
             self.speed = (self.speed + h * (target - self.speed) / tau).clamp(0.0, P.V_MAX_MPS)
             self.x = self.x + h * (self.speed * torch.sin(self.heading) + self.current_x)
             self.y = self.y + h * (self.speed * torch.cos(self.heading) + self.current_y)
         return tacked, gybed
 
-    def step(self, actions: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """Apply actions without autoreset; observations come from `observe()`."""
-        actions = actions.to(self.device, dtype=torch.float32).clamp(-1.0, 1.0)
-        heading, _, trim = action_to_setpoints(self.observe(), actions)
-        tacked, gybed = self.sail(heading, trim)
+    def _advance(
+        self, heading: torch.Tensor, trim: torch.Tensor, heading_action: torch.Tensor,
+        throttle: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
+        tacked, gybed = self.sail(heading, trim, throttle)
         self.step_count += 1
 
         rng = torch.hypot(self.wp_x - self.x, self.wp_y - self.y)
         arrived = rng < ARRIVAL_RADIUS_M
         success = arrived & self.on_final
         rounded = arrived & ~self.on_final
-        turn = actions[:, 0] - self.prev_a0
+        turn = heading_action - self.prev_a0
         turn = torch.nan_to_num(torch.remainder(turn + 1.0, 2.0) - 1.0)
         reward = (
             W_PROGRESS_PER_M * (self.prev_range - rng)
@@ -370,7 +377,7 @@ class SailingSim:
             - W_SMOOTH * turn.abs()
             - W_MANEUVER * (tacked | gybed).float()
         )
-        self.prev_a0 = actions[:, 0].clone()
+        self.prev_a0 = heading_action.clone()
 
         self.wp_x = torch.where(rounded, self.dest_x, self.wp_x)
         self.wp_y = torch.where(rounded, self.dest_y, self.wp_y)
@@ -384,6 +391,12 @@ class SailingSim:
             "tacked": tacked,
             "gybed": gybed,
         }
+
+    def step(self, actions: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Apply actions without autoreset; observations come from `observe()`."""
+        actions = actions.to(self.device, dtype=torch.float32).clamp(-1.0, 1.0)
+        heading, _, trim = action_to_setpoints(self.observe(), actions)
+        return self._advance(heading, trim, actions[:, 0])
 
 
 def optimal_vmg_mps(mark_angle_rad: float, tws: float) -> float:

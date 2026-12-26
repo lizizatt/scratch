@@ -192,6 +192,29 @@ int bnrl_sailing_observation_to_flat(
     float out[BNRL_SAILING_OBS_FLAT_LEN]
 );
 
+/*
+ * Motorsailing mode shares the sailing observation layout. Use
+ * bnrl_sailing_observation_to_flat to pack its observations.
+ * ONNX action[0] = desired heading / pi (absolute, 0 = north, +CW).
+ * action[1] = desired speed using the sailing mode's [v_min, v_max] mapping.
+ * action[2] = motor throttle in [0, 1] (0 = off).
+ */
+#define BNRL_MOTORSAILING_SCHEMA_VERSION 1
+#define BNRL_MOTORSAILING_OBS_FLAT_LEN BNRL_SAILING_OBS_FLAT_LEN
+#define BNRL_MOTORSAILING_ACTION_DIM 3
+
+typedef struct {
+    double desired_heading_rad;
+    double desired_speed_mps;
+    double motor_throttle;
+} bnrl_motorsailing_action_t;
+
+int bnrl_motorsailing_action_from_flat(
+    bnrl_vessel_state_t* state,
+    const float in[BNRL_MOTORSAILING_ACTION_DIM],
+    bnrl_motorsailing_action_t* action_out
+);
+
 #ifdef __cplusplus
 }
 #endif

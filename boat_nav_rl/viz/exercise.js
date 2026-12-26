@@ -26,6 +26,12 @@ const overlayInfo = document.getElementById("overlayInfo");
 const statusLine = document.getElementById("statusLine");
 const modeWaypoint = document.getElementById("modeWaypoint");
 const modeIntruder = document.getElementById("modeIntruder");
+const windControls = document.getElementById("windControls");
+const windFromRange = document.getElementById("windFromRange");
+const windSpeedRange = document.getElementById("windSpeedRange");
+const windFromValue = document.getElementById("windFromValue");
+const windSpeedValue = document.getElementById("windSpeedValue");
+const poweredHint = document.getElementById("poweredHint");
 
 let state = {
   bounds: { min_x: -1200, max_x: 1200, min_y: -900, max_y: 900 },
@@ -33,6 +39,8 @@ let state = {
   vessels: [],
   contacts: [],
   colregs: null,
+  mode: null,
+  wind: null,
   trails: [[], [], []],
   stepping: false,
   lastFrame: 0,
@@ -44,7 +52,7 @@ let suppressNextClick = false;
 const { enqueue: enqueueExerciseApi } = BoatNavApiQueue.createApiQueue();
 
 function isIntruderMode() {
-  return modeIntruder.checked;
+  return state.mode !== "motorsailing" && modeIntruder.checked;
 }
 
 function syncMapModeUi() {
@@ -95,6 +103,25 @@ function velocityFromDrag(anchor, tip) {
 }
 
 function applyPayload(data) {
+  if (data.mode && data.mode !== state.mode) {
+    state.mode = data.mode;
+    const motorsailing = state.mode === "motorsailing";
+    windControls.hidden = !motorsailing;
+    poweredHint.hidden = motorsailing;
+    intruderClassSelect.closest("label").style.display = motorsailing ? "none" : "";
+    clearIntrudersBtn.hidden = motorsailing;
+    modeIntruder.closest("label").style.display = motorsailing ? "none" : "";
+    colregsContent.parentElement.hidden = motorsailing;
+    if (motorsailing) modeWaypoint.checked = true;
+    else state.wind = null;
+    syncMapModeUi();
+  }
+  if (data.wind && (data.wind.from_deg !== state.wind?.from_deg || data.wind.tws_mps !== state.wind?.tws_mps)) {
+    windFromRange.value = data.wind.from_deg;
+    windSpeedRange.value = data.wind.tws_mps;
+    renderWindInputValues();
+  }
+  if (data.wind) state.wind = data.wind;
   if (data.bounds) state.bounds = data.bounds;
   if (data.goal) state.goal = data.goal;
   if (data.contacts) state.contacts = data.contacts;
@@ -129,7 +156,9 @@ async function loadRuns() {
     const opt = document.createElement("option");
     opt.value = run.id;
     const score = run.score != null ? (run.score * 100).toFixed(0) + "%" : "?";
-    opt.textContent = `${run.id.slice(9)} · ${run.mode} · ${score}`;
+    opt.textContent = run.mode === "motorsailing"
+      ? `${run.id.slice(9)} · ${run.mode}`
+      : `${run.id.slice(9)} · ${run.mode} · ${score}`;
     runSelect.appendChild(opt);
   }
   const target = new URLSearchParams(window.location.search).get("run") || data.latest;
@@ -161,6 +190,24 @@ async function setGoal(x, y) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ x_m: x, y_m: y }),
+    });
+    applyPayload(data);
+  });
+}
+
+function renderWindInputValues() {
+  windFromValue.value = windFromRange.value;
+  windSpeedValue.value = Number(windSpeedRange.value).toFixed(1);
+}
+
+async function setWind() {
+  const from_deg = Number(windFromRange.value);
+  const tws_mps = Number(windSpeedRange.value);
+  return enqueueExerciseApi(async () => {
+    const data = await fetchJson("/api/exercise/wind", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_deg, tws_mps }),
     });
     applyPayload(data);
   });
@@ -217,6 +264,22 @@ async function resetVessels() {
 }
 
 function renderStats() {
+  if (state.mode === "motorsailing") {
+    vesselStats.innerHTML = state.vessels.map((v, i) => {
+      const efficiency = v.energy_per_km_wh == null ? "— Wh/km" : `${v.energy_per_km_wh.toFixed(0)} Wh/km`;
+      const savings = v.energy_savings_pct == null ? "—" : `${v.energy_savings_pct.toFixed(0)}%`;
+      return `
+      <dt>Vessel ${String.fromCharCode(65 + i)}</dt>
+      <dd>
+        ${Math.round(v.goal_range_m)} m to goal ${v.in_goal_zone ? " · arrived" : ""}
+        · ${v.speed_mps.toFixed(1)} m/s<br>
+        Sail ${(v.sail_trim * 100).toFixed(0)}% · Motor ${(v.motor_throttle * 100).toFixed(0)}%<br>
+        ${v.power_kw.toFixed(2)} kW · ${v.energy_wh.toFixed(2)} Wh · ${efficiency}<br>
+        ${savings} saved vs pure motor
+      </dd>`;
+    }).join("");
+    return;
+  }
   const contactLine =
     state.contacts.length > 0
       ? `<dt>Intruders</dt><dd>${state.contacts.length} active</dd>`
@@ -308,8 +371,9 @@ function drawIntruder(c, { preview = false } = {}) {
 
 function drawVessel(v, color) {
   const [sx, sy] = worldToScreen(v.x, v.y);
-  const ex = v.x + 45 * Math.sin(v.heading);
-  const ey = v.y + 45 * Math.cos(v.heading);
+  const heading = state.mode === "motorsailing" ? (v.heading_deg * Math.PI) / 180 : v.heading;
+  const ex = v.x + 45 * Math.sin(heading);
+  const ey = v.y + 45 * Math.cos(heading);
   const [tx, ty] = worldToScreen(ex, ey);
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
@@ -339,6 +403,33 @@ function drawGoal() {
   ctx.fill();
 }
 
+function drawWind() {
+  if (!state.wind) return;
+  const from = (state.wind.from_deg * Math.PI) / 180;
+  const x = canvas.width - 177;
+  const y = 38;
+  ctx.save();
+  ctx.fillStyle = "#101e33";
+  ctx.fillRect(x - 26, y - 23, 188, 46);
+  ctx.fillStyle = "#8ed9ff";
+  ctx.font = "13px sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`Wind from ${Math.round(state.wind.from_deg)}°`, x + 23, y - 7);
+  ctx.fillText(`${state.wind.tws_mps.toFixed(1)} m/s`, x + 23, y + 9);
+  ctx.translate(x, y);
+  ctx.rotate(from);
+  ctx.strokeStyle = "#8ed9ff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(0, 14);
+  ctx.moveTo(-5, 8);
+  ctx.lineTo(0, 14);
+  ctx.lineTo(5, 8);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function renderFrame() {
   drawGrid();
   state.contacts.forEach((c) => drawIntruder(c));
@@ -362,6 +453,7 @@ function renderFrame() {
     drawVessel(v, VESSEL_COLORS[i]);
   });
   drawGoal();
+  if (state.mode === "motorsailing") drawWind();
 }
 
 function tick(ts) {
@@ -438,6 +530,10 @@ canvas.addEventListener("click", (ev) => {
 
 modeWaypoint.addEventListener("change", syncMapModeUi);
 modeIntruder.addEventListener("change", syncMapModeUi);
+for (const slider of [windFromRange, windSpeedRange]) {
+  slider.addEventListener("input", renderWindInputValues);
+  slider.addEventListener("change", () => setWind().catch((e) => (overlayInfo.textContent = e.message)));
+}
 
 reloadBtn.addEventListener("click", () => initExercise().catch((e) => (statusLine.textContent = e.message)));
 resetBtn.addEventListener("click", () => resetVessels().catch((e) => (statusLine.textContent = e.message)));
