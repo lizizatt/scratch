@@ -197,7 +197,7 @@ class TrainExportTests(unittest.TestCase):
         heading, speed, _ = S.action_to_setpoints(torch.as_tensor(obs), torch.as_tensor(action))
         heading_error = S.wrap(torch.as_tensor(actual[:, 0]) * math.pi - heading)
         np.testing.assert_allclose(heading_error.numpy(), 0.0, atol=1e-4)
-        expected_speed = 2.0 * speed.numpy() / P.V_MAX_MPS - 1.0
+        expected_speed = 2.0 * speed.numpy() / S.SPEED_SCALE_MPS - 1.0
         np.testing.assert_allclose(actual[:, 1], expected_speed, atol=1e-4)
         self.assertIn('"training_mode": "sailing"', meta)
 

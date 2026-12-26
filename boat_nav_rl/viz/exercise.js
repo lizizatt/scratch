@@ -90,7 +90,7 @@ function velocityFromDrag(anchor, tip) {
     return { cog_deg: 0, sog_mps: 0 };
   }
   const cog_rad = Math.atan2(dx, dy);
-  const sog_mps = Math.min(8, dist / INTRUDER_DRAG_SPEED_SCALE);
+  const sog_mps = Math.min((30 * 1852) / 3600, dist / INTRUDER_DRAG_SPEED_SCALE);
   return { cog_deg: (cog_rad * 180) / Math.PI, sog_mps };
 }
 

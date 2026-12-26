@@ -28,7 +28,8 @@ from train import BoatNavEnv, filter_seeds_for_mode
 def hold_course_action(env: BoatNavEnv) -> np.ndarray:
     """Command heading north; a0 is an offset from the waypoint bearing."""
     brg, _ = P.bearing_range(env.own.x_m, env.own.y_m, env.goal_x, env.goal_y)
-    return np.array([P.wrap_angle(-brg) / math.pi, 0.0], dtype=np.float32)
+    speed = 2.0 * 4.0 / P.V_MAX_MPS - 1.0
+    return np.array([P.wrap_angle(-brg) / math.pi, speed], dtype=np.float32)
 
 
 def audit_sequential(seeds, name: str, policy_fn) -> tuple[float, float]:

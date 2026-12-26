@@ -40,7 +40,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 | COLREGs | `models/colregs/model.zip` |
 | Sailing | `models/sailing/sailing_model.zip` |
 
-The nominal checkpoint is schema v6 (89 observations); the loader drops the v7 plant features for it. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
+The powered checkpoints must be schema v8: v7 checkpoints have the same shape but were trained with the 8 m/s scaling. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
 
 ## HMS Jazzy helm policy
 
@@ -124,7 +124,7 @@ Training rollouts run as one torch batch on CUDA (`VECENV_BACKEND=auto` picks th
 
 | Layer | Module | Role |
 |-------|--------|------|
-| Fixed sim contract | `prepare.py` | Obs layout (92 floats, schema v7), plant params, scenario seeds, world bounds |
+| Fixed sim contract | `prepare.py` | Obs layout (92 floats, schema v8), plant params, scenario seeds, world bounds |
 | Plant dynamics | `dynamics.py` | 3-DOF planar model + inner-loop autopilot (torch batch + scalar mirror) |
 | GPU training sim | `sim_torch.py`, `batched_boat_vecenv.py` | `BatchedBoatSim` (N envs on CUDA), SB3 `VecEnv` wrapper |
 | Environment (CPU) | `env.py`, `env_factory.py` | `BoatNavEnv` for eval/serving, `make_env()` |
@@ -261,7 +261,7 @@ boat_nav_rl/
 
 Defines what the policy sees and how the plant responds:
 
-- **92-dim observation** (schema v7): own state, water current, contacts and mask, active waypoint and final destination with validity flags, and three clipped log ratios for heading lag, speed lag, and yaw-rate limit relative to nominal
+- **92-dim observation** (schema v8): own state, water current, contacts and mask, active waypoint and final destination with validity flags, and three clipped log ratios for heading lag, speed lag, and yaw-rate limit relative to nominal
 - **Plant parameters**: heading/speed lag, yaw-rate limits; correlated jetski ↔ cargo ship domain randomization. `PlantParams.to_plant()` builds the 3-DOF `PlanarDynamicsPlant` from `dynamics.py` by default (`PLANT_MODEL=tf` selects the legacy first-order plant)
 - **Scenario seeds**: written to `runs/train_seeds.json` and `runs/eval_seeds.json` via `python prepare.py`
 - **World bounds** shared with Exercise (`WORLD_BOUNDS`)
@@ -481,7 +481,7 @@ See [`TESTING.md`](TESTING.md) for manual smoke steps.
 
 ## Deployment path (future)
 
-[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 92` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v7 checkpoint with `python -m scripts.export_onnx <run_id>`. The policy action `a0` is a heading offset from the active-waypoint bearing (`heading = goal_bearing + a0·π`); the exported ONNX graph adds the bearing itself, so its output stays absolute `heading/π`. Checkpoints from earlier schemas must be retrained for v7. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
+[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 92` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v8 checkpoint with `python -m scripts.export_onnx <run_id>`. The policy action `a0` is a heading offset from the active-waypoint bearing (`heading = goal_bearing + a0·π`); the exported ONNX graph adds the bearing itself, so its output stays absolute `heading/π`. Checkpoints from earlier schemas must be retrained for v8. The speed action spans 0 to 30 knots (15.43 m/s); above 8 m/s the yaw-rate cap falls as 1/speed, so turning radius grows with speed squared. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
 
 ---
 

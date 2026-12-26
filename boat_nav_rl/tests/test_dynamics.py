@@ -1,9 +1,11 @@
 import math
 import unittest
 
+import numpy as np
 import torch
 
 from dynamics import PlanarDynamicsPlant, coeffs_from_plant, step_dynamics
+import prepare as P
 from prepare import PlantParams, VesselState
 
 
@@ -42,3 +44,49 @@ class TestPlanarDynamics(unittest.TestCase):
         self.assertLess(states[0].speed_mps, 0.01)
         self.assertTrue(-math.pi <= states[0].heading_rad < 0)
         self.assertNotEqual(states[1].sway_mps, 0.0)
+
+
+class TestSpeedEnvelope(unittest.TestCase):
+    def _steady_turn(self, plant, speed):
+        state = VesselState(speed_mps=speed)
+        for _ in range(60):
+            plant.apply_command(state, state.heading_rad + 2.0, speed)
+            plant.step(state, 1.0)
+        return state
+
+    def test_speed_limit_is_30_knots(self):
+        self.assertAlmostEqual(P.V_MAX_MPS * 3600.0 / 1852.0, 30.0)
+        self.assertEqual(P.action_to_command(np.array([0.0, 1.0]))[1], P.V_MAX_MPS)
+        for cls in (PlanarDynamicsPlant, P.TransferFunctionPlant):
+            plant, state = cls(), VesselState()
+            plant.apply_command(state, 0.0, 100.0)
+            for _ in range(60):
+                plant.step(state, 1.0)
+            self.assertAlmostEqual(state.speed_mps, P.V_MAX_MPS, places=3)
+
+    def test_turning_radius_grows_with_speed(self):
+        r_max = P.MAX_YAW_RATE_RPS
+        for cls in (PlanarDynamicsPlant, P.TransferFunctionPlant):
+            for speed in (4.0, 8.0, 12.0, P.V_MAX_MPS):
+                state = self._steady_turn(cls(), speed)
+                # The plant cap up to 8 m/s, then constant lateral acceleration.
+                expected = r_max * min(1.0, 8.0 / state.speed_mps)
+                self.assertAlmostEqual(state.yaw_rate_rps, expected, places=3)
+
+    def test_batched_limit_matches_scalar_above_reference_speed(self):
+        plant = PlanarDynamicsPlant()
+        state = VesselState(speed_mps=P.V_MAX_MPS)
+        batch = [torch.tensor([v], dtype=torch.float64) for v in (0, 0, 0, P.V_MAX_MPS, 0, 0)]
+        coeffs = coeffs_from_plant(*(
+            torch.tensor([v], dtype=torch.float64)
+            for v in (P.TAU_HEADING_S, P.TAU_SPEED_S, P.MAX_YAW_RATE_RPS)
+        ))
+        plant.apply_command(state, 2.0, P.V_MAX_MPS)
+        for _ in range(10):
+            plant.step(state, 1.0)
+            batch = step_dynamics(
+                coeffs, *batch, torch.tensor([2.0], dtype=torch.float64),
+                torch.tensor([P.V_MAX_MPS], dtype=torch.float64), dt=1.0,
+            )
+            self.assertAlmostEqual(float(batch[5]), state.yaw_rate_rps, places=9)
+            self.assertAlmostEqual(float(batch[3]), state.speed_mps, places=9)

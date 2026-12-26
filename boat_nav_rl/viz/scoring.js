@@ -101,7 +101,7 @@ const BoatNavScoring = (() => {
     return Math.sqrt(Math.max(0, qMean * qMax));
   }
 
-  function speedEnergyFraction(speedMps, vMax = 8) {
+  function speedEnergyFraction(speedMps, vMax = (30 * 1852) / 3600) {
     const n = speedMps / Math.max(vMax, 1e-6);
     return n * n;
   }

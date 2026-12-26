@@ -136,19 +136,16 @@ class TestPlaygroundPlanners(unittest.TestCase):
         state = command(session, "clear_waypoints")
         self.assertEqual(step(session)["time_s"], 0)
 
-    def test_current_stronger_than_powered_boats_pushes_them_downstream(self):
-        speed = 10.0
-        self.assertGreater(speed, P.V_MAX_MPS)
+    def test_strong_current_pushes_powered_boats_downstream(self):
         for planner in ("nominal", "vessels", "colregs"):
             with self.subTest(planner=planner):
-                session = new(planner)["session"]
-                command(session, "waypoint", x=0, y=600)
-                start = command(session, "current", speed=speed, toward_deg=180)
-                self.assertEqual(start["current"]["vy_mps"], -speed)
-                after = step(session, 5)
-                for before, boat in zip(start["boats"], after["boats"]):
-                    self.assertLess(boat["y"], before["y"], boat["name"])
-                    self.assertGreater(boat["range"], before["range"], boat["name"])
+                still, drifting = (new(planner)["session"] for _ in range(2))
+                for session in (still, drifting):
+                    command(session, "waypoint", x=0, y=600)
+                start = command(drifting, "current", speed=PG.MAX_CURRENT_MPS, toward_deg=180)
+                self.assertEqual(start["current"]["vy_mps"], -PG.MAX_CURRENT_MPS)
+                for before, after in zip(step(still, 5)["boats"], step(drifting, 5)["boats"]):
+                    self.assertLess(after["y"], before["y"] - 20.0, before["name"])
 
     def test_sessions_are_independent(self):
         first, second = new("nominal")["session"], new("nominal")["session"]

@@ -54,7 +54,7 @@ class TestExportOnnx(unittest.TestCase):
                 output = export_onnx.export_onnx(run_dir.name, run_dir / "policy.onnx")
             onnx.checker.check_model(str(output))
             meta = json.loads(output.with_suffix(".metadata.json").read_text(encoding="utf-8"))
-            self.assertEqual(meta["obs_schema_version"], 7)
+            self.assertEqual(meta["obs_schema_version"], 8)
             self.assertEqual(meta["obs_dim"], 92)
             options = onnxruntime.SessionOptions()
             options.intra_op_num_threads = 1
@@ -86,5 +86,5 @@ class TestExportOnnx(unittest.TestCase):
             run_dir.mkdir()
             model.save(run_dir / "model")
             with patch.object(export_onnx, "RUNS_DIR", tmp_path):
-                with self.assertRaisesRegex(ValueError, "does not match schema v7"):
+                with self.assertRaisesRegex(ValueError, "does not match schema v8"):
                     export_onnx.export_onnx(run_dir.name, run_dir / "policy.onnx")

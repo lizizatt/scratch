@@ -53,7 +53,7 @@ class _SailingOnnxPolicy(torch.nn.Module):
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         action = self.policy.get_distribution(obs).mode().clamp(-1.0, 1.0)
         heading, speed, _ = S.action_to_setpoints(obs, action)
-        speed_action = 2.0 * (speed - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1.0
+        speed_action = 2.0 * (speed - P.V_MIN_MPS) / (S.SPEED_SCALE_MPS - P.V_MIN_MPS) - 1.0
         return torch.stack([heading / math.pi, speed_action], dim=1)
 
 
@@ -98,7 +98,7 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
         "action_dim": 2,
         "action_space": "box[-1,1] -> absolute heading/pi (0 = north, +CW), speed v_min..v_max",
         "v_min_mps": P.V_MIN_MPS,
-        "v_max_mps": P.V_MAX_MPS,
+        "v_max_mps": S.SPEED_SCALE_MPS if sailing else P.V_MAX_MPS,
         "run_id": run_id,
     }
     metrics_path = RUNS_DIR / run_id / "metrics.json"

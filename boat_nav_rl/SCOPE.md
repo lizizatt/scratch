@@ -101,7 +101,7 @@ Per contact `i` (order in flat vector):
 **Flat size:**  
 `own(6) + current(3) + N_max × contact(8) + mask(N_max) + goal(3) + has_goal(1) + dest(3) + has_dest(1) + plant(3)`
 
-With N_max=8 → 6 + 3 + 64 + 8 + 3 + 1 + 3 + 1 + 3 = **92 floats** (schema v7). See [the interface header](interface/boat_nav_rl_interface.h) for waypoint, destination, and plant encoding.
+With N_max=8 → 6 + 3 + 64 + 8 + 3 + 1 + 3 + 1 + 3 = **92 floats** (schema v8). See [the interface header](interface/boat_nav_rl_interface.h) for waypoint, destination, and plant encoding.
 
 Sort contacts by **range ascending** before padding so the policy sees nearest threats first (order-invariant alternative: set transformer / attention — out of scope for v1).
 
