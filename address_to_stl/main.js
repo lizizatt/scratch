@@ -253,7 +253,8 @@ $('generate').addEventListener('click', async () => {
     const url=`/api/models/${id}/model.stl`;
     const response=await fetch(url);
     if(!response.ok)throw new Error('Could not load the generated STL. Try generating it again.');
-    const geometry=new STLLoader().parse(await response.arrayBuffer());
+    const stl=await response.blob();
+    const geometry=new STLLoader().parse(await stl.arrayBuffer());
     showGeometry(geometry);
     activeModel=result;
     const flat = result.points === 0;
@@ -265,7 +266,13 @@ $('generate').addEventListener('click', async () => {
     $('metric-size').textContent=`${Number(result.width_mm.toFixed(1))} × ${Number((result.depth_mm ?? result.width_mm).toFixed(1))} mm`;
     $('metric-height').textContent=`${result.height_mm.toFixed(1)} mm`;
     $('metric-triangles').textContent=result.triangles.toLocaleString();
-    $('download').href=url; $('download').classList.remove('disabled'); $('download').setAttribute('aria-disabled','false'); $('download').removeAttribute('tabindex'); $('download').setAttribute('download','terrain.stl');
+    // Save the exact preview bytes locally: a second server navigation can lose
+    // hosted authentication or fail after the server expires this model.
+    const download=$('download'), previousDownload=download.href;
+    download.href=URL.createObjectURL(stl);
+    download.classList.remove('disabled'); download.setAttribute('aria-disabled','false'); download.removeAttribute('tabindex');
+    download.setAttribute('download',`terrain-${result.lat.toFixed(4)}-${result.lon.toFixed(4)}.stl`);
+    if(previousDownload?.startsWith('blob:'))URL.revokeObjectURL(previousDownload);
     $('source').hidden=false;
     if (result.project) {
       const sourceLink=document.createElement('a'); sourceLink.href=`${result.project}/ept.json`; sourceLink.textContent=result.source_label || 'USGS 3DEP source'; sourceLink.target='_blank'; sourceLink.rel='noopener'; $('source').replaceChildren(sourceLink,document.createTextNode(` · 2 mm base${result.outlier_points ? ` · ${result.outlier_points.toLocaleString()} isolated returns removed` : ''}`));

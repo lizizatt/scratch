@@ -21,12 +21,14 @@ import prepare as P
 
 SAILING_SCHEMA_VERSION = 2
 SAILING_OBS_DIM = 26
+SAILING_V1_OBS_DIM = 19
 # The trailing absolute wind direction is only used to turn actions into headings.
 SAILING_POLICY_FEATURES = SAILING_OBS_DIM - 2
 SAILING_OBS_WIND_FROM_OFFSET = SAILING_POLICY_FEATURES
 SAILING_OBS_WAYPOINT_OFFSET = 8
 SAILING_OBS_DEST_OFFSET = 12
 
+SPEED_SCALE_MPS = 8.0  # speed normalization, independent of the powered-boat limit
 WIND_SCALE_MPS = 16.0
 TWS_MIN_MPS = 0.0
 TWS_MAX_MPS = 12.0
@@ -158,7 +160,7 @@ def pack_sailing_obs(
             torch.cos(awa),
             aws / WIND_SCALE_MPS,
             tws / WIND_SCALE_MPS,
-            speed / P.V_MAX_MPS,
+            speed / SPEED_SCALE_MPS,
             yaw_rate / MAX_YAW_RATE_RPS,
             wp_sin,
             wp_cos,
@@ -182,6 +184,14 @@ def pack_sailing_obs(
         dim=-1,
     )
     return torch.nan_to_num(obs).clamp(-10.0, 10.0)
+
+
+def policy_observation(obs: torch.Tensor, obs_dim: int) -> torch.Tensor:
+    if obs_dim == SAILING_V1_OBS_DIM:
+        return torch.cat((obs[..., : SAILING_V1_OBS_DIM - 2], obs[..., -2:]), dim=-1)
+    if obs_dim != SAILING_OBS_DIM:
+        raise ValueError(f"Unsupported sailing policy observation width: {obs_dim}")
+    return obs
 
 
 def waypoint_bearing_from_obs(obs: torch.Tensor) -> torch.Tensor:
@@ -347,16 +357,22 @@ class SailingSim:
         self._start(idx)
 
     def _start(self, idx: torch.Tensor) -> None:
-        for name in (
-            "yaw_rate", "gust_speed", "wind_shift", "heel", "heel_rate", "pitch", "pitch_rate",
-            "sway", "surge_turbulence", "sway_turbulence", "yaw_turbulence",
-        ):
+        for name in ("yaw_rate", "heel", "heel_rate", "pitch", "pitch_rate", "sway"):
+            getattr(self, name)[idx] = 0.0
+        self.gust_speed_fraction[idx] = GUST_SPEED_FRACTION
+        self.wind_shift_std_rad[idx] = WIND_SHIFT_STD_RAD
+        self._reset_weather(idx)
+        self.step_count[idx] = 0
+        self.prev_a0[idx] = float("nan")
+        self.prev_range[idx] = torch.hypot(self.wp_x[idx] - self.x[idx], self.wp_y[idx] - self.y[idx])
+
+    def _reset_weather(self, idx: torch.Tensor) -> None:
+        for name in ("gust_speed", "wind_shift", "surge_turbulence", "sway_turbulence", "yaw_turbulence"):
             getattr(self, name)[idx] = 0.0
         self.tws[idx] = self.base_tws[idx]
         self.wind_from[idx] = self.base_wind_from[idx]
+        self.tack_side[idx] = torch.sign(wrap(self.heading[idx] - self.wind_from[idx]))
         wind = self.base_tws[idx]
-        self.gust_speed_fraction[idx] = GUST_SPEED_FRACTION
-        self.wind_shift_std_rad[idx] = WIND_SHIFT_STD_RAD
         if self.waves_enabled:
             m = idx.numel()
             self.wave_height[idx] = 0.01 * wind.square() * self._uniform(m, 0.7, 1.3)
@@ -367,10 +383,11 @@ class SailingSim:
             self.wave_height[idx] = 0.0
             self.wave_from[idx] = self.base_wind_from[idx]
             self.wave_phase[idx] = 0.0
-        self.step_count[idx] = 0
-        self.prev_a0[idx] = float("nan")
-        self.tack_side[idx] = torch.sign(wrap(self.heading[idx] - self.wind_from[idx]))
-        self.prev_range[idx] = torch.hypot(self.wp_x[idx] - self.x[idx], self.wp_y[idx] - self.y[idx])
+
+    def set_wind(self, wind_from_rad: float, tws_mps: float) -> None:
+        self.base_wind_from.fill_(wind_from_rad)
+        self.base_tws.fill_(tws_mps)
+        self._reset_weather(torch.arange(self.n, device=self.device))
 
     def reset(self) -> torch.Tensor:
         self.reset_indices(torch.arange(self.n, device=self.device))
@@ -445,7 +462,14 @@ class SailingSim:
         rate = torch.where((angle.abs() >= limit) & (angle * rate > 0.0), 0.0, rate)
         return angle.clamp(-limit, limit), rate
 
-    def sail(self, cmd_heading: torch.Tensor, trim: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _target_speed(
+        self, twa: torch.Tensor, trim: torch.Tensor, throttle: Optional[torch.Tensor]
+    ) -> torch.Tensor:
+        return trim * polar_speed(twa, self.tws)
+
+    def sail(
+        self, cmd_heading: torch.Tensor, trim: torch.Tensor, throttle: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Advance one DT_S toward a commanded heading; return (tacked, gybed) flags."""
         h = P.DT_S / SUBSTEPS
         tacked = torch.zeros(self.n, dtype=torch.bool, device=self.device)
@@ -493,10 +517,10 @@ class SailingSim:
                 0.006 * lateral_load - K_HEEL * torch.sin(self.heel) - C_HEEL * self.heel_rate + wave_roll,
                 MAX_HEEL, h,
             )
-            target = trim * polar_speed(twa, self.tws) * torch.cos(self.heel) / (1.0 + wave_drag)
+            target = self._target_speed(twa, trim * torch.cos(self.heel), throttle) / (1.0 + wave_drag)
             tau = torch.where(target > self.speed, TAU_ACCEL_S, TAU_DECEL_S)
             accel = (target - self.speed) / tau + self.surge_turbulence
-            speed = (self.speed + h * accel).clamp(0.0, P.V_MAX_MPS)
+            speed = (self.speed + h * accel).clamp(0.0, SPEED_SCALE_MPS)
             self.pitch, self.pitch_rate = self._attitude(
                 self.pitch, self.pitch_rate,
                 K_PITCH * (wave_pitch - torch.sin(self.pitch)) - C_PITCH * self.pitch_rate
@@ -510,18 +534,18 @@ class SailingSim:
             self.y = self.y + h * (self.speed * cs - self.sway * sn + self.current_y)
         return tacked, gybed
 
-    def step(self, actions: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """Apply actions without autoreset; observations come from `observe()`."""
-        actions = actions.to(self.device, dtype=torch.float32).clamp(-1.0, 1.0)
-        heading, _, trim = action_to_setpoints(self.observe(), actions)
-        tacked, gybed = self.sail(heading, trim)
+    def _advance(
+        self, heading: torch.Tensor, trim: torch.Tensor, heading_action: torch.Tensor,
+        throttle: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
+        tacked, gybed = self.sail(heading, trim, throttle)
         self.step_count += 1
 
         rng = torch.hypot(self.wp_x - self.x, self.wp_y - self.y)
         arrived = rng < ARRIVAL_RADIUS_M
         success = arrived & self.on_final
         rounded = arrived & ~self.on_final
-        turn = actions[:, 0] - self.prev_a0
+        turn = heading_action - self.prev_a0
         turn = torch.nan_to_num(torch.remainder(turn + 1.0, 2.0) - 1.0)
         reward = (
             W_PROGRESS_PER_M * (self.prev_range - rng)
@@ -530,7 +554,7 @@ class SailingSim:
             - W_SMOOTH * turn.abs()
             - W_MANEUVER * (tacked | gybed).float()
         )
-        self.prev_a0 = actions[:, 0].clone()
+        self.prev_a0 = heading_action.clone()
 
         self.wp_x = torch.where(rounded, self.dest_x, self.wp_x)
         self.wp_y = torch.where(rounded, self.dest_y, self.wp_y)
@@ -544,6 +568,12 @@ class SailingSim:
             "tacked": tacked,
             "gybed": gybed,
         }
+
+    def step(self, actions: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Apply actions without autoreset; observations come from `observe()`."""
+        actions = actions.to(self.device, dtype=torch.float32).clamp(-1.0, 1.0)
+        heading, _, trim = action_to_setpoints(self.observe(), actions)
+        return self._advance(heading, trim, actions[:, 0])
 
 
 def optimal_vmg_mps(mark_angle_rad: float, tws: float) -> float:

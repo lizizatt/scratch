@@ -61,7 +61,7 @@ SNAPSHOT_INTERVAL_SEC = int(os.environ.get("SNAPSHOT_INTERVAL_SEC", "0"))  # 0 =
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Boat nav RL training")
-    parser.add_argument("--mode", choices=("navigate", "avoid", "all", "sailing"), default=None)
+    parser.add_argument("--mode", choices=("navigate", "avoid", "all", "sailing", "motorsailing"), default=None)
     parser.add_argument("--budget", type=int, default=None, help="Training budget seconds")
     parser.add_argument("--n-envs", type=int, default=None)
     parser.add_argument("--resume", type=str, default=None, help="Run id to continue from")

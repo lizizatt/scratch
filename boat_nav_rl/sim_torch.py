@@ -142,12 +142,20 @@ class BatchedBoatSimConfig:
     dynamics_jitter: bool = False
     nominal_plant: Optional[P.PlantParams] = None
     train_max_contacts: int = TRAIN_K_MAX
+    slow_hull_fraction: float = 0.0
+    nominal_hull_fraction: float = 0.0
 
 
 class BatchedBoatSim:
     """Vectorized env core — all state lives on `self.device`."""
 
     def __init__(self, cfg: BatchedBoatSimConfig, device: Optional[str] = None) -> None:
+        if not 0.0 <= cfg.slow_hull_fraction < 1.0:
+            raise ValueError("slow_hull_fraction must be in [0, 1)")
+        if not 0.0 <= cfg.nominal_hull_fraction < 1.0 - cfg.slow_hull_fraction:
+            raise ValueError("nominal_hull_fraction must be nonnegative and leave continuous coverage")
+        if (cfg.slow_hull_fraction or cfg.nominal_hull_fraction) and not cfg.dynamics_jitter:
+            raise ValueError("hull mixture requires dynamics_jitter")
         self.cfg = cfg
         self.device = _device_or_cpu(device)
         self.mode = cfg.mode if cfg.mode != "all" else "avoid"
@@ -490,11 +498,23 @@ class BatchedBoatSim:
         if self.cfg.dynamics_jitter:
             scale = self._rand((m,), 0.0, 1.0)
             width = P.PLANT_LOG_JITTER_HALF_WIDTH
+            slow_share = self.cfg.slow_hull_fraction
+            mix = slow_share + self.cfg.nominal_hull_fraction
+            if mix:
+                draw = self._rand((m,), 0.0, 1.0)
+                freighter = draw < slow_share / 2
+                cargo_ship = (draw >= slow_share / 2) & (draw < slow_share)
+                nominal = (draw >= slow_share) & (draw < mix)
 
             def sample(key: str) -> torch.Tensor:
-                return P.plant_param_from_scale(
+                value = P.plant_param_from_scale(
                     key, scale, self._rand((m,), -width, width), exp=torch.exp, clamp=torch.clamp,
                 )
+                if mix:
+                    value = torch.where(freighter, P.PLANT_FREIGHTER[key], value)
+                    value = torch.where(cargo_ship, P.PLANT_CARGO_SHIP[key], value)
+                    value = torch.where(nominal, P.PLANT_NOMINAL[key], value)
+                return value
 
             self.tau_h[idx] = sample("tau_heading_s")
             self.tau_s[idx] = sample("tau_speed_s")
@@ -605,6 +625,11 @@ class BatchedBoatSim:
         self.cmd_heading = wrap_angle_torch(goal_bearing + a[:, 0] * PI)
         self.cmd_speed = P.V_MIN_MPS + (a[:, 1] + 1.0) * 0.5 * (P.V_MAX_MPS - P.V_MIN_MPS)
 
+    def _yaw_limit(self) -> torch.Tensor:
+        return P.yaw_rate_limit(
+            self.max_yaw, self.speed, lambda v, lo, hi: torch.clamp(v, lo, hi),
+        )
+
     def _step_plant(self) -> None:
         dt = P.DT_S
         cur_vx = self.cur_speed * self.cur_sin
@@ -632,7 +657,8 @@ class BatchedBoatSim:
             return
         err = wrap_angle_torch(self.cmd_heading - self.heading)
         yaw_rate = err / self.tau_h.clamp(min=1e-3)
-        yaw_rate = torch.clamp(yaw_rate, -self.max_yaw, self.max_yaw)
+        max_r = self._yaw_limit()
+        yaw_rate = torch.maximum(torch.minimum(yaw_rate, max_r), -max_r)
         self.yaw_rate = yaw_rate
         self.heading = wrap_angle_torch(self.heading + yaw_rate * dt)
         speed_err = self.cmd_speed - self.speed
@@ -785,7 +811,7 @@ class BatchedBoatSim:
             )
             severity = (1.0 - cpa_m / warning_range.clamp(min=1e-6)).clamp(0.0, 1.0)
             max_severity = torch.where(give_way, severity, 0.0).max(dim=1).values
-            turn = (self.yaw_rate / self.max_yaw.clamp(min=1e-6)).clamp(-1.0, 1.0)
+            turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
             colregs_turn = COLREGS_TURN_WEIGHT * max_severity * turn
         return cpa_penalty, threat, collision_any, cpa_unsafe.float(), colregs_turn
 

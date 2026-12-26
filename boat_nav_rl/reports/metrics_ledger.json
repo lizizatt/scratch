@@ -1762,6 +1762,537 @@
       }
     },
     {
+      "stage": "motorsailing_t4",
+      "run_id": "20261226_002358_motorsailing",
+      "timestamp_utc": "2026-12-26T00:29:26.868523+00:00",
+      "notes": "motorsailing-t4",
+      "parent_run_id": null,
+      "obs_schema_version": 1,
+      "obs_dim": 19,
+      "action_dim": 3,
+      "plant": {
+        "model": "motorsailing_polar",
+        "motor_max_speed_mps": 5,
+        "motor_max_power_kw": 20,
+        "pure_motor_throttle": 0.64,
+        "reward_energy_weight": 0.45
+      },
+      "training": {
+        "mode": "motorsailing",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.10.0+cu126",
+        "budget_sec": 300,
+        "wall_time_sec": 300.3,
+        "total_timesteps": 11929600,
+        "n_envs": 2048,
+        "seed": 0,
+        "current_enabled": true,
+        "train_tws_mps": [
+          4,
+          12
+        ],
+        "action_frame": "heading offset from active-waypoint bearing; sail trim; motor throttle"
+      },
+      "metrics": {
+        "eval_scenarios": 155,
+        "max_episode_steps": 900,
+        "goal_success_threshold_m": 50,
+        "episodes": 155,
+        "success_rate": 1,
+        "mean_course_vmg_mps": 2.9511,
+        "mean_energy_wh": 29.3655,
+        "mean_energy_per_km_wh": 47.2024,
+        "mean_motor_throttle": 0.057,
+        "mean_motor_fraction": 0.336,
+        "mean_tacks": 0.9419,
+        "mean_gybes": 0.4774,
+        "energy_savings_vs_pure_motor_pct": 91.07,
+        "energy_per_km_savings_vs_pure_motor_pct": 93.58
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_dim": 19,
+        "action_dim": 3,
+        "max_abs_diff_vs_ppo": 0.0000010132789611816406,
+        "max_abs_diff_per_action": {
+          "heading_over_pi": 4.76837158203125e-7,
+          "speed_action": 0.0000010132789611816406,
+          "motor_throttle": 1.1920928955078125e-7
+        },
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 4942,
+        "observations_by_current_mps": {
+          "0.0": 2455,
+          "0.4": 2487
+        },
+        "sample_interval_sec": 10
+      },
+      "motorsailing": {
+        "eval_scenarios": 155,
+        "arrival_radius_m": 50,
+        "max_episode_steps": 900,
+        "policy": {
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9511,
+            "mean_energy_wh": 29.3655,
+            "mean_energy_per_km_wh": 47.2024,
+            "mean_motor_throttle": 0.057,
+            "mean_motor_fraction": 0.336,
+            "mean_tacks": 0.9419,
+            "mean_gybes": 0.4774
+          },
+          "per_category": {
+            "upwind": {
+              "episodes": 50,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.3684,
+              "mean_energy_wh": 36.9189,
+              "mean_energy_per_km_wh": 74.4037,
+              "mean_motor_throttle": 0.09,
+              "mean_motor_fraction": 0.5356,
+              "mean_tacks": 2.04,
+              "mean_gybes": 0.02
+            },
+            "close_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.3355,
+              "mean_energy_wh": 5.7752,
+              "mean_energy_per_km_wh": 13.331,
+              "mean_motor_throttle": 0.023,
+              "mean_motor_fraction": 0.2104,
+              "mean_tacks": 0.3,
+              "mean_gybes": 0.05
+            },
+            "beam_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5694,
+              "mean_energy_wh": 2.3902,
+              "mean_energy_per_km_wh": 5.4623,
+              "mean_motor_throttle": 0.0106,
+              "mean_motor_fraction": 0.0748,
+              "mean_tacks": 0.4,
+              "mean_gybes": 0.25
+            },
+            "broad_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5646,
+              "mean_energy_wh": 2.22,
+              "mean_energy_per_km_wh": 4.9773,
+              "mean_motor_throttle": 0.0099,
+              "mean_motor_fraction": 0.0602,
+              "mean_tacks": 0.15,
+              "mean_gybes": 0.3
+            },
+            "downwind": {
+              "episodes": 30,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.9897,
+              "mean_energy_wh": 9.8587,
+              "mean_energy_per_km_wh": 21.6761,
+              "mean_motor_throttle": 0.0314,
+              "mean_motor_fraction": 0.285,
+              "mean_tacks": 0.0333,
+              "mean_gybes": 1.3
+            },
+            "windward_leeward": {
+              "episodes": 15,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6614,
+              "mean_energy_wh": 146.8159,
+              "mean_energy_per_km_wh": 164.6991,
+              "mean_motor_throttle": 0.1687,
+              "mean_motor_fraction": 0.6557,
+              "mean_tacks": 1.7333,
+              "mean_gybes": 1.4667
+            }
+          }
+        },
+        "policy_with_current": {
+          "current_mps": 0.4,
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9391,
+            "mean_energy_wh": 30.32,
+            "mean_energy_per_km_wh": 49.873,
+            "mean_motor_throttle": 0.0593,
+            "mean_motor_fraction": 0.3572,
+            "mean_tacks": 0.9226,
+            "mean_gybes": 0.4452
+          },
+          "per_category": {
+            "upwind": {
+              "episodes": 50,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.3788,
+              "mean_energy_wh": 38.6833,
+              "mean_energy_per_km_wh": 78.9646,
+              "mean_motor_throttle": 0.0934,
+              "mean_motor_fraction": 0.5836,
+              "mean_tacks": 2,
+              "mean_gybes": 0.02
+            },
+            "close_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.2629,
+              "mean_energy_wh": 6.0452,
+              "mean_energy_per_km_wh": 14.117,
+              "mean_motor_throttle": 0.0246,
+              "mean_motor_fraction": 0.2098,
+              "mean_tacks": 0.3,
+              "mean_gybes": 0.05
+            },
+            "beam_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5807,
+              "mean_energy_wh": 2.6405,
+              "mean_energy_per_km_wh": 6.2391,
+              "mean_motor_throttle": 0.0115,
+              "mean_motor_fraction": 0.0718,
+              "mean_tacks": 0.35,
+              "mean_gybes": 0.3
+            },
+            "broad_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5483,
+              "mean_energy_wh": 2.6025,
+              "mean_energy_per_km_wh": 5.0586,
+              "mean_motor_throttle": 0.0096,
+              "mean_motor_fraction": 0.0625,
+              "mean_tacks": 0.15,
+              "mean_gybes": 0.3
+            },
+            "downwind": {
+              "episodes": 30,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.987,
+              "mean_energy_wh": 11.4201,
+              "mean_energy_per_km_wh": 25.104,
+              "mean_motor_throttle": 0.0345,
+              "mean_motor_fraction": 0.2982,
+              "mean_tacks": 0.0333,
+              "mean_gybes": 1.0667
+            },
+            "windward_leeward": {
+              "episodes": 15,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6121,
+              "mean_energy_wh": 146.4714,
+              "mean_energy_per_km_wh": 168.0448,
+              "mean_motor_throttle": 0.1716,
+              "mean_motor_fraction": 0.6908,
+              "mean_tacks": 1.7333,
+              "mean_gybes": 1.5333
+            }
+          }
+        },
+        "baselines": {
+          "pure_motor": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.7323,
+              "mean_energy_wh": 328.8361,
+              "mean_energy_per_km_wh": 735.1238,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 0.4065,
+              "mean_gybes": 0.2903
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7556,
+                "mean_energy_wh": 300.6578,
+                "mean_energy_per_km_wh": 735.1677,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.56,
+                "mean_gybes": 0.02
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7916,
+                "mean_energy_wh": 297.3867,
+                "mean_energy_per_km_wh": 735.1171,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7031,
+                "mean_energy_wh": 304.0711,
+                "mean_energy_per_km_wh": 737.4561,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7335,
+                "mean_energy_wh": 301.7956,
+                "mean_energy_per_km_wh": 734.771,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7417,
+                "mean_energy_wh": 301.8904,
+                "mean_energy_per_km_wh": 738.7076,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.0333,
+                "mean_gybes": 0.6333
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.5941,
+                "mean_energy_wh": 587.6622,
+                "mean_energy_per_km_wh": 725.1795,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          },
+          "scripted_motorsail": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.2119,
+              "mean_energy_wh": 85.3336,
+              "mean_energy_per_km_wh": 186.5959,
+              "mean_motor_throttle": 0.1745,
+              "mean_motor_fraction": 0.4986,
+              "mean_tacks": 0.4065,
+              "mean_gybes": 0.2903
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.8662,
+                "mean_energy_wh": 159.8985,
+                "mean_energy_per_km_wh": 388.9017,
+                "mean_motor_throttle": 0.35,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.56,
+                "mean_gybes": 0.02
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.465,
+                "mean_energy_wh": 25.3652,
+                "mean_energy_per_km_wh": 63.5469,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7464,
+                "mean_energy_wh": 25.2502,
+                "mean_energy_per_km_wh": 61.0597,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7701,
+                "mean_energy_wh": 26.343,
+                "mean_energy_per_km_wh": 64.7899,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.0922,
+                "mean_energy_wh": 29.1422,
+                "mean_energy_per_km_wh": 71.692,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.0333,
+                "mean_gybes": 0.6333
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.8089,
+                "mean_energy_wh": 187.8903,
+                "mean_energy_per_km_wh": 235.9057,
+                "mean_motor_throttle": 0.2165,
+                "mean_motor_fraction": 0.6187,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          },
+          "pure_sail_layline": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6876,
+              "mean_energy_wh": 0,
+              "mean_energy_per_km_wh": 0,
+              "mean_motor_throttle": 0,
+              "mean_motor_fraction": 0,
+              "mean_tacks": 0.5419,
+              "mean_gybes": 0.3548
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 1.9668,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 1,
+                "mean_gybes": 0
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.1949,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.5093,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.4977,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.7603,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0,
+                "mean_gybes": 1
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.0925,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          }
+        },
+        "efficiency_vs_pure_motor": {
+          "policy": {
+            "energy_savings_vs_pure_motor_pct": 91.07,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9511,
+            "energy_per_km_savings_vs_pure_motor_pct": 93.58
+          },
+          "scripted_motorsail": {
+            "energy_savings_vs_pure_motor_pct": 74.05,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 3.2119,
+            "energy_per_km_savings_vs_pure_motor_pct": 74.62
+          },
+          "pure_sail_layline": {
+            "energy_savings_vs_pure_motor_pct": 100,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.6876,
+            "energy_per_km_savings_vs_pure_motor_pct": 100
+          }
+        },
+        "policy_efficiency_by_category_vs_pure_motor": {
+          "upwind": {
+            "energy_savings_vs_pure_motor_pct": 87.72,
+            "energy_per_km_savings_vs_pure_motor_pct": 89.88
+          },
+          "close_reach": {
+            "energy_savings_vs_pure_motor_pct": 98.06,
+            "energy_per_km_savings_vs_pure_motor_pct": 98.19
+          },
+          "beam_reach": {
+            "energy_savings_vs_pure_motor_pct": 99.21,
+            "energy_per_km_savings_vs_pure_motor_pct": 99.26
+          },
+          "broad_reach": {
+            "energy_savings_vs_pure_motor_pct": 99.26,
+            "energy_per_km_savings_vs_pure_motor_pct": 99.32
+          },
+          "downwind": {
+            "energy_savings_vs_pure_motor_pct": 96.73,
+            "energy_per_km_savings_vs_pure_motor_pct": 97.07
+          },
+          "windward_leeward": {
+            "energy_savings_vs_pure_motor_pct": 75.02,
+            "energy_per_km_savings_vs_pure_motor_pct": 77.29
+          }
+        }
+      },
+      "reproduction": {
+        "train": "OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 2048 --budget 300 --notes motorsailing-t4",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$run_id\""
+      }
+    },
+    {
       "stage": "stage4_colregs_baseline",
       "run_id": "20261225_153545",
       "timestamp_utc": "2026-12-25T15:51:05.340141+00:00",
@@ -2303,6 +2834,851 @@
         "train_parent": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=20 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 300 --reward-config experiments/stage1_nominal.json --notes stage4_nav_warmstart",
         "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode avoid --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --resume \"$nav_run_id\" --notes stage4_colregs_curriculum",
         "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$colregs_run_id\""
+      }
+    },
+    {
+      "stage": "stage2_vessel_generalization_30kn",
+      "run_id": "20261226_010704",
+      "timestamp_utc": "2026-12-26T01:17:10.781233+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": true
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": 600,
+        "wall_time_sec": 602.3,
+        "cumulative_train_sec": 1204.2,
+        "total_timesteps": 6652416,
+        "session_timesteps": -593920,
+        "parent_run_id": "20261226_005656",
+        "current_enabled": false,
+        "reward_overrides": {
+          "approach_slow": 0.0
+        }
+      },
+      "metrics": {
+        "mission_score": 0.8207,
+        "nav_score_strict": 0.5035,
+        "success_rate": 0.966,
+        "successful_episodes": 199,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_speed_mps": 8.063,
+        "directness_score": 0.4215,
+        "eval_scenarios": 206,
+        "mean_goal_zone_speed_mps": 1.457,
+        "pct_goal_zone_at_min_speed": 0.6004,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {
+          "progress": 3.3305,
+          "en_route_speed": 0.5794,
+          "cross_track": -0.1923,
+          "smooth": -0.0005,
+          "cpa": 0.0,
+          "approach_slow": 0.0,
+          "hold_overspeed": -0.1235,
+          "goal_arrival": 0.5787,
+          "hold_speed": 1.4475,
+          "hold_center": -0.0914
+        },
+        "mean_final_range_m": 31.42,
+        "median_final_range_m": 26.69,
+        "energy_score": 0.5212
+      },
+      "model_zip_url": "https://app.devin.ai/attachments/cdf9f1f7-e82c-49cd-9006-bab2fd1292d7/vessel_30kn_20261226_010704_model.zip",
+      "policy_onnx_url": "https://app.devin.ai/attachments/ea0c6989-4aa1-4300-9d01-d1e10ae67912/vessel_30kn_policy.onnx",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 3.762543201446533e-07,
+        "max_abs_speed_diff_norm": 1.3113021850585938e-06,
+        "max_abs_diff_vs_ppo": 1.3113021850585938e-06,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 2746,
+        "unique_scenarios_checked": 206,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "f0b6fba045ed9cb1499710c2ca531814017f02495a81c3377a2a44407bd82e43"
+      },
+      "vessel_generalization": {
+        "per_class": {
+          "cargo_ship": {
+            "plant": {
+              "tau_heading_s": 12.0,
+              "tau_speed_s": 15.0,
+              "max_yaw_rate_deg_s": 3.5
+            },
+            "mission_score": 0.4061,
+            "nav_score_strict": 0.2581,
+            "success_rate": 0.3058,
+            "successful_episodes": 63,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 79.88,
+            "mean_speed_mps": 3.725,
+            "energy_score": 0.8441,
+            "directness_score": 0.2911
+          },
+          "freighter": {
+            "plant": {
+              "tau_heading_s": 8.0,
+              "tau_speed_s": 10.0,
+              "max_yaw_rate_deg_s": 6.0
+            },
+            "mission_score": 0.5064,
+            "nav_score_strict": 0.3975,
+            "success_rate": 0.5291,
+            "successful_episodes": 109,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 56.15,
+            "mean_speed_mps": 4.936,
+            "energy_score": 0.7513,
+            "directness_score": 0.3383
+          },
+          "nominal_usv": {
+            "plant": {
+              "tau_heading_s": 3.0,
+              "tau_speed_s": 4.0,
+              "max_yaw_rate_deg_s": 15.0
+            },
+            "mission_score": 0.8207,
+            "nav_score_strict": 0.5035,
+            "success_rate": 0.966,
+            "successful_episodes": 199,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 31.42,
+            "mean_speed_mps": 8.063,
+            "energy_score": 0.5212,
+            "directness_score": 0.4215
+          },
+          "patrol_craft": {
+            "plant": {
+              "tau_heading_s": 1.5,
+              "tau_speed_s": 2.0,
+              "max_yaw_rate_deg_s": 22.0
+            },
+            "mission_score": 0.8272,
+            "nav_score_strict": 0.4472,
+            "success_rate": 0.9709,
+            "successful_episodes": 200,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 23.03,
+            "mean_speed_mps": 8.745,
+            "energy_score": 0.4606,
+            "directness_score": 0.3993
+          },
+          "jetski": {
+            "plant": {
+              "tau_heading_s": 0.6,
+              "tau_speed_s": 0.8,
+              "max_yaw_rate_deg_s": 45.0
+            },
+            "mission_score": 0.8199,
+            "nav_score_strict": 0.4113,
+            "success_rate": 0.966,
+            "successful_episodes": 199,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 18.17,
+            "mean_speed_mps": 9.125,
+            "energy_score": 0.4258,
+            "directness_score": 0.3683
+          }
+        },
+        "nominal_mission_score": 0.8207,
+        "nominal_success_rate": 0.966,
+        "mean_class_mission_score": 0.6761,
+        "mean_class_success_rate": 0.7476,
+        "worst_class": {
+          "name": "cargo_ship",
+          "mission_score": 0.4061,
+          "success_rate": 0.3058
+        },
+        "robustness_gap_mission_score": 0.1446,
+        "robustness_gap_success_rate": 0.2184,
+        "monte_carlo": {
+          "samples": 10,
+          "scenarios_per_sample": 40,
+          "draws": [
+            {
+              "plant": {
+                "tau_heading_s": 2.78,
+                "tau_speed_s": 3.862,
+                "max_yaw_rate_deg_s": 13.66
+              },
+              "mission_score": 0.8296,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.083,
+                "tau_speed_s": 1.6,
+                "max_yaw_rate_deg_s": 24.92
+              },
+              "mission_score": 0.8358,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.763,
+                "tau_speed_s": 9.044,
+                "max_yaw_rate_deg_s": 5.3
+              },
+              "mission_score": 0.5411,
+              "success_rate": 0.55
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.988,
+                "tau_speed_s": 3.651,
+                "max_yaw_rate_deg_s": 13.04
+              },
+              "mission_score": 0.7613,
+              "success_rate": 0.9
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.33,
+                "tau_speed_s": 7.474,
+                "max_yaw_rate_deg_s": 5.96
+              },
+              "mission_score": 0.4655,
+              "success_rate": 0.575
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.881,
+                "tau_speed_s": 2.836,
+                "max_yaw_rate_deg_s": 12.09
+              },
+              "mission_score": 0.7946,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.75,
+                "tau_speed_s": 3.913,
+                "max_yaw_rate_deg_s": 10.9
+              },
+              "mission_score": 0.7999,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.056,
+                "tau_speed_s": 1.405,
+                "max_yaw_rate_deg_s": 28.69
+              },
+              "mission_score": 0.8124,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 10.076,
+                "tau_speed_s": 13.161,
+                "max_yaw_rate_deg_s": 4.16
+              },
+              "mission_score": 0.388,
+              "success_rate": 0.35
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.392,
+                "tau_speed_s": 3.287,
+                "max_yaw_rate_deg_s": 13.36
+              },
+              "mission_score": 0.8157,
+              "success_rate": 0.95
+            }
+          ],
+          "mean_mission_score": 0.7044,
+          "std_mission_score": 0.1617,
+          "p10_mission_score": 0.4578,
+          "mean_success_rate": 0.8225,
+          "std_success_rate": 0.2248,
+          "p10_success_rate": 0.53,
+          "min_success_rate": 0.35
+        },
+        "tail_risk": {
+          "p10_success_rate": 0.53,
+          "p10_mission_score": 0.4578,
+          "worst_class_name": "cargo_ship",
+          "worst_class_success_rate": 0.3058,
+          "worst_class_mission_score": 0.4061
+        }
+      },
+      "sailing": null,
+      "colregs": null,
+      "reproduction": {
+        "prepare": ".venv/bin/python prepare.py",
+        "train_parent": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=1 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --dynamics-jitter --notes stage2_vessel_30kn_a",
+        "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=1 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --dynamics-jitter --resume \"$a_run_id\" --notes stage2_vessel_30kn_b",
+        "eval": ".venv/bin/python scripts/eval_vessel_generalization.py \"$b_run_id\" --workers 4",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$b_run_id\""
+      }
+    },
+    {
+      "stage": "stage4_colregs_30kn",
+      "run_id": "20261226_004640",
+      "timestamp_utc": "2026-12-26T00:56:48.640574+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "avoid",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": 600,
+        "wall_time_sec": 602.6,
+        "cumulative_train_sec": 904.6,
+        "total_timesteps": 6095360,
+        "session_timesteps": 2556928,
+        "parent_run_id": "20261226_004134",
+        "current_enabled": false,
+        "reward_overrides": {
+          "approach_slow": 0.0
+        }
+      },
+      "metrics": {
+        "mission_score": 0.7543,
+        "nav_score_strict": 0.4205,
+        "success_rate": 0.9257,
+        "successful_episodes": 274,
+        "collision_rate": 0.0236,
+        "cpa_unsafe_rate": 0.0236,
+        "cpa_violation_in_goal_rate": 0.0642,
+        "mean_speed_mps": 8.971,
+        "directness_score": 0.3294,
+        "eval_scenarios": 296,
+        "mean_goal_zone_speed_mps": 1.879,
+        "pct_goal_zone_at_min_speed": 0.6023,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {
+          "progress": 3.7854,
+          "en_route_speed": 0.645,
+          "cross_track": -0.2287,
+          "smooth": -0.0004,
+          "cpa": -0.8668,
+          "approach_slow": 0.0,
+          "hold_overspeed": -0.1352,
+          "goal_arrival": 0.4951,
+          "hold_speed": 1.3249,
+          "hold_center": -0.0945,
+          "goal_threat_stay": -0.6199,
+          "collision": -1.8205
+        },
+        "mean_final_range_m": 35.22,
+        "median_final_range_m": 31.92,
+        "energy_score": 0.4543
+      },
+      "model_zip_url": "https://app.devin.ai/attachments/cdc14925-6761-4f33-8fae-75bd9743c763/colregs_30kn_20261226_004640_model.zip",
+      "policy_onnx_url": "https://app.devin.ai/attachments/acee62f4-3618-4d49-8dc4-0210fdf1f5f9/colregs_30kn_policy.onnx",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 1.9371509552001953e-07,
+        "max_abs_speed_diff_norm": 9.5367431640625e-07,
+        "max_abs_diff_vs_ppo": 9.5367431640625e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 3863,
+        "unique_scenarios_checked": 296,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "3194454a345373f25e0b1dcc8188d505a788073d4b34a7a6f9e860f2ef2ab0dd"
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": {
+        "mean_safety_S": 30.3927,
+        "mean_protocol_R": 23.3249,
+        "by_rule": {
+          "R_cpa": 84.3838,
+          "R15/16": 11.2658,
+          "R15/17": 8.953,
+          "R14": 43.2773,
+          "R13/16": 66.8524,
+          "R13/17": 4.8407
+        },
+        "episodes_scored": 296,
+        "between_step_collisions": 0
+      },
+      "reproduction": {
+        "prepare": ".venv/bin/python prepare.py",
+        "train_parent": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=20 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 300 --reward-config experiments/stage1_nominal.json --notes stage4_nav_warmstart_30kn",
+        "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode avoid --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --resume \"$nav_run_id\" --notes stage4_colregs_curriculum_30kn",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$colregs_run_id\""
+      }
+    },
+    {
+      "stage": "stage1_nominal_30kn",
+      "run_id": "20261226_014342",
+      "timestamp_utc": "2026-12-26T01:53:48.374262+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": 600,
+        "wall_time_sec": 602.1,
+        "cumulative_train_sec": 904.1,
+        "total_timesteps": 6734336,
+        "session_timesteps": 3195904,
+        "parent_run_id": "20261226_004134",
+        "current_enabled": false,
+        "reward_overrides": {
+          "approach_slow": 0.0
+        }
+      },
+      "metrics": {
+        "mission_score": 0.87,
+        "nav_score_strict": 0.5176,
+        "success_rate": 0.9757,
+        "successful_episodes": 201,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_speed_mps": 8.027,
+        "directness_score": 0.5564,
+        "eval_scenarios": 206,
+        "mean_goal_zone_speed_mps": 1.147,
+        "pct_goal_zone_at_min_speed": 0.6322,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {
+          "progress": 3.453,
+          "en_route_speed": 0.5882,
+          "cross_track": -0.1246,
+          "smooth": -0.0004,
+          "cpa": 0.0,
+          "approach_slow": 0.0,
+          "hold_overspeed": -0.0939,
+          "goal_arrival": 0.5866,
+          "hold_speed": 1.4682,
+          "hold_center": -0.0541
+        },
+        "mean_final_range_m": 17.95,
+        "median_final_range_m": 14.8,
+        "energy_score": 0.5304
+      },
+      "model_zip_url": "https://app.devin.ai/attachments/a22561df-9ce9-4f9c-9ae5-8f94e6b2bf12/nominal_30kn_20261226_014342_model.zip",
+      "policy_onnx_url": "https://app.devin.ai/attachments/f37e5cf9-2ea4-4ae1-8a8a-99ca8a19bba1/nominal_30kn_policy.onnx",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 2.384185791015625e-07,
+        "max_abs_speed_diff_norm": 7.152557373046875e-07,
+        "max_abs_diff_vs_ppo": 7.152557373046875e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 2661,
+        "unique_scenarios_checked": 206,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "90204d76e2995fbc619d3dca39b631b27e9db62e8b37658e2452d8796db7eefc"
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": null,
+      "failed_attempts": [
+        {
+          "run_id": "20261226_012332",
+          "description": "fresh 900 s run, same recipe as the v6 goal-relative nominal",
+          "successful_episodes": 115,
+          "eval_scenarios": 206,
+          "mean_final_range_m": 1231.9
+        }
+      ],
+      "reproduction": {
+        "train_parent": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=20 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 300 --reward-config experiments/stage1_nominal.json --notes stage4_nav_warmstart_30kn",
+        "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --no-dynamics-jitter --resume \"$nav_run_id\" --notes stage1_nominal_30kn_resume",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$nominal_run_id\""
+      }
+    },
+    {
+      "stage": "stage2_vessel_generalization_30kn_slow_hull_recovery",
+      "run_id": "slow_vessels_20261226_153833",
+      "timestamp_utc": "2026-12-26T15:44:10.055940+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": true
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.9.1+cu126",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": null,
+        "wall_time_sec": 336.3,
+        "cumulative_train_sec": 1827.7,
+        "total_timesteps": 3276800,
+        "session_timesteps": 3276800,
+        "parent_run_id": "slow_vessels_20261226_152827/step-3276800",
+        "current_enabled": false,
+        "reward_overrides": {
+          "approach_slow": 0.0
+        }
+      },
+      "metrics": {
+        "mission_score": 0.8268,
+        "nav_score_strict": 0.5163,
+        "success_rate": 0.9757,
+        "successful_episodes": 201,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_speed_mps": 7.991,
+        "directness_score": 0.4094,
+        "eval_scenarios": 206,
+        "mean_goal_zone_speed_mps": 1.299,
+        "pct_goal_zone_at_min_speed": 0.5936,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {
+          "progress": 3.3201,
+          "en_route_speed": 0.5783,
+          "cross_track": -0.213,
+          "smooth": -0.0005,
+          "cpa": 0.0,
+          "approach_slow": 0.0021,
+          "hold_overspeed": -0.111,
+          "goal_arrival": 0.5701,
+          "hold_speed": 1.4278,
+          "hold_center": -0.081
+        },
+        "mean_final_range_m": 28.42,
+        "median_final_range_m": 24.77,
+        "energy_score": 0.5291
+      },
+      "model_zip_url": "https://app.devin.ai/attachments/a2a285f9-7c03-4226-9a0c-eaab486483b7/model.zip",
+      "policy_onnx_url": "https://app.devin.ai/attachments/d862fb8d-21bb-409e-ba15-94099135729d/policy.onnx",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 2.3234070345434787e-07,
+        "max_abs_speed_diff_norm": 1.0132789611816406e-06,
+        "max_abs_diff_vs_ppo": 1.0132789611816406e-06,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 2080,
+        "unique_scenarios_checked": 206,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "8f9c2e24575c660b836dac5e7a70b3131620eb3c897b5970022633845f74f45a"
+      },
+      "vessel_generalization": {
+        "per_class": {
+          "cargo_ship": {
+            "plant": {
+              "tau_heading_s": 12.0,
+              "tau_speed_s": 15.0,
+              "max_yaw_rate_deg_s": 3.5
+            },
+            "mission_score": 0.7663,
+            "nav_score_strict": 0.6154,
+            "success_rate": 0.7233,
+            "successful_episodes": 149,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 46.83,
+            "mean_speed_mps": 4.232,
+            "energy_score": 0.8508,
+            "directness_score": 0.339
+          },
+          "freighter": {
+            "plant": {
+              "tau_heading_s": 8.0,
+              "tau_speed_s": 10.0,
+              "max_yaw_rate_deg_s": 6.0
+            },
+            "mission_score": 0.8074,
+            "nav_score_strict": 0.6752,
+            "success_rate": 0.9223,
+            "successful_episodes": 190,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 32.08,
+            "mean_speed_mps": 5.754,
+            "energy_score": 0.732,
+            "directness_score": 0.3679
+          },
+          "nominal_usv": {
+            "plant": {
+              "tau_heading_s": 3.0,
+              "tau_speed_s": 4.0,
+              "max_yaw_rate_deg_s": 15.0
+            },
+            "mission_score": 0.8268,
+            "nav_score_strict": 0.5163,
+            "success_rate": 0.9757,
+            "successful_episodes": 201,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 28.42,
+            "mean_speed_mps": 7.991,
+            "energy_score": 0.5291,
+            "directness_score": 0.4094
+          },
+          "patrol_craft": {
+            "plant": {
+              "tau_heading_s": 1.5,
+              "tau_speed_s": 2.0,
+              "max_yaw_rate_deg_s": 22.0
+            },
+            "mission_score": 0.8137,
+            "nav_score_strict": 0.45,
+            "success_rate": 0.9806,
+            "successful_episodes": 202,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 25.25,
+            "mean_speed_mps": 8.789,
+            "energy_score": 0.4589,
+            "directness_score": 0.3483
+          },
+          "jetski": {
+            "plant": {
+              "tau_heading_s": 0.6,
+              "tau_speed_s": 0.8,
+              "max_yaw_rate_deg_s": 45.0
+            },
+            "mission_score": 0.8002,
+            "nav_score_strict": 0.4243,
+            "success_rate": 0.9757,
+            "successful_episodes": 201,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 22.36,
+            "mean_speed_mps": 9.042,
+            "energy_score": 0.4349,
+            "directness_score": 0.2822
+          }
+        },
+        "nominal_mission_score": 0.8268,
+        "nominal_success_rate": 0.9757,
+        "mean_class_mission_score": 0.8029,
+        "mean_class_success_rate": 0.9155,
+        "worst_class": {
+          "name": "cargo_ship",
+          "mission_score": 0.7663,
+          "success_rate": 0.7233
+        },
+        "robustness_gap_mission_score": 0.0239,
+        "robustness_gap_success_rate": 0.0602,
+        "monte_carlo": {
+          "samples": 10,
+          "scenarios_per_sample": 40,
+          "draws": [
+            {
+              "plant": {
+                "tau_heading_s": 2.78,
+                "tau_speed_s": 3.862,
+                "max_yaw_rate_deg_s": 13.66
+              },
+              "mission_score": 0.8343,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.083,
+                "tau_speed_s": 1.6,
+                "max_yaw_rate_deg_s": 24.92
+              },
+              "mission_score": 0.8106,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.763,
+                "tau_speed_s": 9.044,
+                "max_yaw_rate_deg_s": 5.3
+              },
+              "mission_score": 0.8038,
+              "success_rate": 0.9
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.988,
+                "tau_speed_s": 3.651,
+                "max_yaw_rate_deg_s": 13.04
+              },
+              "mission_score": 0.8194,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.33,
+                "tau_speed_s": 7.474,
+                "max_yaw_rate_deg_s": 5.96
+              },
+              "mission_score": 0.7784,
+              "success_rate": 0.95
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.881,
+                "tau_speed_s": 2.836,
+                "max_yaw_rate_deg_s": 12.09
+              },
+              "mission_score": 0.7928,
+              "success_rate": 0.925
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.75,
+                "tau_speed_s": 3.913,
+                "max_yaw_rate_deg_s": 10.9
+              },
+              "mission_score": 0.8043,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.056,
+                "tau_speed_s": 1.405,
+                "max_yaw_rate_deg_s": 28.69
+              },
+              "mission_score": 0.7979,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 10.076,
+                "tau_speed_s": 13.161,
+                "max_yaw_rate_deg_s": 4.16
+              },
+              "mission_score": 0.7556,
+              "success_rate": 0.8
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.392,
+                "tau_speed_s": 3.287,
+                "max_yaw_rate_deg_s": 13.36
+              },
+              "mission_score": 0.817,
+              "success_rate": 0.95
+            }
+          ],
+          "mean_mission_score": 0.8014,
+          "std_mission_score": 0.0211,
+          "p10_mission_score": 0.7761,
+          "mean_success_rate": 0.9425,
+          "std_success_rate": 0.0548,
+          "p10_success_rate": 0.89,
+          "min_success_rate": 0.8
+        },
+        "tail_risk": {
+          "p10_success_rate": 0.89,
+          "p10_mission_score": 0.7761,
+          "worst_class_name": "cargo_ship",
+          "worst_class_success_rate": 0.7233,
+          "worst_class_mission_score": 0.7663
+        }
+      },
+      "sailing": null,
+      "colregs": null,
+      "failed_attempts": [
+        {
+          "run_id": "slow_vessels_20261226_152827/step-3276800",
+          "description": "Pilot checkpoint superseded by refinement",
+          "successful_episodes": 187,
+          "eval_scenarios": 206,
+          "mean_final_range_m": 29.59
+        },
+        {
+          "run_id": "slow_vessels_20261226_153833/step-1638400",
+          "description": "Refinement checkpoint not selected for promotion",
+          "successful_episodes": 201,
+          "eval_scenarios": 206,
+          "mean_final_range_m": 26.89
+        }
+      ],
+      "reproduction": {
+        "prepare": ".venv/bin/python prepare.py",
+        "train_parent": "git show ed4ad905193d2a9b99b36c53c6290368091a9542:boat_nav_rl/models/vessels/model.zip > runs/shipped_v8_model.zip && OMP_NUM_THREADS=1 .venv/bin/python scripts/train_slow_vessels.py --checkpoint runs/shipped_v8_model.zip",
+        "resume": "OMP_NUM_THREADS=1 .venv/bin/python scripts/train_slow_vessels.py --refine --checkpoint \"runs/$pilot_run_id/step-3276800/model.zip\"",
+        "eval": "OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$selected_run_id\" --workers 4",
+        "export_onnx": "OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$selected_run_id\""
       }
     }
   ]

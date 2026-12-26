@@ -9,10 +9,12 @@ from prepare import (
     MAX_YAW_RATE_RPS,
     TAU_HEADING_S,
     TAU_SPEED_S,
+    TURN_REF_SPEED_MPS,
     V_MAX_MPS,
     V_MIN_MPS,
     TransferFunctionPlant,
     VesselState,
+    yaw_rate_limit,
 )
 
 
@@ -46,18 +48,21 @@ def _advance(coeffs, x, y, heading, u, v, r, cmd_heading, cmd_speed, dt, clamp, 
         surge_drag = (0.16 + 0.035 * abs(u)) * u
         sway_drag = (0.8 + 0.15 * abs(v)) * v
         yaw_drag = (0.6 + 0.4 * abs(r)) * r
-        desired_r = clamp(_wrap_angle(cmd_heading - heading) / tau_h, -max_r, max_r)
+        turn_limit = yaw_rate_limit(max_r, u, clamp)
+        desired_r = clamp(_wrap_angle(cmd_heading - heading) / tau_h, -turn_limit, turn_limit)
 
         # Thrust and rudder invert the axial drag and track the legacy setpoints,
         # subject to finite reverse thrust and reduced steering authority at low flow.
         thrust = clamp(surge_drag + (cmd_speed - u) / tau_s, -0.35 * max_thrust, max_thrust)
-        rudder_limit = max_r * (0.8 + 3.0 * u / V_MAX_MPS)
+        rudder_limit = max_r * (0.8 + 3.0 * u / TURN_REF_SPEED_MPS)
         rudder = clamp(yaw_drag + (desired_r - r) / 0.35, -rudder_limit, rudder_limit)
         u, v, r = (
             clamp(u + h * (thrust - surge_drag + v * r), V_MIN_MPS, V_MAX_MPS),
             v + h * (-sway_drag - u * r),
-            clamp(r + h * (rudder - yaw_drag), -max_r, max_r),
+            r + h * (rudder - yaw_drag),
         )
+        turn_limit = yaw_rate_limit(max_r, u, clamp)
+        r = clamp(r, -turn_limit, turn_limit)
         heading = _wrap_angle(heading + h * r)
         sh, ch = sin(heading), cos(heading)
         x = x + h * (u * sh + v * ch)

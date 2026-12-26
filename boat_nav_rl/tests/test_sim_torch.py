@@ -136,6 +136,38 @@ class TestSimTorchParity(unittest.TestCase):
             self.assertAlmostEqual(cpu_r, float(gpu_r[0]), places=2)
 
 
+class TestSlowHullSampling(unittest.TestCase):
+    def test_mixture_overrepresents_slow_presets_without_losing_coverage(self):
+        for slow, nominal in ((0.0, 0.0), (0.5, 0.0), (0.4, 0.15)):
+            sim = BatchedBoatSim(BatchedBoatSimConfig(
+                n_envs=2048, dynamics_jitter=True, slow_hull_fraction=slow, nominal_hull_fraction=nominal,
+            ), device="cpu")
+            sim.reset(seed=42)
+            observed = torch.stack((sim.tau_h, sim.tau_s, sim.max_yaw), dim=1)
+            for preset, expected_share in ((P.PLANT_FREIGHTER, slow / 2),
+                                           (P.PLANT_CARGO_SHIP, slow / 2),
+                                           (P.PLANT_NOMINAL, nominal)):
+                p = P.plant_from_dict(preset)
+                target = torch.tensor([p.tau_heading_s, p.tau_speed_s, p.max_yaw_rate_rps])
+                share = torch.isclose(observed, target).all(dim=1).float().mean().item()
+                self.assertLess(abs(share - expected_share), 0.05)
+            self.assertTrue((sim.tau_h < 1).any())
+            self.assertTrue(((sim.tau_h > 3) & (sim.tau_h < 4)).any())
+
+    def test_rejects_invalid_mixture(self):
+        for fraction in (-0.1, 1.0, float("nan")):
+            with self.assertRaisesRegex(ValueError, "must be in"):
+                BatchedBoatSim(BatchedBoatSimConfig(
+                    dynamics_jitter=True, slow_hull_fraction=fraction,
+                ), device="cpu")
+        with self.assertRaisesRegex(ValueError, "requires dynamics_jitter"):
+            BatchedBoatSim(BatchedBoatSimConfig(slow_hull_fraction=0.5), device="cpu")
+        with self.assertRaisesRegex(ValueError, "leave continuous coverage"):
+            BatchedBoatSim(BatchedBoatSimConfig(
+                dynamics_jitter=True, slow_hull_fraction=0.5, nominal_hull_fraction=0.5,
+            ), device="cpu")
+
+
 class TestColregsShaping(unittest.TestCase):
     def test_turn_shaping_direction_and_threat_gates(self):
         cases = (

@@ -5,5 +5,5 @@
 torch>=2.4.0
 gymnasium>=0.29.0
 stable-baselines3>=2.3.0
-numpy>=1.24.0
+numpy>=2.0
 tqdm>=4.66.0

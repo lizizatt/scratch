@@ -21,12 +21,27 @@ Open pages **via the server** (not `file://`):
 
 | Page | URL | Purpose |
 |------|-----|---------|
+| Planner playground | http://127.0.0.1:8765/playground.html | Drive the planners in `models/` live |
 | Train dashboard | http://127.0.0.1:8765/train.html | Start/stop training, live eval charts |
 | Scenario overview | http://127.0.0.1:8765/scenarios.html | Thumbnail grid of all eval scenarios |
 | Episode replay | http://127.0.0.1:8765/ | Step through eval traces + COLREGS panel |
 | Exercise sandbox | http://127.0.0.1:8765/exercise.html | Interactive 3-boat playground |
 
 GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
+
+## Planner playground
+
+`playground.html` drives the trained planners committed in `models/`, so `python serve.py` works from a fresh clone. A planner without a checkpoint is greyed out. To try another run, replace its checkpoint:
+
+| Planner | Checkpoint |
+|---------|------------|
+| Nominal | `models/nominal/model.zip` |
+| Vessel classes | `models/vessels/model.zip` |
+| COLREGs | `models/colregs/model.zip` |
+| Sailing | `models/sailing/sailing_model.zip` |
+| Motorsailing | `models/motorsailing/model.zip` |
+
+The powered checkpoints must be schema v8: v7 checkpoints have the same shape but were trained with the 8 m/s scaling. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
 
 ## HMS Jazzy helm policy
 
@@ -110,7 +125,7 @@ Training rollouts run as one torch batch on CUDA (`VECENV_BACKEND=auto` picks th
 
 | Layer | Module | Role |
 |-------|--------|------|
-| Fixed sim contract | `prepare.py` | Obs layout (92 floats, schema v7), plant params, scenario seeds, world bounds |
+| Fixed sim contract | `prepare.py` | Obs layout (92 floats, schema v8), plant params, scenario seeds, world bounds |
 | Plant dynamics | `dynamics.py` | 3-DOF planar model + inner-loop autopilot (torch batch + scalar mirror) |
 | GPU training sim | `sim_torch.py`, `batched_boat_vecenv.py` | `BatchedBoatSim` (N envs on CUDA), SB3 `VecEnv` wrapper |
 | Environment (CPU) | `env.py`, `env_factory.py` | `BoatNavEnv` for eval/serving, `make_env()` |
@@ -141,7 +156,11 @@ Set mode in `train_config.py` `CONFIG` or via CLI `--mode`. Curriculum phases ov
 
 ### Sailing mode
 
-`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. It is CLI-only; the UI, curriculum, reward configs and `exercise.py` cover the powered-boat modes. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. Sailing is CLI-only. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+
+`--mode motorsailing` uses the same wind observations and adds motor throttle and an electrical energy penalty. Training writes `motorsailing_model.zip` and `motorsailing_metrics.json`, including Wh/km and a pure-motor baseline. Select the run in the Exercise playground to change wind and waypoints and see live power, energy and savings. See the [motorsailing results and repeat commands](reports/metrics_ledger.md#motorsailing).
+
+New sailing and motorsailing runs use the 26-float sailing schema v2 and support wind from 0 to 12 m/s on reset. The bundled Playground v1 checkpoints still run using their original 19 observation fields; new ONNX exports use schema v2.
 
 ---
 
@@ -247,7 +266,7 @@ boat_nav_rl/
 
 Defines what the policy sees and how the plant responds:
 
-- **92-dim observation** (schema v7): own state, water current, contacts and mask, active waypoint and final destination with validity flags, and three clipped log ratios for heading lag, speed lag, and yaw-rate limit relative to nominal
+- **92-dim observation** (schema v8): own state, water current, contacts and mask, active waypoint and final destination with validity flags, and three clipped log ratios for heading lag, speed lag, and yaw-rate limit relative to nominal
 - **Plant parameters**: heading/speed lag, yaw-rate limits; correlated jetski ↔ cargo ship domain randomization. `PlantParams.to_plant()` builds the 3-DOF `PlanarDynamicsPlant` from `dynamics.py` by default (`PLANT_MODEL=tf` selects the legacy first-order plant)
 - **Scenario seeds**: written to `runs/train_seeds.json` and `runs/eval_seeds.json` via `python prepare.py`
 - **World bounds** shared with Exercise (`WORLD_BOUNDS`)
@@ -367,6 +386,8 @@ All routes return JSON. Training pages poll these endpoints.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/health` | Server + torch device info |
+| GET | `/api/play/planners` | Playground planners and their held-out results |
+| POST | `/api/play/new`, `/command`, `/step` | Playground session: create, edit the scene, advance |
 | GET | `/api/runs` | List recent runs |
 | GET | `/api/latest` | Latest completed run payload |
 | GET | `/api/runs/<id>` | Metrics + enriched eval traces |
@@ -465,7 +486,7 @@ See [`TESTING.md`](TESTING.md) for manual smoke steps.
 
 ## Deployment path (future)
 
-[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 92` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v7 checkpoint with `python -m scripts.export_onnx <run_id>`. The policy action `a0` is a heading offset from the active-waypoint bearing (`heading = goal_bearing + a0·π`); the exported ONNX graph adds the bearing itself, so its output stays absolute `heading/π`. Checkpoints from earlier schemas must be retrained for v7. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
+[`interface/boat_nav_rl_interface.h`](interface/boat_nav_rl_interface.h) defines `BNRL_OBS_FLAT_LEN = 92` and the C struct layout matching `prepare.pack_observation()`. Install optional ONNX verification dependencies with `pip install onnx onnxruntime`, then export a schema v8 checkpoint with `python -m scripts.export_onnx <run_id>`. The policy action `a0` is a heading offset from the active-waypoint bearing (`heading = goal_bearing + a0·π`); the exported ONNX graph adds the bearing itself, so its output stays absolute `heading/π`. Checkpoints from earlier schemas must be retrained for v8. The speed action spans 0 to 30 knots (15.43 m/s); above 8 m/s the yaw-rate cap falls as 1/speed, so turning radius grows with speed squared. The production plan (C++ `bnrl_step`, authoritative COLREGs in vehicle stack) is in [`SCOPE.md`](SCOPE.md).
 
 ---
 

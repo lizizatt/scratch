@@ -8,8 +8,13 @@
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 | 3 — Sailing v2 fidelity (see below) | `20261226_195633_sailing` | 155 (15 two-leg) | — | 123/155 (79.35%) | — | — | — | — | — |
+| Motorsailing (see below) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
+| 1 — Nominal, 30 kn | `20261226_014342` | 206 (69) | 0.8700 | 201/206 (97.57%) | 0% / 0% | 17.95 m | 8.027 m/s | 0.5304 | 0.5564 |
+| 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
+| 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
+| 2 — Slow-hull recovery, 30 kn (nominal USV) | `slow_vessels_20261226_153833` | 206 (69) | 0.8268 | 201/206 (97.57%) | 0.00% / 0.00% | 28.42 m | 7.991 m/s | 0.5291 | 0.4094 |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
 
@@ -182,6 +187,112 @@ run_id=<run_id printed by training>
 
 Training wrote the full per-category results to `runs/20261226_195633_sailing/sailing_metrics.json`; they are also recorded under `sailing` in the [JSON ledger](metrics_ledger.json).
 
+## Motorsailing
+
+`20261226_002358_motorsailing` is a fresh PPO run on a Tesla T4: 2,048 batched CUDA environments, 11,929,600 steps in 300.3 s before evaluation (300 s budget, torch 2.10.0+cu126, seed 0). It uses sailing's 19-float wind-frame observation and adds motor throttle to the heading-offset and sail-trim actions. Training penalizes motor energy (`W_ENERGY = 0.45`).
+
+The simulator combines sail polar speed and motor thrust, capped at the boat's maximum speed. At full throttle the motor alone targets 5 m/s and draws 20 kW; modeled power scales with throttle to the 1.5 power. The pure-motor baseline furls its sails, points at the mark, and targets 4 m/s (64% throttle). These are simulation results, not measurements from a hull or powertrain.
+
+On the same 155 held-out cases as Sailing, including 15 two-leg courses, PPO reached every final mark (within 50 m, after rounding any intermediate waypoint, within 900 s). It used **91.07% less energy per episode** and **93.58% less energy per kilometer** than pure motoring. Mean course VMG was 2.95 m/s vs 3.73 m/s under pure motor—an energy saving at the cost of speed. PPO was faster than the pure-sail layline controller, which completed the same courses with no motor energy.
+
+| Point of sail | Cases | Success | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Wh saved vs pure motor | Wh/km saved vs pure motor |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Upwind (0–30°) | 50 | 100.0% | 2.3684 | 36.9189 | 74.4037 | 87.72% | 89.88% |
+| Close reach (60°) | 20 | 100.0% | 3.3355 | 5.7752 | 13.3310 | 98.06% | 98.19% |
+| Beam reach (90°) | 20 | 100.0% | 3.5694 | 2.3902 | 5.4623 | 99.21% | 99.26% |
+| Broad reach (135°) | 20 | 100.0% | 3.5646 | 2.2200 | 4.9773 | 99.26% | 99.32% |
+| Downwind (165–180°) | 30 | 100.0% | 2.9897 | 9.8587 | 21.6761 | 96.73% | 97.07% |
+| Windward-leeward (2 legs) | 15 | 100.0% | 2.6614 | 146.8159 | 164.6991 | 75.02% | 77.29% |
+| All | 155 | 100.0% | 2.9511 | 29.3655 | 47.2024 | 91.07% | 93.58% |
+
+*Course VMG* is course progress divided by elapsed time. *Energy intensity* averages per-episode motor Wh per kilometer traveled over ground. Savings compare each mean against the matching no-current pure-motor mean; the 0.4 m/s current row below has no current-matched baseline.
+
+| Controller | Success | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Wh saved vs pure motor | Wh/km saved vs pure motor |
+|---|---:|---:|---:|---:|---:|---:|
+| PPO | 100.0% | 2.9511 | 29.3655 | 47.2024 | 91.07% | 93.58% |
+| PPO, 0.4 m/s current | 100.0% | 2.9391 | 30.3200 | 49.8730 | — | — |
+| `pure_motor` | 100.0% | 3.7323 | 328.8361 | 735.1238 | 0.00% | 0.00% |
+| `scripted_motorsail` | 100.0% | 3.2119 | 85.3336 | 186.5959 | 74.05% | 74.62% |
+| `pure_sail_layline` | 100.0% | 2.6876 | 0.0000 | 0.0000 | 100.00% | 100.00% |
+
+ONNX Runtime 1.32.0 matched deterministic SB3 PPO setpoints for 4,942 observations sampled every 10 s along live held-out trajectories (2,455 without current, 2,487 with 0.4 m/s current). Maximum absolute difference: `1.01327896e-6`. The v1 graph accepts 19 floats and emits `[heading/π, normalized speed, motor throttle]`.
+
+To repeat from `boat_nav_rl/` with CUDA PyTorch, ONNX and ONNX Runtime installed (use the run ID printed by training):
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 2048 --budget 300 --notes motorsailing-t4
+run_id=20261226_002358_motorsailing  # Replace with the new run ID after retraining.
+.venv/bin/python scripts/export_onnx.py "$run_id"
+OMP_NUM_THREADS=1 .venv/bin/python - "$run_id" <<'PY'
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import onnx
+import onnxruntime as ort
+import torch
+from stable_baselines3 import PPO
+
+import motorsailing as M
+import prepare as P
+import sailing as S
+from motorsailing_train import CHECKPOINT_NAME, EVAL_CURRENT_MPS
+
+run = Path("runs") / sys.argv[1]
+model = PPO.load(run / CHECKPOINT_NAME, device="cpu")
+path = run / "policy.onnx"
+onnx.checker.check_model(str(path))
+options = ort.SessionOptions()
+options.intra_op_num_threads = 1
+session = ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+assert session.get_inputs()[0].shape == ["batch", M.MOTORSAILING_OBS_DIM]
+assert session.get_outputs()[0].shape == ["batch", M.MOTORSAILING_ACTION_DIM]
+counts, max_diff = {}, np.zeros(M.MOTORSAILING_ACTION_DIM, dtype=np.float64)
+for current in (0.0, EVAL_CURRENT_MPS):
+    cases = S.build_eval_cases(current_mps=current)
+    sim = M.MotorsailingSim(len(cases))
+    obs = sim.reset_to(cases)
+    live = torch.ones(len(cases), dtype=torch.bool)
+    samples = []
+    for step in range(S.MAX_STEPS):
+        if not live.any():
+            break
+        if step * P.DT_S % 10 == 0:
+            samples.append(obs[live].numpy())
+        action, _ = model.predict(obs.numpy(), deterministic=True)
+        out = sim.step(torch.from_numpy(action))
+        live &= ~(out["terminated"] | out["truncated"])
+        obs = sim.observe()
+    sampled = np.concatenate(samples)
+    counts[str(current)] = len(sampled)
+    for rows in np.array_split(sampled, max(1, math.ceil(len(sampled) / 1024))):
+        action, _ = model.predict(rows, deterministic=True)
+        heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(rows), torch.from_numpy(action))
+        expected = torch.stack((heading / math.pi, 2 * (speed - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1,
+                                throttle), dim=-1).numpy()
+        actual, = session.run(["action"], {"obs": rows})
+        np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=0)
+        max_diff = np.maximum(max_diff, np.abs(actual - expected).max(axis=0))
+
+print(json.dumps({
+    "verified": True,
+    "obs_dim": M.MOTORSAILING_OBS_DIM,
+    "action_dim": M.MOTORSAILING_ACTION_DIM,
+    "max_abs_diff_vs_ppo": float(max_diff.max()),
+    "max_abs_diff_per_action": dict(zip(("heading_over_pi", "speed_action", "motor_throttle"), max_diff.tolist())),
+    "onnxruntime_version": ort.__version__,
+    "observations_checked": sum(counts.values()),
+    "observations_by_current_mps": counts,
+    "sample_interval_sec": 10,
+}, indent=2))
+PY
+```
+
+Training writes `runs/<run_id>/motorsailing_metrics.json`. The [JSON ledger](metrics_ledger.json) contains the full policy and baseline results under `motorsailing`.
+
+
 ## Stage 4 — COLREGs baseline
 
 `20261225_153545` is a fresh PPO `avoid` run on a Tesla T4: 512 batched CUDA environments, 9,882,624 steps, and 902.7 s before final evaluation (900 s training budget). It used the fixed nominal 3-DOF plant (3 s heading and 4 s speed time constants, 15°/s yaw cap), without plant jitter, current, or robust eval. Training sampled from 550 traffic seeds, used `approach_slow=0`, and applied up to ±0.5 reward per step for starboard/port turns while an approaching head-on or starboard-bow threat was active.
@@ -268,3 +379,51 @@ PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURR
 colregs_run_id=20261225_155914
 .venv/bin/python scripts/export_onnx.py "$colregs_run_id"
 ```
+
+## 30-knot speed envelope (schema v8)
+
+The powered-boat speed limit is 30 knots (15.43 m/s), up from 8 m/s. Up to 8 m/s the yaw-rate cap is the plant's `max_yaw_rate`, as before. Above 8 m/s it is `max_yaw_rate * 8 / speed`, which holds lateral acceleration constant, so turning radius grows with speed squared. Schema v8 keeps 92 floats but rescales the speed and relative-velocity features and `action[1]`, so v7 checkpoints must be retrained. The stage 1 and 4 rows above dated 20261225 were measured at the 8 m/s limit. Sailing keeps its own 8 m/s scale and was not retrained.
+
+Both 30 kn runs used a Tesla T4 with 512 batched environments (torch 2.16.0+cu132), with the same reward weights and time budgets as the 8 m/s runs. Contact speeds, scenarios and world bounds are unchanged.
+
+Stage 4 (`20261226_004640`): 274/296 successes, 2.36% collisions (v7: 284/296, 4.05%), mission 0.7543 (v7: 0.7626), mean speed 8.971 m/s (v7: 5.984), COLREGs S 30.39 / R 23.32 (v7: 32.10 / 23.33). Collisions are tested at step ends; a swept check between steps over the same 296 episodes found no additional ones.
+
+Stage 2 (`20261226_010704`) per vessel class. The slow-turning classes lost many missions:
+
+| Class | Max yaw rate (deg/s) | Radius at 8 m/s | Radius at 30 kn | v7 successes | v8 successes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cargo_ship | 3.5 | 131 m | 487 m | 104/206 | 63/206 |
+| freighter | 6.0 | 76 m | 284 m | 183/206 | 109/206 |
+| nominal_usv | 15.0 | 31 m | 114 m | 202/206 | 199/206 |
+| patrol_craft | 22.0 | 21 m | 78 m | 202/206 | 200/206 |
+| jetski | 45.0 | 10 m | 38 m | 200/206 | 199/206 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus the active-waypoint bearing on 3,863 stage 4 and 2,746 stage 2 observations, sampled every 10 steps over the held-out trajectories (maximum normalized difference `1.31e-06`).
+
+Artifacts: [stage 4 model.zip](https://app.devin.ai/attachments/cdc14925-6761-4f33-8fae-75bd9743c763/colregs_30kn_20261226_004640_model.zip), [stage 4 policy.onnx](https://app.devin.ai/attachments/acee62f4-3618-4d49-8dc4-0210fdf1f5f9/colregs_30kn_policy.onnx), [stage 2 model.zip](https://app.devin.ai/attachments/cdf9f1f7-e82c-49cd-9006-bab2fd1292d7/vessel_30kn_20261226_010704_model.zip), [stage 2 policy.onnx](https://app.devin.ai/attachments/ea0c6989-4aa1-4300-9d01-d1e10ae67912/vessel_30kn_policy.onnx). Reproduction commands are in `metrics_ledger.json`.
+
+The 30 kn nominal model (`20261226_014342`) is the 300 s stage 4 warm start resumed for 600 s. A fresh 900 s run (`20261226_012332`), the recipe used for the 8 m/s nominal model, succeeded in only 115/206 with a mean final range of 1232 m. [model.zip](https://app.devin.ai/attachments/a22561df-9ce9-4f9c-9ae5-8f94e6b2bf12/nominal_30kn_20261226_014342_model.zip), [policy.onnx](https://app.devin.ai/attachments/f37e5cf9-2ea4-4ae1-8a8a-99ca8a19bba1/nominal_30kn_policy.onnx). PR #24 shipped these three 30 kn runs in `models/nominal`, `models/vessels` and `models/colregs`.
+
+## 30-knot slow-hull recovery (schema v8)
+
+On the shipped v8 model, all 143 cargo and 97 freighter failures timed out. Of those, 96 cargo and 78 freighter runs entered the unfinished active waypoint’s 50 m zone and finished outside it; 46 cargo and 19 freighter runs never entered. The cargo ship in the remaining run was still inside at timeout. At timeout, 142 cargo and all 97 freighter failures were at or below 0.15 m/s. Allowing the 79 prematurely capped multi-leg failures their full mission budgets recovered one cargo run and no freighter runs.
+
+The T4 pilot warm-started from `20261226_010704` with a 25% freighter / 25% cargo ship / 50% continuous jitter mix. The refinement warm-started from the 3,276,800-step pilot checkpoint and used 20% freighter / 20% cargo ship / 15% nominal USV / 45% continuous jitter. Both used seed 24, 512 batched environments, `approach_slow=0`, `ent_coef=0`, and linear learning-rate decay (pilot: `1.5e-4` to `3e-5`; refinement: `5e-5` to `1e-5`). The refinement’s 3,276,800 steps took 336.3 s.
+
+Each class ran the same 206 held-out current-free, traffic-free navigation cases (69 multi-leg). Monte Carlo uses 10 seeded plant draws × 40 scenarios. Cells show success / mission score.
+
+| Vessel or aggregate | v7 (8 m/s) | Shipped v8 | Pilot (3.28M) | Refinement (1.64M) | Refinement (3.28M) **(promoted)** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cargo ship | 104/206 / 0.4609 | 63/206 / 0.4061 | 140/206 / 0.6998 | 133/206 / 0.7330 | 149/206 / 0.7663 |
+| Freighter | 183/206 / 0.7569 | 109/206 / 0.5064 | 183/206 / 0.7825 | 183/206 / 0.7962 | 190/206 / 0.8074 |
+| Nominal USV | 202/206 / 0.8609 | 199/206 / 0.8207 | 187/206 / 0.7788 | 201/206 / 0.8331 | 201/206 / 0.8268 |
+| Patrol craft | 202/206 / 0.8663 | 200/206 / 0.8272 | 201/206 / 0.8204 | 202/206 / 0.8238 | 202/206 / 0.8137 |
+| Jetski | 200/206 / 0.8383 | 199/206 / 0.8199 | 199/206 / 0.8100 | 204/206 / 0.8143 | 201/206 / 0.8002 |
+| Class mean | 86.51% / 0.7567 | 74.76% / 0.6761 | 88.35% / 0.7783 | 89.61% / 0.8001 | 91.55% / 0.8029 |
+| MC p10 | 87.00% / 0.7558 | 53.00% / 0.4578 | 84.75% / 0.7373 | 86.50% / 0.7570 | 89.00% / 0.7761 |
+
+Promoted `slow_vessels_20261226_153833` (see the [JSON ledger](metrics_ledger.json) for per-class and Monte Carlo details). The selection prioritizes retaining both slow-hull recoveries, then nominal and Monte Carlo performance. The checkpoints were compared on this evaluation suite; the table is not an independent post-selection estimate.
+
+The unchanged schema-v8 exporter used 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO with absolute waypoint-adjusted heading on 2,080 observations: all initial observations and every tenth step through step 50 for every fifth scenario, across all five hulls. Maximum normalized differences were `2.32e-07` (circular heading) and `1.01e-06` (speed). [model.zip](https://app.devin.ai/attachments/a2a285f9-7c03-4226-9a0c-eaab486483b7/model.zip) · [policy.onnx](https://app.devin.ai/attachments/d862fb8d-21bb-409e-ba15-94099135729d/policy.onnx).
+
+The `reproduction` commands in the JSON ledger start from the historical PR #24 checkpoint, not the replacement now in `models/vessels/`. Use the run IDs printed by the pilot and refinement commands.
