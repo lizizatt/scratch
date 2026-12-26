@@ -21,16 +21,23 @@ sys.path.insert(0, str(ROOT))
 import prepare as P
 from batched_boat_vecenv import BatchedBoatVecEnv
 from device_util import configure_training_backend
-from rewards import get_reward_config
+from rewards import RewardConfig, get_reward_config
 from scenario_seeds import train_seeds_for_mode
 from sim_torch import BatchedBoatSimConfig
 
 
 class Milestones(BaseCallback):
-    def __init__(self, run_dir: Path, metadata: dict, steps: int, sections: int) -> None:
+    def __init__(
+        self, run_dir: Path, metadata: dict, steps: int, sections: int, *,
+        current_enabled: bool, reward_config: RewardConfig,
+    ) -> None:
         super().__init__()
         self.run_dir = run_dir
-        self.metadata = metadata
+        self.metadata = dict(metadata, current_enabled=current_enabled, config={
+            "current_enabled": current_enabled,
+            "reward_weights": reward_config.to_weights_dict(),
+            "gated_hold": reward_config.gated_hold,
+        })
         self.started = time.monotonic()
         self.checkpoints = {i * (steps // sections) for i in range(1, sections)}
 
@@ -65,11 +72,12 @@ def main() -> None:
         parser.error("CUDA is required")
 
     configure_training_backend("cuda")
+    reward_config = replace(get_reward_config(), w_approach_slow=0.0)
     cfg = BatchedBoatSimConfig(
         mode="navigate", n_envs=512, train_seeds=train_seeds_for_mode("navigate"),
         dynamics_jitter=True, slow_hull_fraction=0.4 if args.refine else 0.5,
         nominal_hull_fraction=0.15 if args.refine else 0.0,
-        reward_config=replace(get_reward_config(), w_approach_slow=0.0),
+        reward_config=reward_config,
     )
     env = BatchedBoatVecEnv(cfg, device="cuda", seed=args.seed)
     lr_start, lr_end = (5e-5, 1e-5) if args.refine else (1.5e-4, 3e-5)
@@ -83,14 +91,14 @@ def main() -> None:
         run_dir.mkdir()
         print(f"Training {run_dir.name} for {steps:,} steps on {torch.cuda.get_device_name()}", flush=True)
         milestones = Milestones(run_dir, {
-            "mode": "navigate", "current_enabled": cfg.current_enabled, "seed": args.seed,
+            "mode": "navigate", "seed": args.seed,
             "parent_checkpoint": str(args.checkpoint), "parent_timesteps": model.num_timesteps,
             "slow_hull_fraction": cfg.slow_hull_fraction, "n_envs": cfg.n_envs,
             "nominal_hull_fraction": cfg.nominal_hull_fraction,
             "device": "cuda", "gpu": torch.cuda.get_device_name(), "torch_version": torch.__version__,
             "learning_rate_start": lr_start, "learning_rate_end": lr_end, "ent_coef": model.ent_coef,
             "obs_schema_version": P.OBS_SCHEMA_VERSION,
-        }, steps, sections)
+        }, steps, sections, current_enabled=cfg.current_enabled, reward_config=reward_config)
         model.learn(total_timesteps=steps, callback=milestones, log_interval=25)
         milestones.save_checkpoint(run_dir)
     finally:
