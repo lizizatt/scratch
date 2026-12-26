@@ -1,0 +1,319 @@
+"""Motorsailing propulsion, efficiency metrics, training and ONNX ABI."""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import torch
+from stable_baselines3 import PPO
+
+import exercise as EX
+import motorsailing as M
+import motorsailing_train as MT
+import prepare as P
+import sailing as S
+import sailing_train
+import serve
+import train
+from env import BoatNavEnv
+from scripts import export_onnx
+
+HEADER = Path(__file__).resolve().parents[1] / "interface" / "boat_nav_rl_interface.h"
+
+
+class MotorsailingPhysicsTests(unittest.TestCase):
+    def test_setpoints_mix_propulsion_and_motor_through_no_go(self) -> None:
+        cases = [
+            S.SailingCase("beam", 0.0, 8.0, math.pi / 2, 0.0, 300.0, 0.0, 300.0, 0.0),
+            S.SailingCase("upwind", 0.0, 8.0, 0.0, 0.0, 0.0, 300.0, 0.0, 300.0),
+        ]
+        sim = M.MotorsailingSim(len(cases))
+        obs = sim.reset_to(cases)
+        action = torch.tensor([[0.0, 1.0, -0.5]] * len(cases))
+        heading, speed, trim, throttle = M.action_to_setpoints(obs, action)
+        torch.testing.assert_close(heading, torch.tensor([math.pi / 2, 0.0]))
+        torch.testing.assert_close(trim, torch.ones(2))
+        torch.testing.assert_close(throttle, torch.full((2,), 0.25))
+        torch.testing.assert_close(speed, torch.tensor([math.hypot(4.0, 2.5), 2.5]))
+
+        action[:, 2] = -1.0
+        torch.testing.assert_close(M.action_to_setpoints(obs, action)[1], torch.tensor([4.0, 0.0]))
+        action[:, 2] = 1.0
+        torch.testing.assert_close(
+            M.combined_speed(torch.tensor([math.pi / 2]), torch.tensor([12.0]),
+                             torch.tensor([1.0]), torch.tensor([1.0])),
+            torch.tensor([math.hypot(4.7, 5.0)]),
+        )
+        sim.step(action)
+        self.assertGreater(float(sim.y[1]), 0.0)
+        self.assertGreater(float(sim.speed[1]), 0.0)
+
+    def test_motor_power_reward_and_energy_reset(self) -> None:
+        torch.testing.assert_close(
+            M.motor_power_kw(torch.tensor([-1.0, 0.0, 0.25, 1.0, 2.0])),
+            torch.tensor([0.0, 0.0, 2.5, 20.0, 20.0]),
+        )
+        base = S.SailingCase("upwind", 0.0, 8.0, 0.0, 0.0, 0.0, 300.0, 0.0, 300.0)
+        sim = M.MotorsailingSim(2)
+        obs = sim.reset_to([base, base])
+        sailing = S.SailingSim(1)
+        sailing_obs = sailing.reset_to([base])
+        torch.testing.assert_close(obs[0], sailing_obs[0])
+        out = sim.step(torch.tensor([[0.0, 1.0, -1.0], [0.0, 1.0, -0.5]]))
+        torch.testing.assert_close(sim.energy_wh, torch.tensor([0.0, 2.5 * P.DT_S / 3.6]))
+        torch.testing.assert_close(sim.motor_steps, torch.tensor([0, 1]))
+        torch.testing.assert_close(out["reward"][0], sailing.step(torch.tensor([[0.0, 1.0]]))["reward"][0])
+        expected_motor_reward = S.W_PROGRESS_PER_M * sim.y[1] - S.W_TIME - M.W_ENERGY * 0.25**1.5
+        torch.testing.assert_close(out["reward"][1], expected_motor_reward, atol=1e-5, rtol=0)
+        sim.reset_indices(torch.tensor([1]))
+        torch.testing.assert_close(sim.energy_wh, torch.zeros(2))
+        torch.testing.assert_close(sim.motor_steps, torch.zeros(2, dtype=torch.long))
+
+
+class MotorsailingMetricsTests(unittest.TestCase):
+    def test_scripted_motorsail_uses_less_energy_without_losing_arrivals(self) -> None:
+        cases = S.build_eval_cases()
+        motor = M.evaluate(M.pure_motor_controller, cases)
+        hybrid = M.evaluate(M.scripted_motorsail_controller, cases)
+        sail = M.evaluate(M.pure_sail_layline_controller, cases)
+        self.assertEqual(hybrid["overall"]["success_rate"], motor["overall"]["success_rate"])
+        self.assertEqual(motor["overall"]["success_rate"], 1.0)
+        self.assertEqual(sail["overall"]["mean_energy_wh"], 0.0)
+        self.assertLess(hybrid["overall"]["mean_energy_wh"], motor["overall"]["mean_energy_wh"])
+        self.assertLess(hybrid["overall"]["mean_energy_per_km_wh"], motor["overall"]["mean_energy_per_km_wh"])
+        self.assertGreater(hybrid["overall"]["mean_motor_fraction"], 0.0)
+        self.assertLess(hybrid["overall"]["mean_motor_fraction"], 1.0)
+        self.assertEqual(set(hybrid["per_category"]), {case.category for case in cases})
+
+    def test_empty_and_invalid_eval(self) -> None:
+        self.assertEqual(
+            M.evaluate(M.pure_motor_controller, []), {"overall": {"episodes": 0}, "per_category": {}}
+        )
+        with self.assertRaisesRegex(ValueError, "max_steps must be positive"):
+            M.evaluate(M.pure_motor_controller, S.build_eval_cases(), max_steps=0)
+
+
+class TrainExportTests(unittest.TestCase):
+    def test_header_matches_shared_observation_and_action(self) -> None:
+        text = HEADER.read_text(encoding="utf-8")
+        self.assertIn("#define BNRL_MOTORSAILING_OBS_FLAT_LEN BNRL_SAILING_OBS_FLAT_LEN", text)
+        self.assertRegex(text, rf"#define BNRL_SAILING_OBS_FLAT_LEN {M.MOTORSAILING_OBS_DIM}\b")
+        self.assertRegex(text, rf"#define BNRL_MOTORSAILING_SCHEMA_VERSION {M.MOTORSAILING_SCHEMA_VERSION}\b")
+        self.assertRegex(text, rf"#define BNRL_MOTORSAILING_ACTION_DIM {M.MOTORSAILING_ACTION_DIM}\b")
+        self.assertIn("double motor_throttle;", text)
+        self.assertIn("bnrl_motorsailing_action_from_flat(", text)
+
+    def test_vecenv_autoreset_and_shapes(self) -> None:
+        env = MT.MotorsailingVecEnv(3, "cpu")
+        env.sim.max_steps = 1
+        self.assertEqual(env.reset().shape, (3, M.MOTORSAILING_OBS_DIM))
+        self.assertEqual(env.action_space.shape, (M.MOTORSAILING_ACTION_DIM,))
+        obs, reward, done, infos = env.step(np.zeros((3, M.MOTORSAILING_ACTION_DIM), dtype=np.float32))
+        self.assertEqual(obs.shape, (3, M.MOTORSAILING_OBS_DIM))
+        self.assertTrue(np.isfinite(reward).all())
+        self.assertTrue(done.all())
+        self.assertTrue(infos[0]["TimeLimit.truncated"])
+        self.assertEqual(infos[0]["terminal_observation"].shape, (M.MOTORSAILING_OBS_DIM,))
+        torch.testing.assert_close(env.sim.energy_wh, torch.zeros(3))
+
+    def test_train_dispatch(self) -> None:
+        with patch.object(sys, "argv", ["train.py", "--mode", "motorsailing", "--n-envs", "8"]), patch.multiple(
+            train.C, MODE=train.C.MODE, N_ENVS=train.C.N_ENVS
+        ), patch.object(MT, "train") as run:
+            train.main()
+        self.assertEqual(run.call_args.kwargs["n_envs"], 8)
+
+    def test_onnx_matches_policy_commands_and_rejects_wrong_action_dim(self) -> None:
+        try:
+            import onnx
+            import onnxruntime as ort
+        except ImportError:
+            self.skipTest("ONNX verification requires onnx and onnxruntime")
+        env = MT.MotorsailingVecEnv(6, "cpu", seed=9)
+        model = MT.make_model(env, "cpu", n_steps=4, batch_size=24, n_epochs=1, seed=9)
+        model.learn(total_timesteps=24)
+        obs = env.reset()
+        actions, _ = model.predict(obs, deterministic=True)
+        heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(obs), torch.from_numpy(actions))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(export_onnx, "RUNS_DIR", Path(tmp)):
+            run_dir = Path(tmp) / "hybrid"
+            model.save(run_dir / MT.CHECKPOINT_NAME)
+            out = export_onnx.export_onnx(run_dir.name, run_dir / "policy.onnx")
+            onnx.checker.check_model(str(out))
+            meta = json.loads(out.with_suffix(".metadata.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["training_mode"], "motorsailing")
+            self.assertEqual(meta["obs_dim"], M.MOTORSAILING_OBS_DIM)
+            self.assertEqual(meta["obs_schema_version"], M.MOTORSAILING_SCHEMA_VERSION)
+            self.assertEqual(meta["action_dim"], M.MOTORSAILING_ACTION_DIM)
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 1
+            session = ort.InferenceSession(str(out), sess_options=options, providers=["CPUExecutionProvider"])
+            self.assertEqual(session.get_outputs()[0].shape, ["batch", M.MOTORSAILING_ACTION_DIM])
+            actual, = session.run(None, {"obs": obs})
+            single, = session.run(None, {"obs": obs[:1]})
+            np.testing.assert_allclose(single, actual[:1], atol=1e-5)
+            torch.testing.assert_close(
+                S.wrap(torch.from_numpy(actual[:, 0]) * math.pi - heading), torch.zeros_like(heading),
+                atol=1e-5, rtol=0,
+            )
+            np.testing.assert_allclose(actual[:, 1], 2.0 * (speed - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1.0,
+                                       atol=1e-5)
+            np.testing.assert_allclose(actual[:, 2], throttle, atol=1e-5)
+
+            invalid = sailing_train.make_model(sailing_train.SailingVecEnv(2, "cpu"), "cpu")
+            invalid.save(run_dir / MT.CHECKPOINT_NAME)
+            with self.assertRaisesRegex(ValueError, "action shape"):
+                export_onnx.export_onnx(run_dir.name, out)
+
+
+class MotorsailingExerciseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.runs = Path(tmp.name)
+        cls.hybrid_id = "20261226_000002_motorsailing"
+        cls.powered_id = "20261226_000001"
+        hybrid = cls.runs / cls.hybrid_id
+        powered = cls.runs / cls.powered_id
+        hybrid.mkdir()
+        powered.mkdir()
+        env = MT.MotorsailingVecEnv(2, "cpu")
+        model = MT.make_model(env, "cpu", n_steps=2, batch_size=4, seed=0)
+        with torch.no_grad():
+            model.policy.action_net.weight.zero_()
+            model.policy.action_net.bias.copy_(torch.tensor([0.0, 1.0, 2.0 * M.PURE_MOTOR_THROTTLE - 1.0]))
+        model.save(hybrid / MT.CHECKPOINT_NAME)
+        (hybrid / "motorsailing_metrics.json").write_text(json.dumps({
+            "mode": "motorsailing", "evaluation": {"policy": {"overall": {"success_rate": 1.0}}},
+        }), encoding="utf-8")
+        PPO("MlpPolicy", BoatNavEnv(), n_steps=2, batch_size=2, device="cpu").save(powered / "model")
+        (powered / "metrics.json").write_text('{"mode": "navigate", "nav_score": 0.75}', encoding="utf-8")
+        orphan = cls.runs / "orphan"
+        orphan.mkdir()
+        (orphan / "motorsailing_metrics.json").write_text("{}", encoding="utf-8")
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.base = f"http://127.0.0.1:{server.server_port}"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def setUp(self) -> None:
+        self.enterContext(patch.object(serve, "RUNS_DIR", self.runs))
+        self.enterContext(patch.object(EX, "RUNS_DIR", self.runs))
+        self.enterContext(patch.object(EX, "_session", None))
+        self.enterContext(patch.dict(EX._model_cache, clear=True))
+        self.enterContext(patch.dict("os.environ", {"BOAT_NAV_QUIET": "1"}))
+
+    def request(self, path: str, payload: dict | None = None, status: int = 200) -> dict:
+        req = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(payload).encode() if payload is not None else None,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            response = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            self.assertEqual(response.code, status)
+            return json.load(response)
+
+    def test_run_listing_preserves_powered_latest_and_train_history(self) -> None:
+        default = self.request("/api/runs")
+        self.assertEqual([run["id"] for run in default["runs"]], [self.powered_id])
+        self.assertEqual(default["latest"], self.powered_id)
+        listing = self.request("/api/runs?include_motorsailing=1")
+        self.assertEqual(listing["latest"], self.powered_id)
+        hybrid, powered = listing["runs"]
+        self.assertEqual((hybrid["id"], hybrid["mode"], hybrid["has_checkpoint"], hybrid["success_rate"]),
+                         (self.hybrid_id, "motorsailing", True, 1.0))
+        self.assertEqual((powered["id"], powered["mode"], powered["has_checkpoint"], powered["score"]),
+                         (self.powered_id, "navigate", True, 0.75))
+        self.assertEqual(self.request(f"/api/runs/{self.hybrid_id}")["metrics"]["mode"], "motorsailing")
+        with patch.object(serve.TJ, "RUNS_DIR", self.runs):
+            self.assertEqual([row["run_id"] for row in self.request("/api/history")["runs"]], [self.powered_id])
+
+    def test_exercise_lifecycle(self) -> None:
+        init = self.request("/api/exercise/init", {"run_id": self.hybrid_id})
+        self.assertEqual(init["mode"], "motorsailing")
+        self.assertEqual(init["wind"], dict(zip(("from_deg", "tws_mps"), EX.DEFAULT_WIND)))
+        self.assertEqual([(v["x"], v["y"]) for v in init["vessels"]], EX.DEFAULT_STARTS)
+        self.assertTrue(all(v["energy_per_km_wh"] is None for v in init["vessels"]))
+        session = EX.get_session()
+        self.assertIsInstance(session.sim, M.MotorsailingSim)
+        self.assertEqual(session.sim.device.type, "cpu")
+
+        wind = self.request("/api/exercise/wind", {"from_deg": -90.0, "tws_mps": 23.0})["wind"]
+        self.assertEqual(wind, {"from_deg": 270.0, "tws_mps": S.TWS_MAX_MPS})
+        torch.testing.assert_close(session.sim.tws, torch.full((3,), S.TWS_MAX_MPS))
+        torch.testing.assert_close(session.sim.wind_from, torch.full((3,), 1.5 * math.pi))
+
+        stepped = self.request("/api/exercise/step", {"steps": 6})
+        self.assertEqual(self.request("/api/exercise/state"), stepped)
+        self.assertEqual(stepped["wind"], wind)
+        power = M.MOTOR_MAX_POWER_KW * M.PURE_MOTOR_THROTTLE**1.5
+        cruise_speed = M.MOTOR_MAX_SPEED_MPS * math.sqrt(M.PURE_MOTOR_THROTTLE)
+        baseline = power * 1000 / (3.6 * cruise_speed)
+        for vessel in stepped["vessels"]:
+            self.assertTrue(0.0 <= vessel["heading_deg"] <= 360.0)
+            self.assertGreater(vessel["speed_mps"], 0.0)
+            self.assertEqual(vessel["sail_trim"], 1.0)
+            self.assertEqual(vessel["motor_throttle"], M.PURE_MOTOR_THROTTLE)
+            self.assertAlmostEqual(vessel["power_kw"], power, places=3)
+            self.assertAlmostEqual(vessel["energy_wh"], power * 6 * P.DT_S / 3.6, places=3)
+            self.assertGreater(vessel["distance_m"], 0.0)
+            self.assertEqual(vessel["pure_motor_wh_per_km"], round(baseline, 2))
+            self.assertAlmostEqual(
+                vessel["energy_savings_pct"], 100.0 * (1.0 - vessel["energy_per_km_wh"] / baseline), places=1,
+            )
+        center = stepped["vessels"][1]
+        goal = self.request("/api/exercise/goal", {"x_m": center["x"], "y_m": center["y"]})
+        self.assertTrue(goal["vessels"][1]["in_goal_zone"])
+        frozen = self.request("/api/exercise/step", {"steps": 2})["vessels"][1]
+        for key in ("x", "y", "distance_m", "energy_wh"):
+            self.assertEqual(frozen[key], center[key])
+        self.assertEqual(frozen["power_kw"], 0.0)
+        spawned = self.request("/api/exercise/intruder", {"x_m": 10.0, "y_m": 20.0})
+        self.assertEqual(spawned["contacts"], [])
+        self.assertEqual(self.request("/api/exercise/intruders/clear", {})["contacts"], [])
+        reset = self.request("/api/exercise/reset", {})
+        self.assertEqual(reset["goal"], goal["goal"])
+        self.assertEqual(reset["wind"], wind)
+        self.assertEqual([(v["x"], v["y"]) for v in reset["vessels"]], EX.DEFAULT_STARTS)
+        self.assertTrue(all(v["energy_wh"] == v["distance_m"] == 0.0 for v in reset["vessels"]))
+
+    def test_wind_input_errors_and_powered_payload(self) -> None:
+        wind = {"from_deg": 0.0, "tws_mps": 8.0}
+        self.assertFalse(self.request("/api/exercise/wind", wind, status=409)["ok"])
+        powered = self.request("/api/exercise/init", {"run_id": self.powered_id, "current_enabled": False})
+        self.assertEqual(powered["mode"], "navigate")
+        self.assertNotIn("wind", powered)
+        self.assertNotIn("motor_throttle", powered["vessels"][0])
+        self.assertIn("speed", powered["vessels"][0])
+        self.assertIn("colregs", powered)
+        self.assertFalse(self.request("/api/exercise/wind", wind, status=400)["ok"])
+
+        self.request("/api/exercise/init", {"run_id": self.hybrid_id})
+        for payload in ({}, {"from_deg": "north", "tws_mps": 8.0},
+                        {"from_deg": 0.0, "tws_mps": "nan"}, {"from_deg": True, "tws_mps": 8.0}):
+            with self.subTest(payload=payload):
+                self.assertFalse(self.request("/api/exercise/wind", payload, status=400)["ok"])
+        self.assertEqual(self.request("/api/exercise/state")["wind"], wind)
+
+
+if __name__ == "__main__":
+    unittest.main()

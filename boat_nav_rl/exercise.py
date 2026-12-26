@@ -10,13 +10,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+import torch
 from stable_baselines3 import PPO
 
+import motorsailing as M
 import prepare as P
+import sailing as S
 from colregs.live import live_status_for_step
 from colregs.evaluate import evaluate_steps
 from device_util import resolve_device
 from mission import NavigationMission
+from motorsailing_train import CHECKPOINT_NAME as MOTORSAILING_CHECKPOINT_NAME
 from policy_infer import safe_model_predict
 from rewards import reward_config_from_overrides
 
@@ -37,6 +41,7 @@ DEFAULT_STARTS: List[Tuple[float, float]] = [
 ]
 
 DEFAULT_GOAL = (400.0, 0.0)
+DEFAULT_WIND = (0.0, 8.0)
 
 # Full protocol eval is expensive; live pose scoring runs every frame.
 COLREGS_FULL_EVAL_INTERVAL = max(
@@ -47,7 +52,7 @@ EXERCISE_MAX_STEP_BATCH = 20
 _model_cache: Dict[str, PPO] = {}
 _model_lock = threading.Lock()
 _session_lock = threading.Lock()
-_session: Optional["ExerciseSession"] = None
+_session: ExerciseSession | MotorsailingExerciseSession | None = None
 
 
 class ExerciseNotInitializedError(Exception):
@@ -56,6 +61,10 @@ class ExerciseNotInitializedError(Exception):
 
 class GoalRejectedError(Exception):
     """Waypoint could not be applied (mission planner rejected)."""
+
+
+def motorsailing_checkpoint(run_dir: Path) -> Path:
+    return run_dir / f"{MOTORSAILING_CHECKPOINT_NAME}.zip"
 
 
 def _load_run_metrics(run_id: str) -> Dict[str, Any]:
@@ -71,18 +80,26 @@ def load_policy(run_id: str) -> PPO:
     with _model_lock:
         if safe_id in _model_cache:
             return _model_cache[safe_id]
-        ckpt = safe_run_dir(safe_id, RUNS_DIR) / "model"
+        run_dir = safe_run_dir(safe_id, RUNS_DIR)
+        ckpt = motorsailing_checkpoint(run_dir)
+        motorsailing = ckpt.is_file()
+        if not motorsailing:
+            ckpt = run_dir / "model"
         if not (ckpt.with_suffix(".zip").exists() or ckpt.exists()):
             raise FileNotFoundError(f"No model checkpoint for run {safe_id}")
         while len(_model_cache) >= _MODEL_CACHE_MAX:
             _model_cache.pop(next(iter(_model_cache)))
         device = resolve_device("cpu")
         model = PPO.load(str(ckpt), device=device)
-        if model.observation_space.shape != (P.OBS_DIM,):
+        obs_dim = M.MOTORSAILING_OBS_DIM if motorsailing else P.OBS_DIM
+        schema = M.MOTORSAILING_SCHEMA_VERSION if motorsailing else P.OBS_SCHEMA_VERSION
+        if model.observation_space.shape != (obs_dim,):
             raise ValueError(
                 f"Checkpoint observation shape {model.observation_space.shape} does not match "
-                f"schema v{P.OBS_SCHEMA_VERSION} ({P.OBS_DIM},)"
+                f"schema v{schema} ({obs_dim},)"
             )
+        if motorsailing and model.action_space.shape != (M.MOTORSAILING_ACTION_DIM,):
+            raise ValueError(f"Invalid motorsailing checkpoint action shape: {model.action_space.shape}")
         _model_cache[safe_id] = model
         return model
 
@@ -461,7 +478,118 @@ class ExerciseSession:
         }
 
 
-def get_session() -> Optional[ExerciseSession]:
+class MotorsailingExerciseSession:
+    mode = "motorsailing"
+
+    def __init__(self, run_id: str) -> None:
+        self.run_id = run_id
+        self.model = load_policy(run_id)
+        self.bounds = dict(WORLD_BOUNDS)
+        self.goal_x, self.goal_y = DEFAULT_GOAL
+        self.wind_from_deg, self.tws_mps = DEFAULT_WIND
+        self.sim = M.MotorsailingSim(len(DEFAULT_STARTS), "cpu", current_enabled=False)
+        self._starts = torch.tensor(DEFAULT_STARTS, dtype=torch.float32)
+        self.reset_vessels()
+
+    def set_wind(self, from_deg: float, tws_mps: float) -> None:
+        if not math.isfinite(from_deg) or not math.isfinite(tws_mps):
+            raise ValueError("wind direction and speed must be finite")
+        self.wind_from_deg = from_deg % 360.0
+        self.tws_mps = min(max(tws_mps, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
+        self.sim.wind_from.fill_(math.radians(self.wind_from_deg))
+        self.sim.tws.fill_(self.tws_mps)
+        self.sim.tack_side = torch.sign(S.wrap(self.sim.heading - self.sim.wind_from))
+
+    def set_goal(self, x_m: float, y_m: float) -> bool:
+        if not math.isfinite(x_m) or not math.isfinite(y_m):
+            return False
+        self.goal_x = float(np.clip(x_m, self.bounds["min_x"], self.bounds["max_x"]))
+        self.goal_y = float(np.clip(y_m, self.bounds["min_y"], self.bounds["max_y"]))
+        self.sim.wp_x.fill_(self.goal_x)
+        self.sim.wp_y.fill_(self.goal_y)
+        self.sim.dest_x.fill_(self.goal_x)
+        self.sim.dest_y.fill_(self.goal_y)
+        self.sim.on_final.fill_(True)
+        self.sim.prev_range = torch.hypot(self.sim.wp_x - self.sim.x, self.sim.wp_y - self.sim.y)
+        self.arrived = self.sim.prev_range < S.ARRIVAL_RADIUS_M
+        self.sim.speed.masked_fill_(self.arrived, 0.0)
+        return True
+
+    def add_intruder(self, *_args) -> None:
+        pass
+
+    def clear_intruders(self) -> None:
+        pass
+
+    def step(self, n_steps: int = 1) -> None:
+        sim = self.sim
+        n_steps = max(1, min(int(n_steps), EXERCISE_MAX_STEP_BATCH))
+        for _ in range(n_steps):
+            action, _ = safe_model_predict(self.model, sim.observe().numpy(), deterministic=True)
+            actions = torch.as_tensor(action, dtype=torch.float32).clamp(-1.0, 1.0)
+            actions[self.arrived, 1:] = -1.0
+            x, y, heading = sim.x, sim.y, sim.heading
+            out = sim.step(actions)
+            self.distance_m += torch.hypot(sim.x - x, sim.y - y)
+            self.sail_trim = (actions[:, 1] + 1.0) * 0.5
+            self.motor_throttle = out["motor_throttle"]
+            sim.heading = torch.where(self.arrived, heading, sim.heading)
+            self.arrived |= out["terminated"]
+            sim.speed.masked_fill_(self.arrived, 0.0)
+            sim.yaw_rate.masked_fill_(self.arrived, 0.0)
+
+    def reset_vessels(self) -> None:
+        sim = self.sim
+        sim.reset()
+        sim.x, sim.y = (pos.clone() for pos in self._starts.unbind(dim=1))
+        sim.heading = torch.atan2(self.goal_x - sim.x, self.goal_y - sim.y)
+        sim.speed.zero_()
+        self.set_wind(self.wind_from_deg, self.tws_mps)
+        self.set_goal(self.goal_x, self.goal_y)
+        self.distance_m = torch.zeros(sim.n)
+        self.sail_trim = torch.zeros(sim.n)
+        self.motor_throttle = torch.zeros(sim.n)
+
+    def to_dict(self) -> Dict[str, Any]:
+        sim = self.sim
+        power_kw = M.motor_power_kw(self.motor_throttle)
+        baseline_wh_per_km = M.PURE_MOTOR_WH_PER_KM
+        vessel_payload = []
+        for i in range(sim.n):
+            distance = float(self.distance_m[i])
+            energy = float(sim.energy_wh[i])
+            wh_per_km = 1000.0 * energy / distance if distance > 0.0 else None
+            vessel_payload.append({
+                "id": i,
+                "x": round(float(sim.x[i]), 2),
+                "y": round(float(sim.y[i]), 2),
+                "heading_deg": round(math.degrees(float(sim.heading[i])) % 360.0, 2),
+                "speed_mps": round(float(sim.speed[i]), 2),
+                "goal_range_m": round(float(sim.prev_range[i]), 2),
+                "in_goal_zone": bool(self.arrived[i]),
+                "sail_trim": round(float(self.sail_trim[i]), 4),
+                "motor_throttle": round(float(self.motor_throttle[i]), 4),
+                "power_kw": round(float(power_kw[i]), 3),
+                "energy_wh": round(energy, 3),
+                "distance_m": round(distance, 3),
+                "energy_per_km_wh": round(wh_per_km, 2) if wh_per_km is not None else None,
+                "pure_motor_wh_per_km": round(baseline_wh_per_km, 2),
+                "energy_savings_pct": round(100.0 * (1.0 - wh_per_km / baseline_wh_per_km), 2)
+                if wh_per_km is not None else None,
+            })
+        return {
+            "run_id": self.run_id,
+            "mode": self.mode,
+            "goal": {"x": round(self.goal_x, 2), "y": round(self.goal_y, 2)},
+            "bounds": self.bounds,
+            "goal_success_range_m": S.ARRIVAL_RADIUS_M,
+            "contacts": [],
+            "vessels": vessel_payload,
+            "wind": {"from_deg": self.wind_from_deg, "tws_mps": self.tws_mps},
+        }
+
+
+def get_session() -> ExerciseSession | MotorsailingExerciseSession | None:
     with _session_lock:
         return _session
 
@@ -481,11 +609,14 @@ def init_session(
 ) -> Dict[str, Any]:
     global _session
     safe_id = validate_run_id(run_id)
-    session = ExerciseSession(
-        safe_id,
-        goal_hold_sec=goal_hold_sec,
-        current_enabled=current_enabled,
-    )
+    if motorsailing_checkpoint(safe_run_dir(safe_id, RUNS_DIR)).is_file():
+        session = MotorsailingExerciseSession(safe_id)
+    else:
+        session = ExerciseSession(
+            safe_id,
+            goal_hold_sec=goal_hold_sec,
+            current_enabled=current_enabled,
+        )
     with _session_lock:
         _session = session
         return _session.to_dict()
@@ -500,9 +631,18 @@ def mutate_session(mutator) -> Dict[str, Any]:
 
 
 def set_goal_locked(x_m: float, y_m: float) -> Dict[str, Any]:
-    def _mutator(session: ExerciseSession) -> None:
+    def _mutator(session: ExerciseSession | MotorsailingExerciseSession) -> None:
         if not session.set_goal(x_m, y_m):
             raise GoalRejectedError("goal rejected")
+
+    return mutate_session(_mutator)
+
+
+def set_wind_locked(from_deg: float, tws_mps: float) -> Dict[str, Any]:
+    def _mutator(session: ExerciseSession | MotorsailingExerciseSession) -> None:
+        if not isinstance(session, MotorsailingExerciseSession):
+            raise ValueError("wind controls are only available for motorsailing")
+        session.set_wind(from_deg, tws_mps)
 
     return mutate_session(_mutator)
 
@@ -510,7 +650,8 @@ def set_goal_locked(x_m: float, y_m: float) -> Dict[str, Any]:
 def resolve_exercise_run_id(run_id: Optional[str]) -> str:
     if run_id:
         safe_id = validate_run_id(str(run_id))
-        _load_run_metrics(safe_id)
+        if not motorsailing_checkpoint(safe_run_dir(safe_id, RUNS_DIR)).is_file():
+            _load_run_metrics(safe_id)
         return safe_id
     runs = sorted(
         [
@@ -518,7 +659,9 @@ def resolve_exercise_run_id(run_id: Optional[str]) -> str:
             for p in RUNS_DIR.iterdir()
             if p.is_dir()
             and p.name not in ("_training",)
-            and (p / "model.zip").exists()
+            and ((p / "model.zip").exists() or (
+                motorsailing_checkpoint(p).is_file() and (p / "motorsailing_metrics.json").is_file()
+            ))
         ],
         key=lambda p: p.name,
         reverse=True,

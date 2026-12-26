@@ -39,6 +39,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 | Vessel classes | `models/vessels/model.zip` |
 | COLREGs | `models/colregs/model.zip` |
 | Sailing | `models/sailing/sailing_model.zip` |
+| Motorsailing | `models/motorsailing/model.zip` |
 
 The nominal checkpoint is schema v6 (89 observations); the loader drops the v7 plant features for it. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
 
@@ -155,7 +156,9 @@ Set mode in `train_config.py` `CONFIG` or via CLI `--mode`. Curriculum phases ov
 
 ### Sailing mode
 
-`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. It is CLI-only; the UI, curriculum, reward configs and `exercise.py` cover the powered-boat modes. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+`OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 2048 --budget 600` trains the sailing controller (`sailing.py`, `sailing_train.py`): wind, polar speeds, a ±40° no-go zone, tacking and gybing. Sailing is CLI-only. It has its own observation layout (`BNRL_SAILING_*` in the interface header), takes true wind (not the apparent-only input sketched in SCOPE.md), writes `runs/<id>/sailing_model.zip` and `sailing_metrics.json`, and exports with the same `python -m scripts.export_onnx <run_id>`. Results are in [`reports/metrics_ledger.md`](reports/metrics_ledger.md).
+
+`--mode motorsailing` uses the same wind observations and adds motor throttle and an electrical energy penalty. Training writes `motorsailing_model.zip` and `motorsailing_metrics.json`, including Wh/km and a pure-motor baseline. Select the run in the Exercise playground to change wind and waypoints and see live power, energy and savings. See the [motorsailing results and repeat commands](reports/metrics_ledger.md#motorsailing).
 
 ---
 

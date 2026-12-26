@@ -35,9 +35,16 @@ MAX_JSON_BODY_BYTES = int(os.environ.get("BOAT_NAV_MAX_JSON_BODY", str(1024 * 10
 MAX_COLREGS_STEPS = int(os.environ.get("BOAT_NAV_MAX_COLREGS_STEPS", "2000"))
 
 
+def _run_metrics_path(run_dir: Path, *, include_motorsailing: bool = True) -> Path:
+    motorsailing_metrics = run_dir / "motorsailing_metrics.json"
+    if include_motorsailing and EX.motorsailing_checkpoint(run_dir).is_file() and motorsailing_metrics.is_file():
+        return motorsailing_metrics
+    return run_dir / "metrics.json"
+
+
 def _load_run_payload(run_id: str) -> dict:
     run_dir = safe_run_dir(run_id, RUNS_DIR)
-    metrics_path = run_dir / "metrics.json"
+    metrics_path = _run_metrics_path(run_dir)
     traces_path = run_dir / "eval_traces.json"
     if not metrics_path.exists():
         raise FileNotFoundError("run not found")
@@ -51,35 +58,40 @@ def _load_run_payload(run_id: str) -> dict:
     }
 
 
-def list_runs(limit: int = 40) -> List[dict]:
+def list_runs(limit: int = 40, *, include_motorsailing: bool = False) -> List[dict]:
     runs = sorted(
         [
             p
             for p in RUNS_DIR.iterdir()
             if p.is_dir()
             and p.name not in ("_training",)
-            and (p / "metrics.json").exists()
+            and _run_metrics_path(p, include_motorsailing=include_motorsailing).exists()
         ],
         key=lambda p: p.name,
         reverse=True,
     )[:limit]
     out = []
     for run_dir in runs:
-        metrics_path = run_dir / "metrics.json"
+        metrics_path = _run_metrics_path(run_dir, include_motorsailing=include_motorsailing)
         try:
             metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             metrics = {}
-        mode = metrics.get("mode", "?")
+        motorsailing = metrics_path.name == "motorsailing_metrics.json"
+        mode = "motorsailing" if motorsailing else metrics.get("mode", "?")
         score = score_from_metrics(metrics)
+        success_rate = metrics.get("success_rate")
+        if motorsailing:
+            success_rate = metrics.get("evaluation", {}).get("policy", {}).get("overall", {}).get("success_rate")
         out.append(
             {
                 "id": run_dir.name,
                 "mode": mode,
                 "score": score,
                 "notes": metrics.get("notes", ""),
-                "success_rate": metrics.get("success_rate"),
+                "success_rate": success_rate,
                 "collision_rate": metrics.get("collision_rate"),
+                "has_checkpoint": motorsailing or (run_dir / "model.zip").is_file() or (run_dir / "model").is_file(),
             }
         )
     return out
@@ -305,6 +317,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
+        if path == "/api/exercise/wind":
+            try:
+                body = self._read_json_body()
+                if not isinstance(body, dict) or any(
+                    body.get(key) is None or isinstance(body[key], bool) for key in ("from_deg", "tws_mps")
+                ):
+                    raise ApiParseError("from_deg and tws_mps are required numbers")
+                from_deg = parse_float(body["from_deg"], 0, name="from_deg")
+                tws_mps = parse_float(body["tws_mps"], 0, name="tws_mps")
+                payload = EX.set_wind_locked(from_deg, tws_mps)
+                self._send_json({"ok": True, **payload})
+            except json.JSONDecodeError:
+                self._send_json({"ok": False, "error": "invalid JSON"}, status=400)
+            except ExerciseNotInitializedError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=409)
+            except (ValueError, OverflowError) as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if path == "/api/exercise/intruder":
             try:
                 body = self._read_json_body()
@@ -399,6 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/exercise/state",
                         "/api/exercise/init (POST)",
                         "/api/exercise/goal (POST)",
+                        "/api/exercise/wind (POST)",
                         "/api/exercise/intruder (POST)",
                         "/api/exercise/intruders/clear (POST)",
                         "/api/exercise/step (POST)",
@@ -467,7 +499,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/runs":
-            self._send_json({"runs": list_runs(), "latest": latest_run_id(RUNS_DIR)})
+            include_motorsailing = qs.get("include_motorsailing") == ["1"]
+            self._send_json({
+                "runs": list_runs(include_motorsailing=include_motorsailing),
+                "latest": latest_run_id(RUNS_DIR),
+            })
             return
 
         if path == "/api/latest":

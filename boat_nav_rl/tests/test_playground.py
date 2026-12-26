@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import motorsailing as M
 import playground as PG
 import prepare as P
 from serve import Handler
@@ -83,6 +84,36 @@ class TestPlaygroundPlanners(unittest.TestCase):
         boat = state["boats"][0]
         self.assertIsNotNone(boat["arrived_s"])
         self.assertGreater(boat["tacks"], 0)
+
+    def test_motorsailing_uses_the_motor_and_reaches_an_upwind_mark(self):
+        state = new("motorsailing")
+        session = state["session"]
+        self.assertEqual(state["planner"], "motorsailing")
+        self.assertEqual(state["boats"][0]["energy_wh"], 0.0)
+        self.assertIsNone(state["boats"][0]["energy_per_km_wh"])
+        with self.assertRaises(PG.PlaygroundError) as caught:
+            command(session, "wind", tws=math.nan)
+        self.assertEqual(caught.exception.status, 400)
+        state = command(session, "wind", from_deg=360, tws=4)
+        self.assertEqual(state["wind"], {"from_deg": 0.0, "tws": 4.0})
+        state = command(session, "waypoint", x=0, y=300)
+        self.assertEqual(state["waypoints"], [[0.0, 300.0]])
+        state = run_until_arrived(session, 900)
+        boat = state["boats"][0]
+        self.assertIsNotNone(boat["arrived_s"])
+        self.assertTrue(0.0 <= boat["trim"] <= 1.0)
+        self.assertTrue(0.0 <= boat["motor_throttle"] <= 1.0)
+        self.assertAlmostEqual(boat["power_kw"], M.MOTOR_MAX_POWER_KW * boat["motor_throttle"]**1.5, places=2)
+        self.assertGreater(boat["energy_wh"], 0.0)
+        self.assertGreater(boat["energy_per_km_wh"], 0.0)
+        self.assertAlmostEqual(
+            boat["energy_savings_pct"], 100.0 * (1.0 - boat["energy_per_km_wh"] / M.PURE_MOTOR_WH_PER_KM), places=1,
+        )
+        state = command(session, "reset")
+        self.assertEqual(state["waypoints"], [[0.0, 300.0]])
+        self.assertEqual(state["wind"]["tws"], 4.0)
+        self.assertEqual(state["boats"][0]["energy_wh"], 0.0)
+        self.assertIsNone(state["boats"][0]["energy_savings_pct"])
 
     def test_colregs_avoids_a_head_on_contact_and_arrives(self):
         state = new("colregs")
@@ -196,7 +227,12 @@ class TestPlaygroundHttp(unittest.TestCase):
         for path in ("/playground.html", "/playground.js", "/playground.css"):
             with urllib.request.urlopen(self.base + path, timeout=30) as response:
                 self.assertEqual(response.status, 200)
-        self.assertEqual(len(get_json(self.base, "/api/play/planners")["planners"]), 4)
+        planners = get_json(self.base, "/api/play/planners")["planners"]
+        self.assertEqual(len(planners), 5)
+        hybrid, = [p for p in planners if p["id"] == "motorsailing"]
+        self.assertTrue(hybrid["available"])
+        self.assertEqual(hybrid["checkpoint"], "models/motorsailing/model.zip")
+        self.assertEqual(dict(hybrid["info"]["results"])["Wh/km saved vs pure motor"], "93.58%")
         status, state = self.post("/api/play/new", {"planner": "sailing"})
         self.assertEqual(status, 200)
         status, state = self.post("/api/play/step", {"session": state["session"], "steps": 3})
