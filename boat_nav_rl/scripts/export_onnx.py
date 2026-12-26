@@ -58,22 +58,25 @@ class _SailingOnnxPolicy(torch.nn.Module):
 
 
 def export_onnx(run_id: str, output_path: Path) -> Path:
+    sailing = (RUNS_DIR / run_id / f"{CHECKPOINT_NAME}.zip").exists()
     ckpt = RUNS_DIR / run_id / "model"
-    if (RUNS_DIR / run_id / f"{CHECKPOINT_NAME}.zip").exists():
+    if sailing:
         ckpt = RUNS_DIR / run_id / CHECKPOINT_NAME
     if not (ckpt.with_suffix(".zip").exists() or ckpt.exists()):
         raise FileNotFoundError(f"No checkpoint for run {run_id}")
 
     model = PPO.load(str(ckpt), device="cpu")
-    sailing = model.observation_space.shape == (S.SAILING_OBS_DIM,)
-    if not sailing and model.observation_space.shape != (P.OBS_DIM,):
+    sailing = sailing or model.observation_space.shape == (S.SAILING_OBS_DIM,)
+    obs_dim = S.SAILING_OBS_DIM if sailing else P.OBS_DIM
+    schema_version = S.SAILING_SCHEMA_VERSION if sailing else P.OBS_SCHEMA_VERSION
+    if model.observation_space.shape != (obs_dim,):
+        mode = "sailing " if sailing else ""
         raise ValueError(
             f"Checkpoint observation shape {model.observation_space.shape} does not match "
-            f"schema v{P.OBS_SCHEMA_VERSION} ({P.OBS_DIM},)"
+            f"{mode}schema v{schema_version} ({obs_dim},)"
         )
     onnxable = (_SailingOnnxPolicy if sailing else _OnnxPolicy)(model.policy)
     onnxable.eval()
-    obs_dim = S.SAILING_OBS_DIM if sailing else P.OBS_DIM
     dummy = torch.zeros(1, obs_dim, dtype=torch.float32)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,7 +96,7 @@ def export_onnx(run_id: str, output_path: Path) -> Path:
 
     meta_path = output_path.with_suffix(".metadata.json")
     meta = {
-        "obs_schema_version": S.SAILING_SCHEMA_VERSION if sailing else P.OBS_SCHEMA_VERSION,
+        "obs_schema_version": schema_version,
         "obs_dim": obs_dim,
         "action_dim": 2,
         "action_space": "box[-1,1] -> absolute heading/pi (0 = north, +CW), speed v_min..v_max",
