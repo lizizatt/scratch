@@ -3236,6 +3236,11 @@
       "colregs": {
         "mean_safety_S": 30.3927,
         "mean_protocol_R": 23.3249,
+        "colregs_give_way_encounters": 156,
+        "colregs_unclear_turn_rate": 0.7179,
+        "colregs_no_clear_turn_rate": 0.1603,
+        "colregs_wide_meander_rate": 0.6859,
+        "colregs_clear_turn_rate": 0.2821,
         "by_rule": {
           "R_cpa": 84.3838,
           "R15/16": 11.2658,
@@ -3246,6 +3251,80 @@
         },
         "episodes_scored": 296,
         "between_step_collisions": 0
+      },
+      "clear_turn_trials": {
+        "decision": "Retain baseline: no candidate both reduced unclear turns and preserved baseline collision rate and approximately 90% success.",
+        "eval_scenarios": 296,
+        "colregs_give_way_encounters": 156,
+        "best_clear_turn_candidate": "20261226_200036",
+        "trials": [
+          {
+            "run_id": "20261226_200036",
+            "budget_sec": 150,
+            "success_rate": 0.9628,
+            "collision_rate": 0.0338,
+            "cpa_unsafe_rate": 0.0338,
+            "colregs_unclear_turn_rate": 0.5385,
+            "colregs_no_clear_turn_rate": 0.0128,
+            "colregs_wide_meander_rate": 0.5256,
+            "colregs_clear_turn_rate": 0.4615,
+            "colregs_mean_safety": 28.558,
+            "colregs_mean_protocol": 21.7824,
+            "mean_mission_score": 0.7875
+          },
+          {
+            "run_id": "20261226_200328",
+            "budget_sec": 300,
+            "success_rate": 0.9459,
+            "collision_rate": 0.0338,
+            "cpa_unsafe_rate": 0.0338,
+            "colregs_unclear_turn_rate": 0.8077,
+            "colregs_no_clear_turn_rate": 0.1154,
+            "colregs_wide_meander_rate": 0.7564,
+            "colregs_clear_turn_rate": 0.1923,
+            "colregs_mean_safety": 28.6807,
+            "colregs_mean_protocol": 21.6949,
+            "mean_mission_score": 0.7846
+          },
+          {
+            "run_id": "20261226_200846",
+            "budget_sec": 210,
+            "cancelled_at_sec": 147.4,
+            "success_rate": 0.9122,
+            "collision_rate": 0.0169,
+            "cpa_unsafe_rate": 0.0101,
+            "colregs_unclear_turn_rate": 0.7372,
+            "colregs_no_clear_turn_rate": 0.0385,
+            "colregs_wide_meander_rate": 0.7308,
+            "colregs_clear_turn_rate": 0.2628,
+            "colregs_mean_safety": 30.9643,
+            "colregs_mean_protocol": 23.5852,
+            "mean_mission_score": 0.7483
+          },
+          {
+            "run_id": "20261226_201210",
+            "budget_sec": 210,
+            "success_rate": 0.9257,
+            "collision_rate": 0.0203,
+            "cpa_unsafe_rate": 0.0203,
+            "colregs_unclear_turn_rate": 0.891,
+            "colregs_no_clear_turn_rate": 0.0897,
+            "colregs_wide_meander_rate": 0.8718,
+            "colregs_clear_turn_rate": 0.109,
+            "colregs_mean_safety": 30.2132,
+            "colregs_mean_protocol": 23.2376,
+            "mean_mission_score": 0.771
+          }
+        ],
+        "reproduction": {
+          "restore_baseline_for_eval": "git show 093f2915063ebabcd51afbe614b6605ca62b13f5:boat_nav_rl/models/colregs/model.zip > runs/colregs_clear_turn_baseline.zip",
+          "eval_baseline": "PLANT_MODEL=3dof CURRENT_ENABLED=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python -c 'import json, sys; from stable_baselines3 import PPO; from eval_runner import run_eval; print(json.dumps(run_eval(PPO.load(sys.argv[1], device=\"cpu\"), \"avoid\", collect_breakdown=False).metrics, indent=2))' runs/colregs_clear_turn_baseline.zip",
+          "train_short": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 LIVE_EVAL_INTERVAL_SEC=3600 OMP_NUM_THREADS=1 .venv/bin/python -u train.py --mode avoid --device cuda --n-envs 2048 --budget 150 --reward-config experiments/stage1_nominal.json --resume ../models/colregs --notes colregs_clear_turn_trial",
+          "configure_balanced": "printf '%s\\n' '{\"reward_weights\":{\"approach_slow\":0,\"cpa\":48,\"cpa_soft\":15,\"collision\":150}}' > \"$HOME/boat_nav_colregs_balanced_trial.json\"",
+          "train_balanced": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 LIVE_EVAL_INTERVAL_SEC=3600 SNAPSHOT_INTERVAL_SEC=60 OMP_NUM_THREADS=1 .venv/bin/python -u train.py --mode avoid --device cuda --n-envs 2048 --budget 210 --reward-config \"$HOME/boat_nav_colregs_balanced_trial.json\" --resume ../models/colregs --notes colregs_clear_turn_balanced",
+          "eval_candidate": "PLANT_MODEL=3dof CURRENT_ENABLED=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_run.py \"$candidate_run_id\" --mode avoid",
+          "export_onnx": "OMP_NUM_THREADS=1 .venv/bin/python -m scripts.export_onnx \"$candidate_run_id\""
+        }
       },
       "reproduction": {
         "prepare": ".venv/bin/python prepare.py",

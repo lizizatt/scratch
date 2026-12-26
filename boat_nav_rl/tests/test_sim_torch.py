@@ -201,12 +201,88 @@ class TestColregsShaping(unittest.TestCase):
         self.assertTrue(torch.all(starboard[:2] <= COLREGS_TURN_WEIGHT))
         torch.testing.assert_close(starboard[2:], torch.zeros_like(starboard[2:]))
         sim.yaw_rate.neg_()
-        torch.testing.assert_close(sim._contact_metrics()[-1], -starboard)
+        port = sim._contact_metrics()[-1]
         sim.yaw_rate.zero_()
-        self.assertFalse(bool(sim._contact_metrics()[-1].any()))
+        delay = sim._contact_metrics()[-1]
+        self.assertTrue(torch.all(delay[:2] < 0.0))
+        torch.testing.assert_close(delay[2:], torch.zeros_like(delay[2:]))
+        torch.testing.assert_close(port, delay - starboard)
         sim.c_active.zero_()
         sim.yaw_rate.copy_(sim.max_yaw)
         self.assertFalse(bool(sim._contact_metrics()[-1].any()))
+
+    def test_clear_turn_is_awarded_once_in_starboard_direction_across_wrap(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=2), device="cpu")
+        sim.reset(seed=0)
+        give_way = torch.zeros_like(sim.c_active)
+        give_way[:, 0] = True
+        severity = torch.ones(2)
+
+        sim.heading = torch.deg2rad(torch.tensor([179.0, -179.0]))
+        initial = sim.heading.clone()
+        sim._clear_turn_reward(give_way, severity, initial)
+        sim.heading = torch.deg2rad(torch.tensor([-175.0, 175.0]))
+        first_turn = sim._clear_turn_reward(give_way, severity, initial)
+        self.assertGreater(float(first_turn[0]), 0.0)
+        self.assertLess(float(first_turn[1]), 0.0)
+        torch.testing.assert_close(torch.rad2deg(sim._turn_peak), torch.full((2,), 6.0))
+
+        repeated = sim._clear_turn_reward(give_way, severity, sim.heading)
+        self.assertEqual(float(repeated[0]), 0.0)
+        sim._finalize_reset(torch.tensor([0]))
+        self.assertFalse(bool(sim._give_way_contacts[0].any()))
+        self.assertEqual(float(sim._turn_sweep[0]), 0.0)
+        self.assertGreater(float(sim._clear_turn_reward(give_way, severity, initial)[0]), 0.0)
+
+        inactive = torch.zeros_like(give_way)
+        self.assertFalse(bool(sim._clear_turn_reward(inactive, severity, sim.heading).any()))
+        self.assertFalse(bool(sim._turn_made.any()))
+        self.assertFalse(bool(sim._turn_sweep.any()))
+
+    def test_meander_penalizes_excess_reversals_and_wide_monotonic_turn(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=2), device="cpu")
+        sim.reset(seed=0)
+        give_way = torch.zeros_like(sim.c_active)
+        give_way[:, 0] = True
+        severity = torch.ones(2)
+        sim.heading.zero_()
+        sim._clear_turn_reward(give_way, severity, sim.heading)
+        for angle in (15.0, 30.0):
+            previous = sim.heading
+            sim.heading = torch.full((2,), math.radians(angle))
+            sim._clear_turn_reward(give_way, severity, previous)
+        previous = sim.heading
+        sim.heading = torch.deg2rad(torch.tensor([10.0, 55.0]))
+        self.assertFalse(bool(sim._clear_turn_reward(give_way, severity, previous).any()))
+        previous = sim.heading
+        sim.heading = torch.deg2rad(torch.tensor([0.0, 65.0]))
+        self.assertTrue(bool((sim._clear_turn_reward(give_way, severity, previous) < 0.0).all()))
+        torch.testing.assert_close(torch.rad2deg(sim._turn_sweep), torch.tensor([60.0, 65.0]))
+        self.assertFalse(bool(sim._clear_turn_reward(give_way, severity, sim.heading).any()))
+
+    def test_encounter_stays_active_after_projected_risk_clears_until_opening(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=1), device="cpu")
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 0.0
+        sim.c_y[:, 0] = 100.0
+        sim.c_sog[:, 0] = 4.0
+        sim.c_cog[:, 0] = math.pi
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+        self.assertGreater(float(sim._contact_metrics()[0][0]), 0.0)
+        sim.c_x[:, 0] = 600.0
+        sim.heading.fill_(math.radians(6.0))
+        cpa_penalty, _, _, _, shaping = sim._contact_metrics()
+        self.assertEqual(float(cpa_penalty[0]), 0.0)
+        self.assertGreater(float(shaping[0]), 0.0)
+        sim.c_y[:, 0] = -200.0
+        self.assertEqual(float(sim._contact_metrics()[-1][0]), 0.0)
+        self.assertFalse(bool(sim._give_way_contacts.any()))
 
     def test_overtaking_off_starboard_bow_does_not_shape_turns(self):
         sim = BatchedBoatSim(

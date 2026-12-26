@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import prepare as P
 
@@ -64,15 +64,37 @@ class _Maneuver:
     slowdown_mps: float = 0.0
     speedup_mps: float = 0.0
     in_extremis: bool = False
+    previous_heading_rad: Optional[float] = None
+    cumulative_heading_sweep_deg: float = 0.0
 
     def observe(self, own: P.VesselState, initial: P.VesselState, in_extremis: bool) -> None:
         turn = math.degrees(P.wrap_angle(own.heading_rad - initial.heading_rad))
+        if self.previous_heading_rad is not None:
+            self.cumulative_heading_sweep_deg += math.degrees(
+                abs(P.wrap_angle(own.heading_rad - self.previous_heading_rad))
+            )
+        self.previous_heading_rad = own.heading_rad
         speed_change = own.speed_mps - initial.speed_mps
         self.starboard_deg = max(self.starboard_deg, turn)
         self.port_deg = max(self.port_deg, -turn)
         self.slowdown_mps = max(self.slowdown_mps, -speed_change)
         self.speedup_mps = max(self.speedup_mps, speed_change)
         self.in_extremis |= in_extremis
+
+    def clear_turn_breakdown(self) -> Dict[str, float]:
+        max_heading_change = max(self.starboard_deg, self.port_deg)
+        sweep = self.cumulative_heading_sweep_deg
+        path_turn_ratio = sweep / max(max_heading_change, 1e-6)
+        lacks_clear_turn = max_heading_change < 5.0
+        meanders_wide = path_turn_ratio > 1.8 or sweep > 60.0
+        return {
+            "max_heading_change_deg": max_heading_change,
+            "cumulative_heading_sweep_deg": sweep,
+            "path_turn_ratio": path_turn_ratio,
+            "lacks_clear_turn": float(lacks_clear_turn),
+            "meanders_wide": float(meanders_wide),
+            "unclear_turn": float(lacks_clear_turn or meanders_wide),
+        }
 
     def score(
         self, rule: RuleAssignment, pose: Pose, initial_speed: float, safety: float,
@@ -181,6 +203,8 @@ class _ContactTrack:
             rule, self.best_pose, self.initial_own.speed_mps if self.initial_own is not None else 0.0,
             safety_s,
         )
+        if rule.own_role in ("give_way", "both_give_way"):
+            components.update(self.maneuver_at_cpa.clear_turn_breakdown())
         if self.collision:
             maneuver_score = 0.0
         return EncounterResult(
@@ -252,6 +276,7 @@ def evaluate_episode(
             "min_safety_S": None,
             "violations_below_S_threshold": 0,
             "violations_below_R_threshold": 0,
+            **_clear_turn_metrics(()),
         }
 
     cfg = cfg or load_config()
@@ -265,6 +290,7 @@ def evaluate_episode(
         "violations_below_S_threshold": sum(1 for s in safety_vals if s < cfg.S_threshold_report),
         "violations_below_R_threshold": sum(1 for r in protocol_vals if r < cfg.R_threshold_report),
         "by_rule": _rollup_by_rule(encounters),
+        **_clear_turn_metrics(e.breakdown for e in encounters),
     }
 
 
@@ -273,6 +299,24 @@ def _rollup_by_rule(encounters: Sequence[EncounterResult]) -> Dict[str, float]:
     for enc in encounters:
         buckets.setdefault(enc.rule.rule_id, []).append(enc.protocol_R)
     return {k: round(sum(v) / len(v), 2) for k, v in buckets.items()}
+
+
+def _clear_turn_metrics(breakdowns: Iterable[Dict[str, float]]) -> Dict[str, Any]:
+    count = unclear = no_clear = wide = 0
+    for breakdown in breakdowns:
+        if "unclear_turn" not in breakdown:
+            continue
+        count += 1
+        unclear += int(breakdown["unclear_turn"])
+        no_clear += int(breakdown["lacks_clear_turn"])
+        wide += int(breakdown["meanders_wide"])
+    return {
+        "colregs_give_way_encounters": count,
+        "colregs_unclear_turn_rate": round(unclear / count, 4) if count else None,
+        "colregs_no_clear_turn_rate": round(no_clear / count, 4) if count else None,
+        "colregs_wide_meander_rate": round(wide / count, 4) if count else None,
+        "colregs_clear_turn_rate": round((count - unclear) / count, 4) if count else None,
+    }
 
 
 def rollup_episodes(episode_scores: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -287,6 +331,9 @@ def rollup_episodes(episode_scores: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "colregs_mean_protocol": round(sum(protocol) / len(protocol), 4) if protocol else None,
         "colregs_by_rule": {k: round(sum(v) / len(v), 4) for k, v in by_rule.items()},
         "colregs_episodes_scored": len(safety),
+        **_clear_turn_metrics(
+            enc.get("breakdown", {}) for ep in episode_scores for enc in ep.get("encounters", ())
+        ),
     }
 
 
