@@ -362,6 +362,36 @@ Both 30 kn runs used a Tesla T4 with 512 batched environments (torch 2.16.0+cu13
 
 Stage 4 (`20261226_004640`): 274/296 successes, 2.36% collisions (v7: 284/296, 4.05%), mission 0.7543 (v7: 0.7626), mean speed 8.971 m/s (v7: 5.984), COLREGs S 30.39 / R 23.32 (v7: 32.10 / 23.33). Collisions are tested at step ends; a swept check between steps over the same 296 episodes found no additional ones.
 
+Clear-turn baseline on `models/colregs/model.zip`: **112/156 (71.79%) unclear**, with 25/156 (16.03%) lacking a 5° heading change and 107/156 (68.59%) meandering wide (20 encounters met both conditions). The denominator includes 104 R15/16 crossings, 41 R13/16 overtakes and 11 R14 head-on encounters. Headings are measured from first detection through actual closest approach. A turn meanders wide if total absolute heading change exceeds 60° or is more than 1.8 times the largest deviation from the initial heading.
+
+### Clear-turn reward shaping (Tesla T4)
+
+All rows use the same 296 scenarios and 156 give-way/head-on encounters. Safety and protocol are scores out of 100.
+
+| Checkpoint | Reached goal | Collision | Unclear | Below 5° | Wide meander | Clear | Safety | Protocol | Mission |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline `20261226_004640` | 274/296 (92.57%) | 7/296 (2.36%) | 71.79% | 16.03% | 68.59% | 28.21% | 30.3927 | 23.3249 | 0.7543 |
+| Short `20261226_200036` | 285/296 (96.28%) | 10/296 (3.38%) | 53.85% | 1.28% | 52.56% | 46.15% | 28.5580 | 21.7824 | 0.7875 |
+| Longer experimental shaping `20261226_200328` | 280/296 (94.59%) | 10/296 (3.38%) | 80.77% | 11.54% | 75.64% | 19.23% | 28.6807 | 21.6949 | 0.7846 |
+| Higher safety weights `20261226_200846` (stopped at 147 s) | 270/296 (91.22%) | 5/296 (1.69%) | 73.72% | 3.85% | 73.08% | 26.28% | 30.9643 | 23.5852 | 0.7483 |
+| Intermediate safety weights `20261226_201210` | 274/296 (92.57%) | 6/296 (2.03%) | 89.10% | 8.97% | 87.18% | 10.90% | 30.2132 | 23.2376 | 0.7710 |
+
+The short trial lowered unclear turns by 17.94 percentage points but added three collisions and reduced both safety and protocol scores. The final safety-weighted checkpoints cut collisions but increased unclear turns. No tested checkpoint met both objectives at approximately 90% or better goal completion, so the checked-in model and its metadata remain unchanged. The short trial's ONNX export matched deterministic PPO with a maximum normalized difference of `8.34e-07` across 3,562 observations from all 296 scenarios (schema v8, 92 inputs, 2 outputs).
+
+Reproduce the baseline evaluation, short trial, and intermediate safety trial from `boat_nav_rl/` with the commands below. Run IDs and timesteps can vary with a wall-clock budget. Set `candidate_run_id` to the run to reevaluate and export.
+
+```bash
+git show 093f2915063ebabcd51afbe614b6605ca62b13f5:boat_nav_rl/models/colregs/model.zip > runs/colregs_clear_turn_baseline.zip
+PLANT_MODEL=3dof CURRENT_ENABLED=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python -c 'import json, sys; from stable_baselines3 import PPO; from eval_runner import run_eval; print(json.dumps(run_eval(PPO.load(sys.argv[1], device="cpu"), "avoid", collect_breakdown=False).metrics, indent=2))' runs/colregs_clear_turn_baseline.zip
+PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 LIVE_EVAL_INTERVAL_SEC=3600 OMP_NUM_THREADS=1 .venv/bin/python -u train.py --mode avoid --device cuda --n-envs 2048 --budget 150 --reward-config experiments/stage1_nominal.json --resume ../models/colregs --notes colregs_clear_turn_trial
+printf '%s\n' '{"reward_weights":{"approach_slow":0,"cpa":48,"cpa_soft":15,"collision":150}}' > "$HOME/boat_nav_colregs_balanced_trial.json"
+PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 LIVE_EVAL_INTERVAL_SEC=3600 SNAPSHOT_INTERVAL_SEC=60 OMP_NUM_THREADS=1 .venv/bin/python -u train.py --mode avoid --device cuda --n-envs 2048 --budget 210 --reward-config "$HOME/boat_nav_colregs_balanced_trial.json" --resume ../models/colregs --notes colregs_clear_turn_balanced
+PLANT_MODEL=3dof CURRENT_ENABLED=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_run.py "$candidate_run_id" --mode avoid
+OMP_NUM_THREADS=1 .venv/bin/python -m scripts.export_onnx "$candidate_run_id"
+```
+
+### Vessel-class results
+
 Stage 2 (`20261226_010704`) per vessel class. The slow-turning classes lost many missions:
 
 | Class | Max yaw rate (deg/s) | Radius at 8 m/s | Radius at 30 kn | v7 successes | v8 successes |

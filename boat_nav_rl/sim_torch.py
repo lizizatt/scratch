@@ -25,6 +25,12 @@ K_MAX = P.N_MAX_CONTACTS
 TRAIN_K_MAX = 4  # default cap on randomized training contacts
 E_MAX = 8  # max mission legs per episode (start event + pending)
 COLREGS_TURN_WEIGHT = 0.5
+COLREGS_CLEAR_TURN_RAD = math.radians(5.0)
+COLREGS_CLEAR_TURN_BONUS = 2.0
+COLREGS_TURN_DELAY_WEIGHT = 0.15
+COLREGS_TURN_RATIO_LIMIT = 1.8
+COLREGS_TURN_SWEEP_LIMIT_RAD = math.radians(60.0)
+COLREGS_MEANDER_WEIGHT = 0.25
 
 # Mission trigger kinds (m_kind values). 0 = start/none.
 KIND_NONE = 0
@@ -218,6 +224,12 @@ class BatchedBoatSim:
         self.c_sog = self._z(n, K_MAX)
         self.c_radius = torch.full((n, K_MAX), P.OWN_RADIUS_M, device=self.device)
         self.c_active = torch.zeros(n, K_MAX, device=self.device, dtype=torch.bool)
+        self._give_way_contacts = torch.zeros_like(self.c_active)
+        self._turn_start_heading = self._z(n)
+        self._turn_previous_heading = self._z(n)
+        self._turn_peak = self._z(n)
+        self._turn_sweep = self._z(n)
+        self._turn_made = torch.zeros(n, device=self.device, dtype=torch.bool)
         # Mission state: slot 0 = initial goal; m_leg indexes the active leg.
         self.m_goal_x = self._z(n, E_MAX)
         self.m_goal_y = self._z(n, E_MAX)
@@ -552,6 +564,7 @@ class BatchedBoatSim:
         self.prev_action[idx] = 0.0
         self.ep_return[idx] = 0.0
         self.ep_length[idx] = 0.0
+        self._clear_turn_state(idx)
         extra_legs = (self.m_count[idx] - 1).clamp(min=0).to(torch.float32)
         self.max_steps_t[idx] = (
             float(self.base_max_steps + self.goal_hold_sec)
@@ -743,13 +756,61 @@ class BatchedBoatSim:
     # Contact metrics and rewards
     # ------------------------------------------------------------------
 
+    def _clear_turn_state(self, idx: slice | torch.Tensor) -> None:
+        self._give_way_contacts[idx] = False
+        self._turn_start_heading[idx] = 0.0
+        self._turn_previous_heading[idx] = 0.0
+        self._turn_peak[idx] = 0.0
+        self._turn_sweep[idx] = 0.0
+        self._turn_made[idx] = False
+
+    def _clear_turn_reward(
+        self, give_way: torch.Tensor, severity: torch.Tensor, previous_heading: torch.Tensor,
+    ) -> torch.Tensor:
+        active = give_way.any(dim=1)
+        continuing = (self._give_way_contacts & give_way).any(dim=1)
+        self._give_way_contacts.copy_(give_way)
+
+        self._turn_start_heading = torch.where(
+            active, torch.where(continuing, self._turn_start_heading, previous_heading), 0.0,
+        )
+        previous = torch.where(continuing, self._turn_previous_heading, previous_heading)
+        self._turn_previous_heading = torch.where(active, self.heading, 0.0)
+        deviation = wrap_angle_torch(self.heading - self._turn_start_heading)
+        old_peak = torch.where(continuing, self._turn_peak, 0.0)
+        old_sweep = torch.where(continuing, self._turn_sweep, 0.0)
+        self._turn_peak = torch.where(active, torch.maximum(old_peak, deviation.abs()), 0.0)
+        self._turn_sweep = torch.where(
+            active, old_sweep + wrap_angle_torch(self.heading - previous).abs(), 0.0,
+        )
+
+        made = continuing & self._turn_made
+        self._turn_made = active & (made | (deviation >= COLREGS_CLEAR_TURN_RAD))
+        new_turn = self._turn_made & ~made
+        waiting = active & ~self._turn_made
+        turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
+        directional = COLREGS_TURN_WEIGHT * turn * waiting
+        delay = COLREGS_TURN_DELAY_WEIGHT * (waiting & continuing)
+
+        def excess(sweep: torch.Tensor, peak: torch.Tensor) -> torch.Tensor:
+            budget = (COLREGS_TURN_RATIO_LIMIT * peak.clamp_min(COLREGS_CLEAR_TURN_RAD)).clamp_max(
+                COLREGS_TURN_SWEEP_LIMIT_RAD,
+            )
+            return (sweep - budget).clamp_min(0.0)
+
+        added_excess = (excess(self._turn_sweep, self._turn_peak) - excess(old_sweep, old_peak)).clamp_min(0.0)
+        meander = COLREGS_MEANDER_WEIGHT * torch.rad2deg(added_excess)
+        return severity * (directional + COLREGS_CLEAR_TURN_BONUS * new_turn - delay - meander)
+
     def _contact_metrics(
-        self,
+        self, previous_heading: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Returns CPA penalty, threat, collision, unsafe flag and COLREGs shaping per env."""
         cfg = self.reward_cfg
         active = self.c_active
         if not bool(active.any()):
+            if self.mode == "avoid":
+                self._clear_turn_state(slice(None))
             z = torch.zeros(self.n, device=self.device)
             return z, z, torch.zeros(self.n, device=self.device, dtype=torch.bool), z, z
 
@@ -809,10 +870,13 @@ class BatchedBoatSim:
                 active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
                 & (cpa_m < warning_range) & (head_on | starboard_crossing)
             )
-            severity = (1.0 - cpa_m / warning_range.clamp(min=1e-6)).clamp(0.0, 1.0)
-            max_severity = torch.where(give_way, severity, 0.0).max(dim=1).values
-            turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
-            colregs_turn = COLREGS_TURN_WEIGHT * max_severity * turn
+            # Keep the encounter through approach even if the maneuver clears the projected risk.
+            give_way |= self._give_way_contacts & in_horizon
+            severity = (1.0 - cpa_m / warning_range.clamp_min(1e-6)).clamp(0.0, 1.0)
+            max_severity = torch.where(give_way, severity.clamp_min(0.25), 0.0).max(dim=1).values
+            colregs_turn = self._clear_turn_reward(
+                give_way, max_severity, self.heading if previous_heading is None else previous_heading,
+            )
         return cpa_penalty, threat, collision_any, cpa_unsafe.float(), colregs_turn
 
     def _compute_rewards(
@@ -1059,6 +1123,7 @@ class BatchedBoatSim:
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Returns obs, reward, terminated, truncated (SB3 autoreset semantics)."""
         actions = actions.to(self.device, dtype=torch.float32)
+        previous_heading = self.heading
         self._apply_action(actions)
         self._step_plant()
         self._step_contacts()
@@ -1069,7 +1134,7 @@ class BatchedBoatSim:
         if bool(fired_sched.any()):
             curr_goal_range = self._goal_range()
         in_goal = curr_goal_range < P.GOAL_SUCCESS_RANGE_M
-        cpa_penalty, threat, collision, cpa_unsafe, colregs_turn = self._contact_metrics()
+        cpa_penalty, threat, collision, cpa_unsafe, colregs_turn = self._contact_metrics(previous_heading)
 
         reward, ghs = self._compute_rewards(
             actions, curr_goal_range, in_goal, cpa_penalty, threat, collision, cpa_unsafe, colregs_turn
@@ -1116,6 +1181,7 @@ class BatchedBoatSim:
         """Copy state from a CPU BoatNavEnv into batch rows (for parity tests)."""
         if indices is None:
             indices = torch.arange(self.n, device=self.device)
+        self._clear_turn_state(indices)
         for i in indices.tolist():
             self.x[i] = env.own.x_m
             self.y[i] = env.own.y_m

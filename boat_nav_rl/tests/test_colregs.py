@@ -13,7 +13,7 @@ from colregs.config import ColregsConfig, SafetyCombineMode, load_config
 from colregs.entry import assign_rule_from_category, assign_rule_from_pose
 from colregs.frame_series import frame_score_series
 from colregs.geometry import Pose, pose_at, pose_from_track_at_cpa
-from colregs.evaluate import evaluate_contact_encounter, evaluate_trace
+from colregs.evaluate import evaluate_contact_encounter, evaluate_episode, evaluate_trace, rollup_episodes
 from colregs.live import live_status_for_step
 from colregs.safety import analyze_safety, safety_range_score
 
@@ -127,6 +127,75 @@ class TestColregsEvaluateTrace(unittest.TestCase):
     def _evaluate(self, category, *steps):
         cfg = ColregsConfig(safety_combine_mode=SafetyCombineMode.RANGE_ONLY)
         return evaluate_contact_encounter(steps, 0, cfg, scenario_category=f"traffic/base_t_{category}")
+
+    def test_clear_turn_wraps_headings_and_stops_at_cpa(self):
+        result = self._evaluate(
+            "head_on",
+            self._step(0, (0, 400, 180, 4), heading_deg=179),
+            self._step(1, (0, 300, 180, 4), heading_deg=-178),
+            self._step(2, (0, 200, 180, 4), heading_deg=-171),
+            self._step(3, (0, 300, 180, 4), heading_deg=90),
+        )
+        self.assertEqual(result.t_cpa_step, 2)
+        self.assertAlmostEqual(result.breakdown["max_heading_change_deg"], 10.0)
+        self.assertAlmostEqual(result.breakdown["cumulative_heading_sweep_deg"], 10.0)
+        self.assertAlmostEqual(result.breakdown["path_turn_ratio"], 1.0)
+        self.assertEqual(result.breakdown["unclear_turn"], 0.0)
+
+    def test_unclear_turn_thresholds(self):
+        for headings, max_change, sweep, lacks_clear, meanders in (
+            ([0, 0], 0, 0, 1, 0),
+            ([0, 4], 4, 4, 1, 0),
+            ([0, 5], 5, 5, 0, 0),
+            ([0, 10, 0], 10, 20, 0, 1),
+            ([0, 65], 65, 65, 0, 1),
+            ([0, 4, 0], 4, 8, 1, 1),
+        ):
+            with self.subTest(headings=headings):
+                steps = [
+                    self._step(i, (0, 400 - 100 * i, 180, 4), heading_deg=heading)
+                    for i, heading in enumerate(headings)
+                ]
+                result = self._evaluate("crossing_stbd", *steps)
+                self.assertAlmostEqual(result.breakdown["max_heading_change_deg"], max_change)
+                self.assertAlmostEqual(result.breakdown["cumulative_heading_sweep_deg"], sweep)
+                self.assertAlmostEqual(result.breakdown["path_turn_ratio"], sweep / max(max_change, 1e-6))
+                self.assertEqual(result.breakdown["lacks_clear_turn"], lacks_clear)
+                self.assertEqual(result.breakdown["meanders_wide"], meanders)
+                self.assertEqual(result.breakdown["unclear_turn"], int(lacks_clear or meanders))
+
+    def test_clear_turn_rollups_weight_each_give_way_encounter(self):
+        no_turn = evaluate_episode({
+            "scenario_category": "traffic/crossing_stbd",
+            "steps": [self._step(0, (100, 400, -90, 4), (100, 500, -90, 4))],
+        })
+        clear_turn = evaluate_episode({
+            "scenario_category": "traffic/overtaking",
+            "steps": [
+                self._step(0, (0, 400, 0, 2)),
+                self._step(1, (0, 300, 0, 2), heading_deg=10),
+            ],
+        })
+        stand_on = evaluate_episode({
+            "scenario_category": "traffic/crossing_port",
+            "steps": [self._step(0, (-100, 400, 90, 4))],
+        })
+        self.assertEqual(no_turn["colregs_give_way_encounters"], 2)
+        self.assertEqual(no_turn["colregs_unclear_turn_rate"], 1.0)
+        self.assertEqual(clear_turn["colregs_clear_turn_rate"], 1.0)
+        self.assertNotIn("unclear_turn", stand_on["encounters"][0]["breakdown"])
+        for empty in (stand_on, evaluate_episode({}), rollup_episodes([])):
+            self.assertEqual(empty["colregs_give_way_encounters"], 0)
+            self.assertIsNone(empty["colregs_unclear_turn_rate"])
+            self.assertIsNone(empty["colregs_no_clear_turn_rate"])
+            self.assertIsNone(empty["colregs_wide_meander_rate"])
+            self.assertIsNone(empty["colregs_clear_turn_rate"])
+        combined = rollup_episodes([no_turn, clear_turn, stand_on])
+        self.assertEqual(combined["colregs_give_way_encounters"], 3)
+        self.assertEqual(combined["colregs_unclear_turn_rate"], 0.6667)
+        self.assertEqual(combined["colregs_no_clear_turn_rate"], 0.6667)
+        self.assertEqual(combined["colregs_wide_meander_rate"], 0.0)
+        self.assertEqual(combined["colregs_clear_turn_rate"], 0.3333)
 
     def test_head_on_scores_port_to_port_above_starboard_to_starboard(self):
         initial = self._step(0, (0, 400, 180, 4))
