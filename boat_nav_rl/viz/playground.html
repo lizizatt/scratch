@@ -67,11 +67,12 @@
       <section data-for="nominal vessels colregs">
         <h2>Water current</h2>
         <label>Speed <span id="currentLabel"></span>
-          <input id="currentSpeed" type="range" min="0" max="0.5" step="0.05" value="0" />
+          <input id="currentSpeed" type="range" min="0" max="10" step="0.05" value="0" />
         </label>
         <label>Flowing toward <span id="currentDirLabel"></span>
           <input id="currentDir" type="range" min="0" max="355" step="5" value="90" />
         </label>
+        <p class="hint">Strong currents can overpower the boats. This is a stress test outside the training range.</p>
       </section>
 
       <button id="clearWaypointsBtn" type="button">Clear waypoints</button>

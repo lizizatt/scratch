@@ -52,6 +52,7 @@ MAX_SESSIONS = 32
 MAX_STEP_BATCH = 30
 MAX_CONTACTS = P.N_MAX_CONTACTS
 START_SPEED_MPS = 3.0
+MAX_CURRENT_MPS = 10.0
 
 # name -> (own start, waypoint, contacts as (x, y, cog_deg, sog_mps))
 # Own ship runs north as in the training traffic cases; the policy avoids far worse east or west.
@@ -246,7 +247,7 @@ class PoweredSession:
         elif action == "scenario" and self.planner == "colregs":
             self.load_scenario(str(body.get("name")))
         elif action == "current":
-            speed = min(max(_number(body, "speed", 0.0), 0.0), P.CURRENT_MAX_MPS)
+            speed = min(max(_number(body, "speed", 0.0), 0.0), MAX_CURRENT_MPS)
             toward = math.radians(_number(body, "toward_deg", 0.0))
             self.current = P.WaterCurrent(speed * math.sin(toward), speed * math.cos(toward))
         else:
