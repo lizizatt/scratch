@@ -49,7 +49,10 @@ CONTACT_OBS_NOISE_M = 5.0
 CONTACT_OBS_NOISE_BEARING_RAD = 0.03
 
 V_MIN_MPS = 0.0  # literal stop allowed (all-stop command)
-V_MAX_MPS = 8.0
+V_MAX_MPS = 30.0 * 1852.0 / 3600.0  # 30 knots
+# Plant yaw-rate caps apply up to this speed. Above it, lateral acceleration is
+# held at the value reached here, so turning radius grows with speed squared.
+TURN_REF_SPEED_MPS = 8.0
 CURRENT_MAX_MPS = 0.5  # max water current speed (m/s)
 DEFAULT_GOAL_HOLD_SEC = 30
 DEFAULT_GOAL_HOLD_SEC_UI = 15  # friendlier first-run default in train UI
@@ -109,7 +112,7 @@ REL_VEL_SCALE_MPS = 2.0 * V_MAX_MPS  # max |relative ground speed| for normaliza
 PLANT_MODEL = os.environ.get("PLANT_MODEL", "3dof").strip().lower()
 
 # Flat observation layout — must match interface/boat_nav_rl_interface.h (BNRL_SCHEMA_VERSION).
-OBS_SCHEMA_VERSION = 7
+OBS_SCHEMA_VERSION = 8
 OBS_OWN_DIM = 6
 OBS_CURRENT_DIM = 3
 OBS_CONTACT_DIM = 8
@@ -317,6 +320,11 @@ def sample_plant_params(rng: np.random.Generator) -> PlantParams:
     })
 
 
+def yaw_rate_limit(max_yaw_rate_rps, speed_mps, clamp=np.clip):
+    """Yaw-rate cap at a given speed; works on floats or tensors with a matching clamp."""
+    return max_yaw_rate_rps * TURN_REF_SPEED_MPS / clamp(abs(speed_mps), TURN_REF_SPEED_MPS, math.inf)
+
+
 class TransferFunctionPlant:
     """First-order lag from commanded heading/speed to achieved state."""
 
@@ -337,7 +345,8 @@ class TransferFunctionPlant:
     def step(self, state: VesselState, dt: float) -> None:
         heading_err = wrap_angle(state.cmd_heading_rad - state.heading_rad)
         desired_yaw_rate = heading_err / max(self.tau_heading_s, dt, 1e-3)
-        desired_yaw_rate = float(np.clip(desired_yaw_rate, -self.max_yaw_rate_rps, self.max_yaw_rate_rps))
+        max_r = float(yaw_rate_limit(self.max_yaw_rate_rps, state.speed_mps))
+        desired_yaw_rate = float(np.clip(desired_yaw_rate, -max_r, max_r))
         state.yaw_rate_rps = desired_yaw_rate
         state.heading_rad = wrap_angle(state.heading_rad + state.yaw_rate_rps * dt)
 

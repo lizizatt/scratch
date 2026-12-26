@@ -99,7 +99,7 @@ class TestNavigationMission(unittest.TestCase):
             with patch("exercise.RUNS_DIR", Path(tmp)), patch.dict("exercise._model_cache", clear=True):
                 with patch("exercise.PPO.load") as load:
                     load.return_value.observation_space.shape = (89,)
-                    with self.assertRaisesRegex(ValueError, r"\(89,\).*schema v7 \(92,\)"):
+                    with self.assertRaisesRegex(ValueError, r"\(89,\).*schema v8 \(92,\)"):
                         ExerciseSession(run_dir.name)
 
 

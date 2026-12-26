@@ -10,7 +10,7 @@ import prepare as P
 
 class TestObservationAbi(unittest.TestCase):
     def test_schema_version_matches_header(self):
-        self.assertEqual(P.OBS_SCHEMA_VERSION, 7)
+        self.assertEqual(P.OBS_SCHEMA_VERSION, 8)
         self.assertEqual(P.OBS_DIM, 92)
 
     def test_flat_layout_offsets_match_header(self):
@@ -174,8 +174,8 @@ class TestObservationAbi(unittest.TestCase):
         own = P.VesselState(x_m=0.0, y_m=0.0, heading_rad=0.0, speed_mps=2.0)
         obs = P.pack_observation(own, 100.0, 0.0, True, [], 0.0, 0.0)
         digest = float(np.round(obs[:P.OBS_DEST_OFFSET], 4).sum())
-        self.assertAlmostEqual(digest, 3.3, places=3)
-        self.assertAlmostEqual(float(np.round(obs, 4).sum()), 5.35, places=3)
+        self.assertAlmostEqual(digest, 3.1796, places=3)
+        self.assertAlmostEqual(float(np.round(obs, 4).sum()), 5.2296, places=3)
 
 
 if __name__ == "__main__":

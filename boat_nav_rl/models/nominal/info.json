@@ -1,11 +1,11 @@
 {
   "name": "nominal",
-  "run_id": "20261225_101301",
-  "total_timesteps": 11846144,
+  "run_id": "20261226_014342",
+  "total_timesteps": 6734336,
   "results": [
     [
       "Reached goal",
-      "98.1%"
+      "97.6%"
     ],
     [
       "Scenarios",

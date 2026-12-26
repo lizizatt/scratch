@@ -13,6 +13,9 @@ import numpy as np
 import prepare as P
 from prepare import ScenarioSeed
 
+# Scenario encounter geometry is designed around this own-ship speed.
+NAIVE_SPEED_MPS = 4.6
+
 
 def min_hold_course_cpa(seed: ScenarioSeed) -> Tuple[float, float]:
     """Return (min_cpa_m, min_safe_cpa_m) for constant own heading/speed."""
@@ -42,10 +45,9 @@ def is_kinematically_risky(seed: ScenarioSeed) -> bool:
 
 def naive_goal_seeking_action(env) -> np.ndarray:
     """Blind navigate: steer toward goal at cruise speed (no avoidance)."""
-    cruise = P.V_MAX_MPS * 0.65
-    dv = (cruise - env.own.speed_mps) / max(P.V_MAX_MPS - P.V_MIN_MPS, 1e-6)
+    cmd = 2.0 * (NAIVE_SPEED_MPS - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1.0
     return np.array(
-        [0.0, float(np.clip(dv * 2.0, -1.0, 1.0))],
+        [0.0, cmd],
         dtype=np.float32,
     )
 

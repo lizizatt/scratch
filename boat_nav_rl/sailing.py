@@ -27,6 +27,7 @@ SAILING_OBS_WIND_FROM_OFFSET = 17
 SAILING_OBS_WAYPOINT_OFFSET = 8
 SAILING_OBS_DEST_OFFSET = 12
 
+SPEED_SCALE_MPS = 8.0  # speed normalization, independent of the powered-boat limit
 WIND_SCALE_MPS = 16.0
 TWS_MIN_MPS = 4.0
 TWS_MAX_MPS = 12.0
@@ -133,7 +134,7 @@ def pack_sailing_obs(
             torch.cos(awa),
             aws / WIND_SCALE_MPS,
             tws / WIND_SCALE_MPS,
-            speed / P.V_MAX_MPS,
+            speed / SPEED_SCALE_MPS,
             yaw_rate / MAX_YAW_RATE_RPS,
             wp_sin,
             wp_cos,
@@ -345,7 +346,7 @@ class SailingSim:
             self.tack_side = torch.where(side != 0, side, self.tack_side)
             target = trim * polar_speed(twa, self.tws)
             tau = torch.where(target > self.speed, TAU_ACCEL_S, TAU_DECEL_S)
-            self.speed = (self.speed + h * (target - self.speed) / tau).clamp(0.0, P.V_MAX_MPS)
+            self.speed = (self.speed + h * (target - self.speed) / tau).clamp(0.0, SPEED_SCALE_MPS)
             self.x = self.x + h * (self.speed * torch.sin(self.heading) + self.current_x)
             self.y = self.y + h * (self.speed * torch.cos(self.heading) + self.current_y)
         return tacked, gybed
