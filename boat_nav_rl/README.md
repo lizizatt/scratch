@@ -39,6 +39,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 | Vessel classes | `models/vessels/model.zip` |
 | COLREGs | `models/colregs/model.zip` |
 | Sailing | `models/sailing/sailing_model.zip` |
+| Motorsailing | `models/motorsailing/model.zip` |
 
 The nominal checkpoint is schema v6 (89 observations); the loader drops the v7 plant features for it. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
 

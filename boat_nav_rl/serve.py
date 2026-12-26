@@ -35,9 +35,9 @@ MAX_JSON_BODY_BYTES = int(os.environ.get("BOAT_NAV_MAX_JSON_BODY", str(1024 * 10
 MAX_COLREGS_STEPS = int(os.environ.get("BOAT_NAV_MAX_COLREGS_STEPS", "2000"))
 
 
-def _run_metrics_path(run_dir: Path) -> Path:
+def _run_metrics_path(run_dir: Path, *, include_motorsailing: bool = True) -> Path:
     motorsailing_metrics = run_dir / "motorsailing_metrics.json"
-    if EX.motorsailing_checkpoint(run_dir).is_file() and motorsailing_metrics.is_file():
+    if include_motorsailing and EX.motorsailing_checkpoint(run_dir).is_file() and motorsailing_metrics.is_file():
         return motorsailing_metrics
     return run_dir / "metrics.json"
 
@@ -58,21 +58,21 @@ def _load_run_payload(run_id: str) -> dict:
     }
 
 
-def list_runs(limit: int = 40) -> List[dict]:
+def list_runs(limit: int = 40, *, include_motorsailing: bool = False) -> List[dict]:
     runs = sorted(
         [
             p
             for p in RUNS_DIR.iterdir()
             if p.is_dir()
             and p.name not in ("_training",)
-            and _run_metrics_path(p).exists()
+            and _run_metrics_path(p, include_motorsailing=include_motorsailing).exists()
         ],
         key=lambda p: p.name,
         reverse=True,
     )[:limit]
     out = []
     for run_dir in runs:
-        metrics_path = _run_metrics_path(run_dir)
+        metrics_path = _run_metrics_path(run_dir, include_motorsailing=include_motorsailing)
         try:
             metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
@@ -499,7 +499,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/runs":
-            self._send_json({"runs": list_runs(), "latest": latest_run_id(RUNS_DIR)})
+            include_motorsailing = qs.get("include_motorsailing") == ["1"]
+            self._send_json({
+                "runs": list_runs(include_motorsailing=include_motorsailing),
+                "latest": latest_run_id(RUNS_DIR),
+            })
             return
 
         if path == "/api/latest":

@@ -553,10 +553,7 @@ class MotorsailingExerciseSession:
     def to_dict(self) -> Dict[str, Any]:
         sim = self.sim
         power_kw = M.motor_power_kw(self.motor_throttle)
-        cruise_throttle = M.PURE_MOTOR_THROTTLE
-        cruise_speed_mps = M.MOTOR_MAX_SPEED_MPS * math.sqrt(cruise_throttle)
-        cruise_power_kw = M.MOTOR_MAX_POWER_KW * cruise_throttle**1.5
-        baseline_wh_per_km = cruise_power_kw * 1000.0 / (3.6 * cruise_speed_mps)
+        baseline_wh_per_km = M.PURE_MOTOR_WH_PER_KM
         vessel_payload = []
         for i in range(sim.n):
             distance = float(self.distance_m[i])

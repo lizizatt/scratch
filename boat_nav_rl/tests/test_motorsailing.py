@@ -233,7 +233,10 @@ class MotorsailingExerciseTests(unittest.TestCase):
             return json.load(response)
 
     def test_run_listing_preserves_powered_latest_and_train_history(self) -> None:
-        listing = self.request("/api/runs")
+        default = self.request("/api/runs")
+        self.assertEqual([run["id"] for run in default["runs"]], [self.powered_id])
+        self.assertEqual(default["latest"], self.powered_id)
+        listing = self.request("/api/runs?include_motorsailing=1")
         self.assertEqual(listing["latest"], self.powered_id)
         hybrid, powered = listing["runs"]
         self.assertEqual((hybrid["id"], hybrid["mode"], hybrid["has_checkpoint"], hybrid["success_rate"]),

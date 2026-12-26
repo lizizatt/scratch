@@ -8,6 +8,7 @@ const HINTS = {
   nominal: "Click the chart to send the boat somewhere new. Shift-click adds another waypoint to the route.",
   vessels: "Click to send all five hulls to a point. Shift-click extends the route. Heavy hulls need far more room to turn.",
   sailing: "Click to set a mark, shift-click to add marks. Put one upwind (toward the arrow's tail) to see it tack.",
+  motorsailing: "Click to set a mark, shift-click to add marks. Change the wind to see when the planner uses the motor.",
   colregs: "Drag on the chart to launch a contact: direction sets its course, length its speed. Click to move your waypoint. This planner was trained on northbound encounters and can collide when heading east or west.",
 };
 
@@ -88,7 +89,7 @@ function advance(steps) {
     });
     render();
     const done = state.boats.every((boat) => boat.arrived_s !== null);
-    if (state.planner === "sailing" && done) {
+    if (state.wind && done) {
       setPlaying(false);
       say("Final mark reached. Click a new mark or Restart.");
     } else if (!state.waypoints.length) {
@@ -316,7 +317,8 @@ function drawWind(v) {
   ctx.fill();
   arrow(offset(center, from, 34), from + 180, 62, "#e8eef8");
   text(`wind ${state.wind.tws} m/s from ${from}°`, v.width - 10, 122, "#e8eef8", "right");
-  text("red = no-go zone", v.width - 10, 138, "#ff9b9b", "right");
+  const noGoLabel = state.planner === "motorsailing" ? "red = sail no-go zone" : "red = no-go zone";
+  text(noGoLabel, v.width - 10, 138, "#ff9b9b", "right");
 }
 
 const NAMES = {
@@ -326,6 +328,7 @@ const NAMES = {
   patrol_craft: "Patrol craft",
   jetski: "Jetski",
   sailboat: "Sailboat",
+  motorsailer: "Motorsailer",
 };
 
 function renderPanels() {
@@ -336,12 +339,14 @@ function renderPanels() {
       if (b.arrived_s !== null) lines.push(`Reached final waypoint at ${b.arrived_s} s`);
       else if (b.range !== null) lines.push(`Waypoint ${b.leg + 1}: ${Math.round(b.range)} m to go`);
       if (b.twa_deg !== undefined) {
-        lines.push(`True wind angle ${Math.round(b.twa_deg)}° · trim ${Math.round(b.trim * 100)}%`);
+        const trimLabel = state.planner === "motorsailing" ? "sail trim" : "trim";
+        lines.push(`True wind angle ${Math.round(b.twa_deg)}° · ${trimLabel} ${Math.round(b.trim * 100)}%`);
         lines.push(`${b.tacks} tacks · ${b.gybes} gybes`);
       }
       if (b.min_contact_range != null) lines.push(`Closest approach so far ${Math.round(b.min_contact_range)} m`);
       if (b.collided) lines.push("COLLISION");
-      return `<div class="card${b.collided ? " bad" : ""}" style="border-left-color:${COLORS[i]}"><strong>${name}</strong>${lines.join("<br>")}</div>`;
+      const energy = state.planner === "motorsailing" ? renderMotorEnergy(b) : "";
+      return `<div class="card${b.collided ? " bad" : ""}" style="border-left-color:${COLORS[i]}"><strong>${name}</strong>${lines.join("<br>")}${energy}</div>`;
     })
     .join("");
 
@@ -354,6 +359,17 @@ function renderPanels() {
         })
         .join("")
     : `<p class="hint">No traffic.</p>`;
+}
+
+function renderMotorEnergy(boat) {
+  const intensity = boat.energy_per_km_wh == null ? "—" : boat.energy_per_km_wh.toFixed(1);
+  const savings = boat.energy_savings_pct == null ? "—" : `${boat.energy_savings_pct.toFixed(1)}%`;
+  return `<div class="motor-energy">
+    Motor throttle ${Math.round(boat.motor_throttle * 100)}% · ${boat.power_kw.toFixed(2)} kW<br>
+    ${boat.energy_wh.toFixed(2)} Wh used · ${intensity} Wh/km<br>
+    ${savings} saved vs pure motor<br>
+    <span>Pure motor cruise: ${boat.pure_motor_wh_per_km.toFixed(1)} Wh/km</span>
+  </div>`;
 }
 
 // --- input -----------------------------------------------------------------

@@ -150,7 +150,7 @@ function renderColregs() {
 }
 
 async function loadRuns() {
-  const data = await fetchJson("/api/runs");
+  const data = await fetchJson("/api/runs?include_motorsailing=1");
   runSelect.innerHTML = "";
   for (const run of data.runs) {
     const opt = document.createElement("option");

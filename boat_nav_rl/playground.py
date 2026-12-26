@@ -17,6 +17,7 @@ import numpy as np
 import torch
 from stable_baselines3 import PPO
 
+import motorsailing as M
 import prepare as P
 import sailing as S
 from api_parse import ApiParseError, parse_float, parse_int
@@ -39,6 +40,10 @@ PLANNERS: Dict[str, Dict[str, str]] = {
     "sailing": {
         "label": "Sailing",
         "blurb": "Wind-powered planner. Drop marks and shift the wind to watch it tack and gybe.",
+    },
+    "motorsailing": {
+        "label": "Motorsailing",
+        "blurb": "Sail and motor planner. Shift the wind and see energy use versus pure motoring.",
     },
     "colregs": {
         "label": "COLREGs",
@@ -98,7 +103,11 @@ def load_model(planner: str) -> PPO:
     with _models_lock:
         if path not in _models or _models[path][0] != mtime:
             model = PPO.load(str(path), device="cpu")
-            if planner != "sailing":
+            if planner == "motorsailing":
+                if (model.observation_space.shape != (M.MOTORSAILING_OBS_DIM,)
+                        or model.action_space.shape != (M.MOTORSAILING_ACTION_DIM,)):
+                    raise PlaygroundError("motorsailing checkpoint must use 19 observations and 3 actions")
+            elif planner != "sailing":
                 size = model.observation_space.shape[0]
                 # Schema v6 is v7 without the trailing plant features, which are zero for the nominal hull.
                 supported = [P.OBS_DIM] if planner == "vessels" else [P.OBS_PLANT_OFFSET, P.OBS_DIM]
@@ -348,10 +357,11 @@ class PoweredSession:
 
 class SailingSession:
     planner = "sailing"
+    sim_class = S.SailingSim
 
     def __init__(self) -> None:
-        self.model = load_model("sailing")
-        self.sim = S.SailingSim(1, "cpu")
+        self.model = load_model(self.planner)
+        self.sim = self.sim_class(1, "cpu")
         self.wind_from_deg = 0.0
         self.tws = 8.0
         self.waypoints: List[Tuple[float, float]] = [(0.0, 450.0), (0.0, -450.0)]
@@ -390,7 +400,12 @@ class SailingSession:
             side = torch.sign(S.wrap(self.sim.heading - self.sim.wind_from))
             self.sim.tack_side = torch.where(side != 0, side, self.sim.tack_side)
         else:
-            raise PlaygroundError(f"unknown action {action!r} for sailing")
+            raise PlaygroundError(f"unknown action {action!r} for {self.planner}")
+
+    def _apply_action(self, obs: torch.Tensor, action: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        heading, _, trim = S.action_to_setpoints(obs, action)
+        self.trim = float(trim[0])
+        return self.sim.sail(heading, trim)
 
     def step(self, steps: int) -> List[List[List[float]]]:
         trail: List[List[float]] = []
@@ -405,10 +420,8 @@ class SailingSession:
             obs = sim.observe()
             action, _ = safe_model_predict(self.model, obs.numpy(), deterministic=True)
             with torch.no_grad():
-                heading, _, trim = S.action_to_setpoints(obs, torch.as_tensor(action, dtype=torch.float32))
-                tacked, gybed = sim.sail(heading, trim)
+                tacked, gybed = self._apply_action(obs, torch.as_tensor(action, dtype=torch.float32))
             self.time_s += 1
-            self.trim = float(trim[0])
             self.tacks += int(tacked[0])
             self.gybes += int(gybed[0])
             x, y = float(sim.x[0]), float(sim.y[0])
@@ -426,7 +439,7 @@ class SailingSession:
         heading = math.degrees(float(self.sim.heading[0])) % 360.0
         goal = self.waypoints[self.leg] if self.waypoints else None
         return {
-            "planner": "sailing",
+            "planner": self.planner,
             "time_s": self.time_s,
             "start": list(self.start),
             "waypoints": [list(w) for w in self.waypoints],
@@ -451,6 +464,40 @@ class SailingSession:
         }
 
 
+class MotorsailingSession(SailingSession):
+    planner = "motorsailing"
+    sim_class = M.MotorsailingSim
+
+    def reset_boats(self) -> None:
+        super().reset_boats()
+        self.motor_throttle = 0.0
+        self.distance_m = 0.0
+
+    def _apply_action(self, obs: torch.Tensor, action: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        x, y = self.sim.x, self.sim.y
+        out = self.sim.step(action)
+        self.trim = float((action[0, 1].clamp(-1.0, 1.0) + 1.0) * 0.5)
+        self.motor_throttle = float(out["motor_throttle"][0])
+        self.distance_m += float(torch.hypot(self.sim.x - x, self.sim.y - y)[0])
+        return out["tacked"], out["gybed"]
+
+    def state(self) -> Dict[str, Any]:
+        state = super().state()
+        energy_wh = float(self.sim.energy_wh[0])
+        wh_per_km = energy_wh * 1000.0 / self.distance_m if self.distance_m > 0.0 else None
+        saved_pct = 100.0 * (1.0 - wh_per_km / M.PURE_MOTOR_WH_PER_KM) if wh_per_km is not None else None
+        state["boats"][0].update(
+            name="motorsailer",
+            motor_throttle=round(self.motor_throttle, 4),
+            power_kw=round(M.MOTOR_MAX_POWER_KW * self.motor_throttle**1.5, 3),
+            energy_wh=round(energy_wh, 3),
+            energy_per_km_wh=round(wh_per_km, 2) if wh_per_km is not None else None,
+            pure_motor_wh_per_km=round(M.PURE_MOTOR_WH_PER_KM, 2),
+            energy_savings_pct=round(saved_pct, 2) if saved_pct is not None else None,
+        )
+        return state
+
+
 def _payload(session_id: str, session: Any, trails: Optional[list] = None) -> Dict[str, Any]:
     return {"ok": True, "session": session_id, "world": WORLD, "trails": trails, **session.state()}
 
@@ -462,7 +509,12 @@ def handle(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
             planner = str(body.get("planner", ""))
             if planner not in PLANNERS:
                 raise PlaygroundError(f"unknown planner {planner!r}")
-            session = SailingSession() if planner == "sailing" else PoweredSession(planner)
+            if planner == "motorsailing":
+                session = MotorsailingSession()
+            elif planner == "sailing":
+                session = SailingSession()
+            else:
+                session = PoweredSession(planner)
             session_id = uuid.uuid4().hex
             _sessions[session_id] = session
             while len(_sessions) > MAX_SESSIONS:
