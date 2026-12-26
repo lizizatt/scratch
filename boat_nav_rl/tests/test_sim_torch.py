@@ -411,6 +411,50 @@ class TestColregsShaping(unittest.TestCase):
         self.assertGreater(float(follow_r[0]), 0.0)
         self.assertLess(float(follow_r[1]), 0.0)
 
+    def test_starboard_crossing_resets_prior_port_overtake_commit(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(
+                mode="avoid",
+                n_envs=1,
+                current_enabled=False,
+                colregs_overtaking_commit=True,
+                colregs_turn_reversal_weight=0.4,
+            ),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(6.0)
+        sim.c_active.zero_()
+        # Slot 0: overtaken vessel ahead; ownship commits to a port overtake (-10 deg).
+        sim.c_active[0, 0] = True
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 120.0
+        sim.c_cog[0, 0] = 0.0
+        sim.c_sog[0, 0] = 2.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim._contact_metrics(sim.heading.clone())
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([-10.0]))
+        sim._contact_metrics(prev)
+        self.assertEqual(float(sim._turn_commit_sign[0]), -1.0)
+
+        # Slot 1: starboard crossing contact enters while port overtake is still active.
+        sim.c_active[0, 1] = True
+        sim.c_x[0, 1] = 120.0
+        sim.c_y[0, 1] = 120.0
+        sim.c_cog[0, 1] = -math.pi / 2
+        sim.c_sog[0, 1] = 6.0
+        sim.c_radius[0, 1] = P.OWN_RADIUS_M
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([-2.0]))  # +8 deg starboard turn
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0])])
+        r = sim._contact_metrics(prev)[-1]
+        self.assertGreater(float(r[0]), 0.0)
+        self.assertEqual(float(sim._turn_commit_sign[0]), 1.0)
+
     def test_step_reward_favors_starboard_in_head_on(self):
         sim = BatchedBoatSim(
             BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",

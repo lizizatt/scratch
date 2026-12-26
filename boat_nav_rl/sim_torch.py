@@ -799,20 +799,22 @@ class BatchedBoatSim:
 
         starboard_required = (give_way & ~self._overtaking_contacts).any(dim=1)
         head_on_active = self._head_on_contacts.any(dim=1)
+        needs_stbd_reset = continuing & starboard_required & (self._turn_commit_sign < 0.0)
+        continuing_turn = continuing & ~needs_stbd_reset
 
         self._turn_start_heading = torch.where(
-            active, torch.where(continuing, self._turn_start_heading, previous_heading), 0.0,
+            active, torch.where(continuing_turn, self._turn_start_heading, previous_heading), 0.0,
         )
-        previous = torch.where(continuing, self._turn_previous_heading, previous_heading)
+        previous = torch.where(continuing_turn, self._turn_previous_heading, previous_heading)
         self._turn_previous_heading = torch.where(active, self.heading, 0.0)
         step_delta = wrap_angle_torch(self.heading - previous)
         deviation = wrap_angle_torch(self.heading - self._turn_start_heading)
-        old_peak = torch.where(continuing, self._turn_peak, 0.0)
-        old_sweep = torch.where(continuing, self._turn_sweep, 0.0)
+        old_peak = torch.where(continuing_turn, self._turn_peak, 0.0)
+        old_sweep = torch.where(continuing_turn, self._turn_sweep, 0.0)
         self._turn_peak = torch.where(active, torch.maximum(old_peak, deviation.abs()), 0.0)
         self._turn_sweep = torch.where(active, old_sweep + step_delta.abs(), 0.0)
 
-        made = continuing & self._turn_made
+        made = continuing_turn & self._turn_made
         cleared_now = torch.where(
             starboard_required,
             deviation >= COLREGS_CLEAR_TURN_RAD,
@@ -820,7 +822,7 @@ class BatchedBoatSim:
         )
         self._turn_made = active & (made | cleared_now)
         new_turn = self._turn_made & ~made
-        old_sign = torch.where(continuing, self._turn_commit_sign, 0.0)
+        old_sign = torch.where(continuing_turn, self._turn_commit_sign, 0.0)
         new_sign = torch.where(starboard_required, 1.0, torch.where(deviation >= 0.0, 1.0, -1.0))
         self._turn_commit_sign = torch.where(
             active,
@@ -831,7 +833,7 @@ class BatchedBoatSim:
         waiting = active & ~self._turn_made
         turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
         directional = COLREGS_TURN_WEIGHT * turn * (waiting & starboard_required)
-        delay = COLREGS_TURN_DELAY_WEIGHT * (waiting & continuing)
+        delay = COLREGS_TURN_DELAY_WEIGHT * (waiting & continuing_turn)
 
         def excess(sweep: torch.Tensor, peak: torch.Tensor) -> torch.Tensor:
             budget = (COLREGS_TURN_RATIO_LIMIT * peak.clamp_min(COLREGS_CLEAR_TURN_RAD)).clamp_max(
