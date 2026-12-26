@@ -150,6 +150,13 @@ class BatchedBoatSimConfig:
     train_max_contacts: int = TRAIN_K_MAX
     slow_hull_fraction: float = 0.0
     nominal_hull_fraction: float = 0.0
+    colregs_heading_commit_weight: float = 0.0
+    colregs_turn_reversal_weight: float = 0.0
+    colregs_head_on_starboard_weight: float = 0.0
+    colregs_meander_scale: float = 1.0
+    colregs_give_way_range_mult: float = 1.0
+    colregs_overtaking_commit: bool = False
+    colregs_cross_track_relief: bool = False
 
 
 class BatchedBoatSim:
@@ -225,11 +232,14 @@ class BatchedBoatSim:
         self.c_radius = torch.full((n, K_MAX), P.OWN_RADIUS_M, device=self.device)
         self.c_active = torch.zeros(n, K_MAX, device=self.device, dtype=torch.bool)
         self._give_way_contacts = torch.zeros_like(self.c_active)
+        self._head_on_contacts = torch.zeros_like(self.c_active)
+        self._overtaking_contacts = torch.zeros_like(self.c_active)
         self._turn_start_heading = self._z(n)
         self._turn_previous_heading = self._z(n)
         self._turn_peak = self._z(n)
         self._turn_sweep = self._z(n)
         self._turn_made = torch.zeros(n, device=self.device, dtype=torch.bool)
+        self._turn_commit_sign = self._z(n)
         # Mission state: slot 0 = initial goal; m_leg indexes the active leg.
         self.m_goal_x = self._z(n, E_MAX)
         self.m_goal_y = self._z(n, E_MAX)
@@ -758,39 +768,72 @@ class BatchedBoatSim:
 
     def _clear_turn_state(self, idx: slice | torch.Tensor) -> None:
         self._give_way_contacts[idx] = False
+        self._head_on_contacts[idx] = False
+        self._overtaking_contacts[idx] = False
         self._turn_start_heading[idx] = 0.0
         self._turn_previous_heading[idx] = 0.0
         self._turn_peak[idx] = 0.0
         self._turn_sweep[idx] = 0.0
         self._turn_made[idx] = False
+        self._turn_commit_sign[idx] = 0.0
 
     def _clear_turn_reward(
-        self, give_way: torch.Tensor, severity: torch.Tensor, previous_heading: torch.Tensor,
+        self,
+        give_way: torch.Tensor,
+        severity: torch.Tensor,
+        previous_heading: torch.Tensor,
+        head_on: Optional[torch.Tensor] = None,
+        overtaking: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         active = give_way.any(dim=1)
         continuing = (self._give_way_contacts & give_way).any(dim=1)
         self._give_way_contacts.copy_(give_way)
+        if head_on is not None:
+            self._head_on_contacts.copy_(head_on)
+        else:
+            self._head_on_contacts.zero_()
+        if overtaking is not None:
+            self._overtaking_contacts.copy_(overtaking)
+        else:
+            self._overtaking_contacts.zero_()
+
+        starboard_required = (give_way & ~self._overtaking_contacts).any(dim=1)
+        head_on_active = self._head_on_contacts.any(dim=1)
+        needs_stbd_reset = continuing & starboard_required & (self._turn_commit_sign < 0.0)
+        continuing_turn = continuing & ~needs_stbd_reset
 
         self._turn_start_heading = torch.where(
-            active, torch.where(continuing, self._turn_start_heading, previous_heading), 0.0,
+            active, torch.where(continuing_turn, self._turn_start_heading, previous_heading), 0.0,
         )
-        previous = torch.where(continuing, self._turn_previous_heading, previous_heading)
+        previous = torch.where(continuing_turn, self._turn_previous_heading, previous_heading)
         self._turn_previous_heading = torch.where(active, self.heading, 0.0)
+        step_delta = wrap_angle_torch(self.heading - previous)
         deviation = wrap_angle_torch(self.heading - self._turn_start_heading)
-        old_peak = torch.where(continuing, self._turn_peak, 0.0)
-        old_sweep = torch.where(continuing, self._turn_sweep, 0.0)
+        old_peak = torch.where(continuing_turn, self._turn_peak, 0.0)
+        old_sweep = torch.where(continuing_turn, self._turn_sweep, 0.0)
         self._turn_peak = torch.where(active, torch.maximum(old_peak, deviation.abs()), 0.0)
-        self._turn_sweep = torch.where(
-            active, old_sweep + wrap_angle_torch(self.heading - previous).abs(), 0.0,
+        self._turn_sweep = torch.where(active, old_sweep + step_delta.abs(), 0.0)
+
+        made = continuing_turn & self._turn_made
+        cleared_now = torch.where(
+            starboard_required,
+            deviation >= COLREGS_CLEAR_TURN_RAD,
+            deviation.abs() >= COLREGS_CLEAR_TURN_RAD,
+        )
+        self._turn_made = active & (made | cleared_now)
+        new_turn = self._turn_made & ~made
+        old_sign = torch.where(continuing_turn, self._turn_commit_sign, 0.0)
+        new_sign = torch.where(starboard_required, 1.0, torch.where(deviation >= 0.0, 1.0, -1.0))
+        self._turn_commit_sign = torch.where(
+            active,
+            torch.where(new_turn, new_sign, torch.where(made, old_sign, 0.0)),
+            0.0,
         )
 
-        made = continuing & self._turn_made
-        self._turn_made = active & (made | (deviation >= COLREGS_CLEAR_TURN_RAD))
-        new_turn = self._turn_made & ~made
         waiting = active & ~self._turn_made
         turn = (self.yaw_rate / self._yaw_limit().clamp(min=1e-6)).clamp(-1.0, 1.0)
-        directional = COLREGS_TURN_WEIGHT * turn * waiting
-        delay = COLREGS_TURN_DELAY_WEIGHT * (waiting & continuing)
+        directional = COLREGS_TURN_WEIGHT * turn * (waiting & starboard_required)
+        delay = COLREGS_TURN_DELAY_WEIGHT * (waiting & continuing_turn)
 
         def excess(sweep: torch.Tensor, peak: torch.Tensor) -> torch.Tensor:
             budget = (COLREGS_TURN_RATIO_LIMIT * peak.clamp_min(COLREGS_CLEAR_TURN_RAD)).clamp_max(
@@ -799,8 +842,37 @@ class BatchedBoatSim:
             return (sweep - budget).clamp_min(0.0)
 
         added_excess = (excess(self._turn_sweep, self._turn_peak) - excess(old_sweep, old_peak)).clamp_min(0.0)
-        meander = COLREGS_MEANDER_WEIGHT * torch.rad2deg(added_excess)
-        return severity * (directional + COLREGS_CLEAR_TURN_BONUS * new_turn - delay - meander)
+        meander = COLREGS_MEANDER_WEIGHT * float(self.cfg.colregs_meander_scale) * torch.rad2deg(added_excess)
+        reward = severity * (directional + COLREGS_CLEAR_TURN_BONUS * new_turn - delay - meander)
+
+        commit_w = float(self.cfg.colregs_heading_commit_weight)
+        if commit_w > 0.0:
+            held_clear = (
+                made
+                & ((deviation * self._turn_commit_sign) >= COLREGS_CLEAR_TURN_RAD)
+                & (excess(self._turn_sweep, self._turn_peak) <= 0.0)
+            )
+            steady = (1.0 - turn.abs()).clamp(0.0, 1.0)
+            wrong_side = starboard_required & (deviation < -math.radians(2.0))
+            reward = reward + commit_w * (steady * held_clear - wrong_side.float())
+
+        rev_w = float(self.cfg.colregs_turn_reversal_weight)
+        if rev_w > 0.0:
+            reversal_rad = (-step_delta * self._turn_commit_sign).clamp_min(0.0)
+            reward = reward - rev_w * torch.rad2deg(reversal_rad) * made
+
+        ho_w = float(self.cfg.colregs_head_on_starboard_weight)
+        if ho_w > 0.0:
+            needs_more_stbd = head_on_active & (deviation < math.radians(20.0))
+            port_side = head_on_active & (deviation < -math.radians(2.0))
+            ho_bias = (
+                turn * needs_more_stbd
+                - port_side.float()
+                + turn.clamp_max(0.0) * (head_on_active & ~needs_more_stbd)
+            )
+            reward = reward + ho_w * severity * ho_bias
+
+        return reward
 
     def _contact_metrics(
         self, previous_heading: Optional[torch.Tensor] = None,
@@ -866,16 +938,28 @@ class BatchedBoatSim:
                 (bearing_rel > 0.0) & (bearing_rel < crossing_limit) & (contact_aspect <= crossing_limit)
             )
             warning_range = safe * cfg.cpa_warning_mult
-            give_way = (
+            give_way_range = warning_range * max(float(self.cfg.colregs_give_way_range_mult), 1.0)
+            in_gw_window = (
                 active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
-                & (cpa_m < warning_range) & (head_on | starboard_crossing)
+                & ((cpa_m < warning_range) | ((dist <= 900.0) & (cpa_m < give_way_range)))
             )
+            head_on_gw = (in_gw_window & head_on) | (self._head_on_contacts & in_horizon)
+            crossing_gw = in_gw_window & starboard_crossing
+            if self.cfg.colregs_overtaking_commit:
+                overtaking = (bearing_rel.abs() < math.radians(45.0)) & (contact_aspect > crossing_limit)
+                overtaking_gw = (in_gw_window & overtaking) | (self._overtaking_contacts & in_horizon)
+            else:
+                overtaking_gw = torch.zeros_like(active)
             # Keep the encounter through approach even if the maneuver clears the projected risk.
-            give_way |= self._give_way_contacts & in_horizon
+            give_way = head_on_gw | crossing_gw | overtaking_gw | (self._give_way_contacts & in_horizon)
             severity = (1.0 - cpa_m / warning_range.clamp_min(1e-6)).clamp(0.0, 1.0)
             max_severity = torch.where(give_way, severity.clamp_min(0.25), 0.0).max(dim=1).values
             colregs_turn = self._clear_turn_reward(
-                give_way, max_severity, self.heading if previous_heading is None else previous_heading,
+                give_way,
+                max_severity,
+                self.heading if previous_heading is None else previous_heading,
+                head_on=head_on_gw,
+                overtaking=overtaking_gw,
             )
         return cpa_penalty, threat, collision_any, cpa_unsafe.float(), colregs_turn
 
@@ -936,8 +1020,13 @@ class BatchedBoatSim:
             # Degenerate leg (goal == leg start): distance from the start point.
             ct = torch.where(leg_len2 < 1e-6, torch.hypot(rel_x, rel_y), ct_line)
             norm = ct / max(cfg.cross_track_scale_m, 1e-6)
+            cross_exempt = in_goal | (
+                self._give_way_contacts.any(dim=1)
+                if self.cfg.colregs_cross_track_relief
+                else torch.zeros_like(in_goal)
+            )
             cross = torch.where(
-                in_goal,
+                cross_exempt,
                 torch.zeros_like(norm),
                 -cfg.w_cross_track * norm * norm,
             )

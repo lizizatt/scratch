@@ -307,6 +307,176 @@ class TestColregsShaping(unittest.TestCase):
         self.assertTrue(torch.all(cpa_penalty > 0.0))
         torch.testing.assert_close(shaping, torch.zeros_like(shaping))
 
+    def test_heading_commitment_rewards_hold_and_penalizes_reversal(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(
+                mode="avoid",
+                n_envs=2,
+                colregs_heading_commit_weight=0.5,
+                colregs_turn_reversal_weight=0.2,
+            ),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        give_way = torch.zeros_like(sim.c_active)
+        give_way[:, 0] = True
+        severity = torch.ones(2)
+        sim.heading.zero_()
+        sim.yaw_rate.zero_()
+        sim._clear_turn_reward(give_way, severity, sim.heading)
+
+        # Both envs make a clear 15-deg starboard turn.
+        previous = sim.heading.clone()
+        sim.heading.fill_(math.radians(15.0))
+        first = sim._clear_turn_reward(give_way, severity, previous)
+        self.assertTrue(bool((first > 0.0).all()))
+
+        # Env 0 holds steady at 15 deg; env 1 reverses back to 8 deg.
+        previous = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([15.0, 8.0]))
+        sim.yaw_rate = torch.tensor([0.0, -0.1])
+        follow = sim._clear_turn_reward(give_way, severity, previous)
+        self.assertGreater(float(follow[0]), 0.0)
+        self.assertLess(float(follow[1]), 0.0)
+
+    def test_head_on_starboard_bias_rewards_starboard_and_penalizes_port(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(
+                mode="avoid",
+                n_envs=2,
+                colregs_head_on_starboard_weight=1.0,
+            ),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 0.0
+        sim.c_y[:, 0] = 150.0
+        sim.c_cog[:, 0] = math.pi
+        sim.c_sog[:, 0] = 4.0
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0]), -float(sim.max_yaw[1])])
+        shaping = sim._contact_metrics(sim.heading.clone())[-1]
+        self.assertGreater(float(shaping[0]), COLREGS_TURN_WEIGHT)
+        self.assertLess(float(shaping[1]), -COLREGS_TURN_WEIGHT)
+
+    def test_overtaking_commit_accepts_either_side_and_penalizes_reversal(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(
+                mode="avoid",
+                n_envs=2,
+                current_enabled=False,
+                colregs_overtaking_commit=True,
+                colregs_heading_commit_weight=0.4,
+                colregs_turn_reversal_weight=0.2,
+            ),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(6.0)
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 10.0
+        sim.c_y[:, 0] = 120.0
+        sim.c_cog[:, 0] = 0.0
+        sim.c_sog[:, 0] = 2.0
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+
+        # Initial detection: symmetric, no directional starboard bias while waiting.
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0]), -float(sim.max_yaw[1])])
+        initial_r = sim._contact_metrics(sim.heading.clone())[-1]
+        torch.testing.assert_close(initial_r[0], initial_r[1])
+
+        # Env 0 commits starboard (+10 deg), env 1 commits port (-10 deg): both get clear-turn bonus.
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([10.0, -10.0]))
+        sim.yaw_rate.zero_()
+        commit_r = sim._contact_metrics(prev)[-1]
+        self.assertTrue(bool((commit_r > 0.0).all()))
+        torch.testing.assert_close(sim._turn_commit_sign, torch.tensor([1.0, -1.0]))
+
+        # Env 0 holds (+10 deg); env 1 reverses toward 0 (-4 deg).
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([10.0, -4.0]))
+        follow_r = sim._contact_metrics(prev)[-1]
+        self.assertGreater(float(follow_r[0]), 0.0)
+        self.assertLess(float(follow_r[1]), 0.0)
+
+    def test_starboard_crossing_resets_prior_port_overtake_commit(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(
+                mode="avoid",
+                n_envs=1,
+                current_enabled=False,
+                colregs_overtaking_commit=True,
+                colregs_turn_reversal_weight=0.4,
+            ),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(6.0)
+        sim.c_active.zero_()
+        # Slot 0: overtaken vessel ahead; ownship commits to a port overtake (-10 deg).
+        sim.c_active[0, 0] = True
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 120.0
+        sim.c_cog[0, 0] = 0.0
+        sim.c_sog[0, 0] = 2.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim._contact_metrics(sim.heading.clone())
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([-10.0]))
+        sim._contact_metrics(prev)
+        self.assertEqual(float(sim._turn_commit_sign[0]), -1.0)
+
+        # Slot 1: starboard crossing contact enters while port overtake is still active.
+        sim.c_active[0, 1] = True
+        sim.c_x[0, 1] = 120.0
+        sim.c_y[0, 1] = 120.0
+        sim.c_cog[0, 1] = -math.pi / 2
+        sim.c_sog[0, 1] = 6.0
+        sim.c_radius[0, 1] = P.OWN_RADIUS_M
+        prev = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([-2.0]))  # +8 deg starboard turn
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0])])
+        r = sim._contact_metrics(prev)[-1]
+        self.assertGreater(float(r[0]), 0.0)
+        self.assertEqual(float(sim._turn_commit_sign[0]), 1.0)
+
+    def test_head_on_beyond_900m_still_activates_give_way_shaping(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=1, current_enabled=False),
+            device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(10.0)
+        sim.c_active.zero_()
+        sim.c_active[0, 0] = True
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 1100.0
+        sim.c_cog[0, 0] = math.pi
+        sim.c_sog[0, 0] = 10.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim.yaw_rate = torch.tensor([float(sim.max_yaw[0])])
+        r = sim._contact_metrics(sim.heading.clone())[-1]
+        self.assertTrue(bool(sim._give_way_contacts[0, 0]))
+        self.assertGreater(float(r[0]), 0.0)
+
     def test_step_reward_favors_starboard_in_head_on(self):
         sim = BatchedBoatSim(
             BatchedBoatSimConfig(mode="avoid", n_envs=2, current_enabled=False), device="cpu",
