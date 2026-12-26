@@ -9,6 +9,7 @@
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
+| 1 — Nominal, 30 kn | `20261226_014342` | 206 (69) | 0.8700 | 201/206 (97.57%) | 0% / 0% | 17.95 m | 8.027 m/s | 0.5304 | 0.5564 |
 | 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
 | 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
 
@@ -266,3 +267,5 @@ Stage 2 (`20261226_010704`) per vessel class. The slow-turning classes lost many
 ONNX Runtime 1.32.0 matched deterministic PPO plus the active-waypoint bearing on 3,863 stage 4 and 2,746 stage 2 observations, sampled every 10 steps over the held-out trajectories (maximum normalized difference `1.31e-06`).
 
 Artifacts: [stage 4 model.zip](https://app.devin.ai/attachments/cdc14925-6761-4f33-8fae-75bd9743c763/colregs_30kn_20261226_004640_model.zip), [stage 4 policy.onnx](https://app.devin.ai/attachments/acee62f4-3618-4d49-8dc4-0210fdf1f5f9/colregs_30kn_policy.onnx), [stage 2 model.zip](https://app.devin.ai/attachments/cdf9f1f7-e82c-49cd-9006-bab2fd1292d7/vessel_30kn_20261226_010704_model.zip), [stage 2 policy.onnx](https://app.devin.ai/attachments/ea0c6989-4aa1-4300-9d01-d1e10ae67912/vessel_30kn_policy.onnx). Reproduction commands are in `metrics_ledger.json`.
+
+The 30 kn nominal model (`20261226_014342`) is the 300 s stage 4 warm start resumed for 600 s. A fresh 900 s run (`20261226_012332`), the recipe used for the 8 m/s nominal model, succeeded in only 115/206 with a mean final range of 1232 m. [model.zip](https://app.devin.ai/attachments/a22561df-9ce9-4f9c-9ae5-8f94e6b2bf12/nominal_30kn_20261226_014342_model.zip), [policy.onnx](https://app.devin.ai/attachments/f37e5cf9-2ea4-4ae1-8a8a-99ca8a19bba1/nominal_30kn_policy.onnx). The checkpoints in `models/nominal`, `models/vessels` and `models/colregs` are now these three 30 kn runs.

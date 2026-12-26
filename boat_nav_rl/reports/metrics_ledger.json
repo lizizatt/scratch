@@ -2002,6 +2002,108 @@
         "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode avoid --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --resume \"$nav_run_id\" --notes stage4_colregs_curriculum_30kn",
         "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$colregs_run_id\""
       }
+    },
+    {
+      "stage": "stage1_nominal_30kn",
+      "run_id": "20261226_014342",
+      "timestamp_utc": "2026-12-26T01:53:48.374262+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": 600,
+        "wall_time_sec": 602.1,
+        "cumulative_train_sec": 904.1,
+        "total_timesteps": 6734336,
+        "session_timesteps": 3195904,
+        "parent_run_id": "20261226_004134",
+        "current_enabled": false,
+        "reward_overrides": {
+          "approach_slow": 0.0
+        }
+      },
+      "metrics": {
+        "mission_score": 0.87,
+        "nav_score_strict": 0.5176,
+        "success_rate": 0.9757,
+        "successful_episodes": 201,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_speed_mps": 8.027,
+        "directness_score": 0.5564,
+        "eval_scenarios": 206,
+        "mean_goal_zone_speed_mps": 1.147,
+        "pct_goal_zone_at_min_speed": 0.6322,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {
+          "progress": 3.453,
+          "en_route_speed": 0.5882,
+          "cross_track": -0.1246,
+          "smooth": -0.0004,
+          "cpa": 0.0,
+          "approach_slow": 0.0,
+          "hold_overspeed": -0.0939,
+          "goal_arrival": 0.5866,
+          "hold_speed": 1.4682,
+          "hold_center": -0.0541
+        },
+        "mean_final_range_m": 17.95,
+        "median_final_range_m": 14.8,
+        "energy_score": 0.5304
+      },
+      "model_zip_url": "https://app.devin.ai/attachments/a22561df-9ce9-4f9c-9ae5-8f94e6b2bf12/nominal_30kn_20261226_014342_model.zip",
+      "policy_onnx_url": "https://app.devin.ai/attachments/f37e5cf9-2ea4-4ae1-8a8a-99ca8a19bba1/nominal_30kn_policy.onnx",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 2.384185791015625e-07,
+        "max_abs_speed_diff_norm": 7.152557373046875e-07,
+        "max_abs_diff_vs_ppo": 7.152557373046875e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 2661,
+        "unique_scenarios_checked": 206,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "90204d76e2995fbc619d3dca39b631b27e9db62e8b37658e2452d8796db7eefc"
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": null,
+      "failed_attempts": [
+        {
+          "run_id": "20261226_012332",
+          "description": "fresh 900 s run, same recipe as the v6 goal-relative nominal",
+          "successful_episodes": 115,
+          "eval_scenarios": 206,
+          "mean_final_range_m": 1231.9
+        }
+      ],
+      "reproduction": {
+        "train_parent": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=20 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 300 --reward-config experiments/stage1_nominal.json --notes stage4_nav_warmstart_30kn",
+        "resume": "PLANT_MODEL=3dof VECENV_BACKEND=gpu DYNAMICS_JITTER=0 ROBUST_EVAL_ENABLED=0 CURRENT_ENABLED=0 EVAL_EPISODES=0 EVAL_WORKERS=4 OMP_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --budget 600 --reward-config experiments/stage1_nominal.json --no-dynamics-jitter --resume \"$nav_run_id\" --notes stage1_nominal_30kn_resume",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$nominal_run_id\""
+      }
     }
   ]
 }

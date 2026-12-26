@@ -1,15 +1,15 @@
 {
   "name": "colregs",
-  "run_id": "20261225_155914",
-  "total_timesteps": 6409216,
+  "run_id": "20261226_004640",
+  "total_timesteps": 6095360,
   "results": [
     [
       "Reached goal",
-      "95.9%"
+      "92.6%"
     ],
     [
       "Collision rate",
-      "4.1%"
+      "2.4%"
     ],
     [
       "Scenarios",

@@ -100,10 +100,8 @@ def load_model(planner: str) -> PPO:
             model = PPO.load(str(path), device="cpu")
             if planner != "sailing":
                 size = model.observation_space.shape[0]
-                # Schema v6 is v7 without the trailing plant features, which are zero for the nominal hull.
-                supported = [P.OBS_DIM] if planner == "vessels" else [P.OBS_PLANT_OFFSET, P.OBS_DIM]
-                if size not in supported:
-                    raise PlaygroundError(f"{planner} checkpoint expects {size} observations, not {supported}")
+                if size != P.OBS_DIM:
+                    raise PlaygroundError(f"{planner} checkpoint expects {size} observations, not {P.OBS_DIM}")
             _models[path] = (mtime, model)
         return _models[path][1]
 

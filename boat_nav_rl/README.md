@@ -40,7 +40,7 @@ GPU: `pip install -r requirements-gpu.txt` (CUDA PyTorch).
 | COLREGs | `models/colregs/model.zip` |
 | Sailing | `models/sailing/sailing_model.zip` |
 
-The nominal checkpoint is schema v6 (89 observations); the loader drops the v7 plant features for it. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
+The powered checkpoints must be schema v8: v7 checkpoints have the same shape but were trained with the 8 m/s scaling. `info.json` beside each checkpoint (`total_timesteps`, `results` as `[label, value]` pairs) is shown in the page. Each browser tab gets its own session.
 
 ## HMS Jazzy helm policy
 

@@ -367,7 +367,7 @@ function dragVector(v) {
   const dx = drag.to[0] - drag.from[0];
   const dy = drag.from[1] - drag.to[1];
   return {
-    sog: Math.min(8, Math.hypot(dx, dy) / v.scale / 50),
+    sog: Math.min((30 * 1852) / 3600, Math.hypot(dx, dy) / v.scale / 50),
     cog: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360,
   };
 }
