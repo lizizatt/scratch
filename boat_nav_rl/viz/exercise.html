@@ -32,7 +32,7 @@
   <main class="exercise-layout">
     <aside id="exercisePanel">
       <h2>Controls</h2>
-      <p class="panel-hint">
+      <p id="poweredHint" class="panel-hint">
         Choose a map mode above the chart. Waypoint: single click. Intruder: click and drag (length = speed, direction = course).
       </p>
       <label>
@@ -52,6 +52,13 @@
         <input id="runningToggle" type="checkbox" checked />
         Run simulation
       </label>
+      <fieldset id="windControls" hidden>
+        <legend>True wind</legend>
+        <label for="windFromRange">Wind From (°): <output id="windFromValue" for="windFromRange">0</output></label>
+        <input id="windFromRange" type="range" min="0" max="359" step="1" value="0" />
+        <label for="windSpeedRange">Wind Speed (m/s): <output id="windSpeedValue" for="windSpeedRange">8.0</output></label>
+        <input id="windSpeedRange" type="range" min="4" max="12" step="0.1" value="8" />
+      </fieldset>
       <dl id="vesselStats" class="vessel-stats"></dl>
       <div id="colregsPanel"><div id="colregsContent"></div></div>
       <div class="legend">

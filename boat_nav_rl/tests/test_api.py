@@ -224,6 +224,7 @@ class TestHttpApi(unittest.TestCase):
 
     def test_exercise_step_rejects_invalid_steps(self):
         runs = get_json(self.base, "/api/runs")["runs"]
+        runs = [run for run in runs if run["has_checkpoint"]]
         if not runs:
             self.skipTest("no trained runs with checkpoints")
         post_json(self.base, "/api/exercise/init", {"run_id": runs[0]["id"]})
@@ -331,6 +332,7 @@ class TestHttpApi(unittest.TestCase):
 
     def test_exercise_goal_rejects_invalid_float(self):
         runs = get_json(self.base, "/api/runs")["runs"]
+        runs = [run for run in runs if run["has_checkpoint"]]
         if not runs:
             self.skipTest("no trained runs with checkpoints")
         post_json(self.base, "/api/exercise/init", {"run_id": runs[0]["id"]})
@@ -348,6 +350,7 @@ class TestHttpApi(unittest.TestCase):
 
     def test_exercise_add_intruder(self):
         runs = get_json(self.base, "/api/runs")["runs"]
+        runs = [run for run in runs if run["has_checkpoint"] and run["mode"] != "motorsailing"]
         if not runs:
             self.skipTest("no trained runs with checkpoints")
         run_id = runs[0]["id"]

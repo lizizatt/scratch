@@ -1,0 +1,32 @@
+{
+  "name": "motorsailing",
+  "phases": [
+    {
+      "mode": "motorsailing",
+      "dynamics_jitter": false,
+      "timesteps": 11929600
+    }
+  ],
+  "total_timesteps": 11929600,
+  "note": "Tesla T4 run 20261226_002358_motorsailing (300.3 s)",
+  "device": "cuda",
+  "seed": 0,
+  "results": [
+    [
+      "Arrived",
+      "155/155 (100.0%)"
+    ],
+    [
+      "Cases",
+      "155"
+    ],
+    [
+      "Course VMG",
+      "2.95 m/s"
+    ],
+    [
+      "Wh/km saved vs pure motor",
+      "93.58%"
+    ]
+  ]
+}

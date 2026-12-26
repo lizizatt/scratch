@@ -41,12 +41,15 @@ class WindFrameExtractor(BaseFeaturesExtractor):
 
 
 class SailingVecEnv(VecEnv):
+    SIM_CLASS = S.SailingSim
+    ACTION_DIM = 2
+
     def __init__(self, n_envs: int, device: str, seed: int = 0) -> None:
-        self.sim = S.SailingSim(n_envs, device, seed=seed)
+        self.sim = self.SIM_CLASS(n_envs, device, seed=seed)
         super().__init__(
             n_envs,
             spaces.Box(-np.inf, np.inf, shape=(S.SAILING_OBS_DIM,), dtype=np.float32),
-            spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32),
+            spaces.Box(-1.0, 1.0, shape=(self.ACTION_DIM,), dtype=np.float32),
         )
         self._actions: Optional[torch.Tensor] = None
         self._returns = np.zeros(n_envs)

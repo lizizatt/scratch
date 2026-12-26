@@ -26,6 +26,7 @@ from vecenv_util import (
 )
 
 import prepare as P
+import motorsailing_train
 import sailing_train
 from checkpoint_util import copy_best_to_final, load_best_metrics, resolve_resume_checkpoint
 from device_util import configure_training_backend, resolve_device, torch_device_info
@@ -102,8 +103,9 @@ def main() -> None:
     args = parse_args()
     resume_run_id = apply_args(args)
 
-    if C.MODE == "sailing":
-        sailing_train.train(
+    if C.MODE in ("sailing", "motorsailing"):
+        trainer = motorsailing_train if C.MODE == "motorsailing" else sailing_train
+        trainer.train(
             budget_sec=C.TRAIN_BUDGET_SEC,
             n_envs=C.N_ENVS,
             device=C.DEVICE,

@@ -1042,6 +1042,537 @@
       }
     },
     {
+      "stage": "motorsailing_t4",
+      "run_id": "20261226_002358_motorsailing",
+      "timestamp_utc": "2026-12-26T00:29:26.868523+00:00",
+      "notes": "motorsailing-t4",
+      "parent_run_id": null,
+      "obs_schema_version": 1,
+      "obs_dim": 19,
+      "action_dim": 3,
+      "plant": {
+        "model": "motorsailing_polar",
+        "motor_max_speed_mps": 5,
+        "motor_max_power_kw": 20,
+        "pure_motor_throttle": 0.64,
+        "reward_energy_weight": 0.45
+      },
+      "training": {
+        "mode": "motorsailing",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.10.0+cu126",
+        "budget_sec": 300,
+        "wall_time_sec": 300.3,
+        "total_timesteps": 11929600,
+        "n_envs": 2048,
+        "seed": 0,
+        "current_enabled": true,
+        "train_tws_mps": [
+          4,
+          12
+        ],
+        "action_frame": "heading offset from active-waypoint bearing; sail trim; motor throttle"
+      },
+      "metrics": {
+        "eval_scenarios": 155,
+        "max_episode_steps": 900,
+        "goal_success_threshold_m": 50,
+        "episodes": 155,
+        "success_rate": 1,
+        "mean_course_vmg_mps": 2.9511,
+        "mean_energy_wh": 29.3655,
+        "mean_energy_per_km_wh": 47.2024,
+        "mean_motor_throttle": 0.057,
+        "mean_motor_fraction": 0.336,
+        "mean_tacks": 0.9419,
+        "mean_gybes": 0.4774,
+        "energy_savings_vs_pure_motor_pct": 91.07,
+        "energy_per_km_savings_vs_pure_motor_pct": 93.58
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_dim": 19,
+        "action_dim": 3,
+        "max_abs_diff_vs_ppo": 0.0000010132789611816406,
+        "max_abs_diff_per_action": {
+          "heading_over_pi": 4.76837158203125e-7,
+          "speed_action": 0.0000010132789611816406,
+          "motor_throttle": 1.1920928955078125e-7
+        },
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 4942,
+        "observations_by_current_mps": {
+          "0.0": 2455,
+          "0.4": 2487
+        },
+        "sample_interval_sec": 10
+      },
+      "motorsailing": {
+        "eval_scenarios": 155,
+        "arrival_radius_m": 50,
+        "max_episode_steps": 900,
+        "policy": {
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9511,
+            "mean_energy_wh": 29.3655,
+            "mean_energy_per_km_wh": 47.2024,
+            "mean_motor_throttle": 0.057,
+            "mean_motor_fraction": 0.336,
+            "mean_tacks": 0.9419,
+            "mean_gybes": 0.4774
+          },
+          "per_category": {
+            "upwind": {
+              "episodes": 50,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.3684,
+              "mean_energy_wh": 36.9189,
+              "mean_energy_per_km_wh": 74.4037,
+              "mean_motor_throttle": 0.09,
+              "mean_motor_fraction": 0.5356,
+              "mean_tacks": 2.04,
+              "mean_gybes": 0.02
+            },
+            "close_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.3355,
+              "mean_energy_wh": 5.7752,
+              "mean_energy_per_km_wh": 13.331,
+              "mean_motor_throttle": 0.023,
+              "mean_motor_fraction": 0.2104,
+              "mean_tacks": 0.3,
+              "mean_gybes": 0.05
+            },
+            "beam_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5694,
+              "mean_energy_wh": 2.3902,
+              "mean_energy_per_km_wh": 5.4623,
+              "mean_motor_throttle": 0.0106,
+              "mean_motor_fraction": 0.0748,
+              "mean_tacks": 0.4,
+              "mean_gybes": 0.25
+            },
+            "broad_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5646,
+              "mean_energy_wh": 2.22,
+              "mean_energy_per_km_wh": 4.9773,
+              "mean_motor_throttle": 0.0099,
+              "mean_motor_fraction": 0.0602,
+              "mean_tacks": 0.15,
+              "mean_gybes": 0.3
+            },
+            "downwind": {
+              "episodes": 30,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.9897,
+              "mean_energy_wh": 9.8587,
+              "mean_energy_per_km_wh": 21.6761,
+              "mean_motor_throttle": 0.0314,
+              "mean_motor_fraction": 0.285,
+              "mean_tacks": 0.0333,
+              "mean_gybes": 1.3
+            },
+            "windward_leeward": {
+              "episodes": 15,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6614,
+              "mean_energy_wh": 146.8159,
+              "mean_energy_per_km_wh": 164.6991,
+              "mean_motor_throttle": 0.1687,
+              "mean_motor_fraction": 0.6557,
+              "mean_tacks": 1.7333,
+              "mean_gybes": 1.4667
+            }
+          }
+        },
+        "policy_with_current": {
+          "current_mps": 0.4,
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9391,
+            "mean_energy_wh": 30.32,
+            "mean_energy_per_km_wh": 49.873,
+            "mean_motor_throttle": 0.0593,
+            "mean_motor_fraction": 0.3572,
+            "mean_tacks": 0.9226,
+            "mean_gybes": 0.4452
+          },
+          "per_category": {
+            "upwind": {
+              "episodes": 50,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.3788,
+              "mean_energy_wh": 38.6833,
+              "mean_energy_per_km_wh": 78.9646,
+              "mean_motor_throttle": 0.0934,
+              "mean_motor_fraction": 0.5836,
+              "mean_tacks": 2,
+              "mean_gybes": 0.02
+            },
+            "close_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.2629,
+              "mean_energy_wh": 6.0452,
+              "mean_energy_per_km_wh": 14.117,
+              "mean_motor_throttle": 0.0246,
+              "mean_motor_fraction": 0.2098,
+              "mean_tacks": 0.3,
+              "mean_gybes": 0.05
+            },
+            "beam_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5807,
+              "mean_energy_wh": 2.6405,
+              "mean_energy_per_km_wh": 6.2391,
+              "mean_motor_throttle": 0.0115,
+              "mean_motor_fraction": 0.0718,
+              "mean_tacks": 0.35,
+              "mean_gybes": 0.3
+            },
+            "broad_reach": {
+              "episodes": 20,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.5483,
+              "mean_energy_wh": 2.6025,
+              "mean_energy_per_km_wh": 5.0586,
+              "mean_motor_throttle": 0.0096,
+              "mean_motor_fraction": 0.0625,
+              "mean_tacks": 0.15,
+              "mean_gybes": 0.3
+            },
+            "downwind": {
+              "episodes": 30,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.987,
+              "mean_energy_wh": 11.4201,
+              "mean_energy_per_km_wh": 25.104,
+              "mean_motor_throttle": 0.0345,
+              "mean_motor_fraction": 0.2982,
+              "mean_tacks": 0.0333,
+              "mean_gybes": 1.0667
+            },
+            "windward_leeward": {
+              "episodes": 15,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6121,
+              "mean_energy_wh": 146.4714,
+              "mean_energy_per_km_wh": 168.0448,
+              "mean_motor_throttle": 0.1716,
+              "mean_motor_fraction": 0.6908,
+              "mean_tacks": 1.7333,
+              "mean_gybes": 1.5333
+            }
+          }
+        },
+        "baselines": {
+          "pure_motor": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.7323,
+              "mean_energy_wh": 328.8361,
+              "mean_energy_per_km_wh": 735.1238,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 0.4065,
+              "mean_gybes": 0.2903
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7556,
+                "mean_energy_wh": 300.6578,
+                "mean_energy_per_km_wh": 735.1677,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.56,
+                "mean_gybes": 0.02
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7916,
+                "mean_energy_wh": 297.3867,
+                "mean_energy_per_km_wh": 735.1171,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7031,
+                "mean_energy_wh": 304.0711,
+                "mean_energy_per_km_wh": 737.4561,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7335,
+                "mean_energy_wh": 301.7956,
+                "mean_energy_per_km_wh": 734.771,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7417,
+                "mean_energy_wh": 301.8904,
+                "mean_energy_per_km_wh": 738.7076,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.0333,
+                "mean_gybes": 0.6333
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.5941,
+                "mean_energy_wh": 587.6622,
+                "mean_energy_per_km_wh": 725.1795,
+                "mean_motor_throttle": 0.64,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          },
+          "scripted_motorsail": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 3.2119,
+              "mean_energy_wh": 85.3336,
+              "mean_energy_per_km_wh": 186.5959,
+              "mean_motor_throttle": 0.1745,
+              "mean_motor_fraction": 0.4986,
+              "mean_tacks": 0.4065,
+              "mean_gybes": 0.2903
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.8662,
+                "mean_energy_wh": 159.8985,
+                "mean_energy_per_km_wh": 388.9017,
+                "mean_motor_throttle": 0.35,
+                "mean_motor_fraction": 1,
+                "mean_tacks": 0.56,
+                "mean_gybes": 0.02
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.465,
+                "mean_energy_wh": 25.3652,
+                "mean_energy_per_km_wh": 63.5469,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7464,
+                "mean_energy_wh": 25.2502,
+                "mean_energy_per_km_wh": 61.0597,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.7701,
+                "mean_energy_wh": 26.343,
+                "mean_energy_per_km_wh": 64.7899,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.0922,
+                "mean_energy_wh": 29.1422,
+                "mean_energy_per_km_wh": 71.692,
+                "mean_motor_throttle": 0.07,
+                "mean_motor_fraction": 0.2,
+                "mean_tacks": 0.0333,
+                "mean_gybes": 0.6333
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.8089,
+                "mean_energy_wh": 187.8903,
+                "mean_energy_per_km_wh": 235.9057,
+                "mean_motor_throttle": 0.2165,
+                "mean_motor_fraction": 0.6187,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          },
+          "pure_sail_layline": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_course_vmg_mps": 2.6876,
+              "mean_energy_wh": 0,
+              "mean_energy_per_km_wh": 0,
+              "mean_motor_throttle": 0,
+              "mean_motor_fraction": 0,
+              "mean_tacks": 0.5419,
+              "mean_gybes": 0.3548
+            },
+            "per_category": {
+              "upwind": {
+                "episodes": 50,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 1.9668,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 1,
+                "mean_gybes": 0
+              },
+              "close_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.1949,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.3,
+                "mean_gybes": 0.05
+              },
+              "beam_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.5093,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.4,
+                "mean_gybes": 0.25
+              },
+              "broad_reach": {
+                "episodes": 20,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 3.4977,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0.25,
+                "mean_gybes": 0.2
+              },
+              "downwind": {
+                "episodes": 30,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.7603,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 0,
+                "mean_gybes": 1
+              },
+              "windward_leeward": {
+                "episodes": 15,
+                "success_rate": 1,
+                "mean_course_vmg_mps": 2.0925,
+                "mean_energy_wh": 0,
+                "mean_energy_per_km_wh": 0,
+                "mean_motor_throttle": 0,
+                "mean_motor_fraction": 0,
+                "mean_tacks": 1,
+                "mean_gybes": 1
+              }
+            }
+          }
+        },
+        "efficiency_vs_pure_motor": {
+          "policy": {
+            "energy_savings_vs_pure_motor_pct": 91.07,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.9511,
+            "energy_per_km_savings_vs_pure_motor_pct": 93.58
+          },
+          "scripted_motorsail": {
+            "energy_savings_vs_pure_motor_pct": 74.05,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 3.2119,
+            "energy_per_km_savings_vs_pure_motor_pct": 74.62
+          },
+          "pure_sail_layline": {
+            "energy_savings_vs_pure_motor_pct": 100,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.6876,
+            "energy_per_km_savings_vs_pure_motor_pct": 100
+          }
+        },
+        "policy_efficiency_by_category_vs_pure_motor": {
+          "upwind": {
+            "energy_savings_vs_pure_motor_pct": 87.72,
+            "energy_per_km_savings_vs_pure_motor_pct": 89.88
+          },
+          "close_reach": {
+            "energy_savings_vs_pure_motor_pct": 98.06,
+            "energy_per_km_savings_vs_pure_motor_pct": 98.19
+          },
+          "beam_reach": {
+            "energy_savings_vs_pure_motor_pct": 99.21,
+            "energy_per_km_savings_vs_pure_motor_pct": 99.26
+          },
+          "broad_reach": {
+            "energy_savings_vs_pure_motor_pct": 99.26,
+            "energy_per_km_savings_vs_pure_motor_pct": 99.32
+          },
+          "downwind": {
+            "energy_savings_vs_pure_motor_pct": 96.73,
+            "energy_per_km_savings_vs_pure_motor_pct": 97.07
+          },
+          "windward_leeward": {
+            "energy_savings_vs_pure_motor_pct": 75.02,
+            "energy_per_km_savings_vs_pure_motor_pct": 77.29
+          }
+        }
+      },
+      "reproduction": {
+        "train": "OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 2048 --budget 300 --notes motorsailing-t4",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$run_id\""
+      }
+    },
+    {
       "stage": "stage4_colregs_baseline",
       "run_id": "20261225_153545",
       "timestamp_utc": "2026-12-25T15:51:05.340141+00:00",
