@@ -136,6 +136,20 @@ class TestPlaygroundPlanners(unittest.TestCase):
         state = command(session, "clear_waypoints")
         self.assertEqual(step(session)["time_s"], 0)
 
+    def test_current_stronger_than_powered_boats_pushes_them_downstream(self):
+        speed = 10.0
+        self.assertGreater(speed, P.V_MAX_MPS)
+        for planner in ("nominal", "vessels", "colregs"):
+            with self.subTest(planner=planner):
+                session = new(planner)["session"]
+                command(session, "waypoint", x=0, y=600)
+                start = command(session, "current", speed=speed, toward_deg=180)
+                self.assertEqual(start["current"]["vy_mps"], -speed)
+                after = step(session, 5)
+                for before, boat in zip(start["boats"], after["boats"]):
+                    self.assertLess(boat["y"], before["y"], boat["name"])
+                    self.assertGreater(boat["range"], before["range"], boat["name"])
+
     def test_sessions_are_independent(self):
         first, second = new("nominal")["session"], new("nominal")["session"]
         step(first, 5)
@@ -189,6 +203,19 @@ class TestPlaygroundHttp(unittest.TestCase):
         self.assertEqual((status, state["time_s"]), (200, 3))
         status, error = self.post("/api/play/step", {"session": "gone"})
         self.assertEqual((status, error["ok"]), (409, False))
+
+    def test_current_command_bounds_and_validation(self):
+        status, state = self.post("/api/play/new", {"planner": "nominal"})
+        self.assertEqual(status, 200)
+        body = {"session": state["session"], "action": "current"}
+        path = "/api/play/command"
+        for fields, expected in (({"speed": 20}, 10.0), ({}, 0.0), ({"speed": -1}, 0.0)):
+            with self.subTest(fields=fields):
+                status, state = self.post(path, {**body, **fields})
+                self.assertEqual(status, 200)
+                self.assertEqual(state["current"]["speed_mps"], expected)
+        status, error = self.post(path, {**body, "speed": "inf"})
+        self.assertEqual((status, error["ok"]), (400, False))
 
 
 if __name__ == "__main__":
