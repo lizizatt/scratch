@@ -1,27 +1,27 @@
 {
   "name": "vessels",
-  "run_id": "20261226_010704",
-  "total_timesteps": 6652416,
+  "run_id": "slow_vessels_20261226_153833",
+  "total_timesteps": 3276800,
   "results": [
     [
       "Reached goal (cargo_ship)",
-      "30.6%"
+      "72.3%"
     ],
     [
       "Reached goal (freighter)",
-      "52.9%"
+      "92.2%"
     ],
     [
       "Reached goal (nominal_usv)",
-      "96.6%"
+      "97.6%"
     ],
     [
       "Reached goal (patrol_craft)",
-      "97.1%"
+      "98.1%"
     ],
     [
       "Reached goal (jetski)",
-      "96.6%"
+      "97.6%"
     ],
     [
       "Scenarios",
