@@ -88,13 +88,16 @@ def live_status_for_step(
     cfg: Optional[ColregsConfig] = None,
     *,
     own_radius_m: float = P.OWN_RADIUS_M,
+    water_current: Optional[P.WaterCurrent] = None,
 ) -> Dict[str, Any]:
     cfg = cfg or load_config()
     contacts = step.get("contacts") or []
     live = [
         status
         for i in range(len(contacts))
-        if (status := contact_live_status(step, i, cfg, own_radius_m=own_radius_m)) is not None
+        if (status := contact_live_status(
+            step, i, cfg, own_radius_m=own_radius_m, water_current=water_current,
+        )) is not None
     ]
     safety_vals = [c["safety_S"] for c in live]
     mean_s = round(sum(safety_vals) / len(safety_vals), 1) if safety_vals else None

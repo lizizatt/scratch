@@ -1,0 +1,24 @@
+{
+  "name": "sailing",
+  "phases": [
+    {
+      "mode": "sailing",
+      "dynamics_jitter": false,
+      "timesteps": 16001024
+    }
+  ],
+  "total_timesteps": 16001024,
+  "note": "checkpoint saved at 16.0M of a planned 18.5M steps",
+  "device": "cpu",
+  "seed": 0,
+  "results": [
+    [
+      "Arrived",
+      "100.0%"
+    ],
+    [
+      "Cases",
+      "155"
+    ]
+  ]
+}

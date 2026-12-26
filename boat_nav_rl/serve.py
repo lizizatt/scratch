@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 import prepare as P
 import training_job as TJ
 import exercise as EX
+import playground as PG
 from api_parse import ApiParseError, parse_device, parse_float, parse_int, parse_mode, parse_optional_int, parse_run_id
 from exercise import EXERCISE_MAX_STEP_BATCH, ExerciseNotInitializedError, GoalRejectedError
 from colregs.evaluate import enrich_trace_file
@@ -248,6 +249,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "frames": series, "stride": stride})
             return
 
+        if path.startswith("/api/play/"):
+            try:
+                self._send_json(PG.handle(path, self._read_json_body()))
+            except (ApiParseError, json.JSONDecodeError) as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            except PG.PlaygroundError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=exc.status)
+            return
+
         if path == "/api/exercise/init":
             try:
                 body = self._read_json_body()
@@ -382,6 +392,10 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/colregs/frames (POST)",
                         "/api/runs",
                         "/api/scenarios",
+                        "/api/play/planners",
+                        "/api/play/new (POST)",
+                        "/api/play/command (POST)",
+                        "/api/play/step (POST)",
                         "/api/exercise/state",
                         "/api/exercise/init (POST)",
                         "/api/exercise/goal (POST)",
@@ -392,6 +406,10 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                 }
             )
+            return
+
+        if path == "/api/play/planners":
+            self._send_json({"ok": True, "planners": PG.catalog()})
             return
 
         if path == "/api/exercise/state":
@@ -502,6 +520,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_file(VIZ_DIR / "train.html")
             return
 
+        if path == "/playground.html":
+            self._send_file(VIZ_DIR / "playground.html")
+            return
+
         if path == "/exercise.html":
             self._send_file(VIZ_DIR / "exercise.html")
             return
@@ -520,6 +542,7 @@ def main() -> None:
     port = int(os.environ.get("BOAT_NAV_PORT", DEFAULT_PORT))
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"[viz] Playground: http://127.0.0.1:{port}/playground.html")
     print(f"[viz] Train:     http://127.0.0.1:{port}/train.html")
     print(f"[viz] Exercise:  http://127.0.0.1:{port}/exercise.html")
     print(f"[viz] Replay:    http://127.0.0.1:{port}/")

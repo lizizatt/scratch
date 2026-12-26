@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Boat planners — Playground</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/playground.css" />
+</head>
+<body class="playground">
+  <header>
+    <div>
+      <h1>Boat planner playground</h1>
+      <p class="subtitle" id="blurb">Loading planners…</p>
+    </div>
+    <div id="tabs" role="tablist" aria-label="Planner"></div>
+    <nav class="site-nav">
+      <a href="/playground.html" class="active">Playground</a>
+      <a href="/train.html">Train</a>
+      <a href="/scenarios.html">Overview</a>
+      <a href="/exercise.html">Exercise</a>
+      <a href="/">Replay</a>
+    </nav>
+  </header>
+
+  <main>
+    <aside>
+      <div class="row">
+        <button id="playBtn" type="button" class="primary">Play</button>
+        <button id="stepBtn" type="button">Step</button>
+        <button id="resetBtn" type="button">Restart</button>
+      </div>
+      <label>Speed <span id="speedLabel"></span>
+        <input id="speed" type="range" min="1" max="30" value="8" />
+      </label>
+
+      <section data-for="colregs">
+        <h2>Encounters</h2>
+        <div class="grid" id="scenarios">
+          <button type="button" data-name="head_on">Head-on</button>
+          <button type="button" data-name="crossing_starboard">Crossing from starboard</button>
+          <button type="button" data-name="crossing_port">Crossing from port</button>
+          <button type="button" data-name="overtaking">Overtaking</button>
+          <button type="button" data-name="overtaken">Being overtaken</button>
+          <button type="button" data-name="busy_water">Busy water</button>
+        </div>
+        <label>New contact size
+          <select id="contactClass">
+            <option value="dinghy">Dinghy</option>
+            <option value="workboat" selected>Workboat</option>
+            <option value="freighter">Freighter</option>
+          </select>
+        </label>
+        <button id="clearContactsBtn" type="button">Remove all traffic</button>
+      </section>
+
+      <section data-for="sailing">
+        <h2>Wind</h2>
+        <label>From <span id="windDirLabel"></span>
+          <input id="windDir" type="range" min="0" max="355" step="5" value="0" />
+        </label>
+        <label>Strength <span id="windSpeedLabel"></span>
+          <input id="windSpeed" type="range" min="4" max="12" step="0.5" value="8" />
+        </label>
+      </section>
+
+      <section data-for="nominal vessels colregs">
+        <h2>Water current</h2>
+        <label>Speed <span id="currentLabel"></span>
+          <input id="currentSpeed" type="range" min="0" max="0.5" step="0.05" value="0" />
+        </label>
+        <label>Flowing toward <span id="currentDirLabel"></span>
+          <input id="currentDir" type="range" min="0" max="355" step="5" value="90" />
+        </label>
+      </section>
+
+      <button id="clearWaypointsBtn" type="button">Clear waypoints</button>
+      <p class="hint" id="hint"></p>
+      <p class="hint" id="unavailable"></p>
+    </aside>
+
+    <section id="chartWrap">
+      <canvas id="chart" aria-label="Chart: click to set a waypoint"></canvas>
+      <div id="message" role="status"></div>
+    </section>
+
+    <aside id="readout">
+      <h2>Live telemetry</h2>
+      <div id="telemetry"></div>
+      <section data-for="colregs">
+        <h2>COLREGs picture</h2>
+        <div id="encounters"></div>
+      </section>
+      <h2>Held-out test results</h2>
+      <div id="metrics"></div>
+    </aside>
+  </main>
+
+  <script src="/util.js"></script>
+  <script src="/playground.js"></script>
+</body>
+</html>

@@ -16,6 +16,7 @@ def own_from_step(step: Dict[str, Any]) -> P.VesselState:
         speed_mps=float(o["speed"]),
         cmd_heading_rad=float(o.get("cmd_heading", o["heading"])),
         cmd_speed_mps=float(o.get("cmd_speed", o["speed"])),
+        sway_mps=float(o.get("sway", 0.0)),
     )
 
 
