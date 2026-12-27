@@ -28,6 +28,7 @@ BATCH_SIZE = 8192
 GAMMA = 0.995
 LEARNING_RATE = 5e-4
 EVAL_CURRENT_MPS = 0.4
+TRAIN_REGIMES = ("steady", "steady_current", "realistic", "calm_wind")
 
 
 class WindFrameExtractor(BaseFeaturesExtractor):
@@ -40,8 +41,46 @@ class WindFrameExtractor(BaseFeaturesExtractor):
         return observations[:, : self.features_dim]
 
 
+class MixedRegimeSailingSim(S.SailingSim):
+    """Training sim with an equal share of environments in each of TRAIN_REGIMES.
+
+    Regimes are fixed per environment so that long calm episodes, which never
+    arrive, still get only their share of the samples.
+    """
+
+    def __init__(self, n_envs: int, device: str = "cpu", **kwargs: Any) -> None:
+        super().__init__(n_envs, device, **kwargs)
+        self.regime = torch.arange(self.n, device=self.device) % len(TRAIN_REGIMES)
+        self.calm = self.regime == TRAIN_REGIMES.index("calm_wind")
+        self.sea = self.calm | (self.regime == TRAIN_REGIMES.index("realistic"))
+        self.drifting = (self.regime == TRAIN_REGIMES.index("steady_current")) | (
+            self.regime == TRAIN_REGIMES.index("realistic")
+        )
+
+    def reset_indices(self, idx: torch.Tensor) -> None:
+        super().reset_indices(idx)
+        still = idx[~self.drifting[idx]]
+        self.current_x[still] = 0.0
+        self.current_y[still] = 0.0
+
+    def _reset_weather(self, idx: torch.Tensor) -> None:
+        self.base_tws[idx[self.calm[idx]]] = 0.0
+        super()._reset_weather(idx)
+        flat = idx[~self.sea[idx]]
+        self.gust_speed_fraction[flat] = 0.0
+        self.wind_shift_std_rad[flat] = 0.0
+        self.wave_height[flat] = 0.0
+        self.wave_from[flat] = self.base_wind_from[flat]
+        self.wave_phase[flat] = 0.0
+
+    def _advance_weather(self) -> None:
+        super()._advance_weather()
+        for name in ("surge_turbulence", "sway_turbulence", "yaw_turbulence"):
+            setattr(self, name, getattr(self, name) * self.sea)
+
+
 class SailingVecEnv(VecEnv):
-    SIM_CLASS = S.SailingSim
+    SIM_CLASS = MixedRegimeSailingSim
     ACTION_DIM = 2
 
     def __init__(self, n_envs: int, device: str, seed: int = 0) -> None:
@@ -195,6 +234,7 @@ def train(
             "total_timesteps": int(model.num_timesteps),
             "n_envs": n_envs,
             "seed": seed,
+            "regimes": list(TRAIN_REGIMES),
         },
         "evaluation": report,
     }

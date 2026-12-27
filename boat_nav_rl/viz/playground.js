@@ -158,6 +158,9 @@ function syncControls() {
     set("windDir", state.wind.from_deg);
     set("windSpeed", state.wind.tws);
   }
+  if (state.sea_state) {
+    for (const [name, on] of Object.entries(state.sea_state)) $(name).checked = on;
+  }
   if (state.current) {
     set("currentSpeed", state.current.speed_mps);
     if (state.current.speed_mps > 0) set("currentDir", (state.current.direction_deg + 360) % 360);
@@ -343,6 +346,9 @@ function renderPanels() {
         lines.push(`True wind angle ${Math.round(b.twa_deg)}° · ${trimLabel} ${Math.round(b.trim * 100)}%`);
         lines.push(`${b.tacks} tacks · ${b.gybes} gybes`);
       }
+      if (state.planner === "sailing") {
+        lines.push(`Heel ${b.heel_deg.toFixed(1)}° · pitch ${b.pitch_deg.toFixed(1)}° · waves ${b.wave_height_m.toFixed(2)} m`);
+      }
       if (b.min_contact_range != null) lines.push(`Closest approach so far ${Math.round(b.min_contact_range)} m`);
       if (b.collided) lines.push("COLLISION");
       const energy = state.planner === "motorsailing" ? renderMotorEnergy(b) : "";
@@ -439,6 +445,9 @@ for (const id of ["windDir", "windSpeed"]) {
     updateLabels();
     command("wind", { from_deg: Number($("windDir").value), tws: Number($("windSpeed").value) });
   });
+}
+for (const id of ["gusts", "waves", "turbulence"]) {
+  $(id).addEventListener("change", () => command("sea_state", { [id]: $(id).checked }));
 }
 for (const id of ["currentSpeed", "currentDir"]) {
   $(id).addEventListener("input", () => {

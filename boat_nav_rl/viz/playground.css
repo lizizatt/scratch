@@ -4,6 +4,7 @@ body.playground { height: 100vh; }
 .playground aside section { display: flex; flex-direction: column; gap: 0.5rem; }
 .playground [hidden] { display: none !important; }
 .playground h2 { margin: 0.25rem 0 0; }
+.playground label.check { flex-direction: row; align-items: center; gap: 0.5rem; }
 .row { display: flex; gap: 0.5rem; }
 .row button { flex: 1; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }

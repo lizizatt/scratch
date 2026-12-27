@@ -8,6 +8,7 @@
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 | 3 — Sailing v2 fidelity (see below) | `20261226_195633_sailing` | 155 (15 two-leg) | — | 123/155 (79.35%) | — | — | — | — | — |
+| 3 — Sailing v2 regime mixture (see below) | `20261227_152658_sailing` | 155 (15 two-leg) | — | 155/155 (100.00%) | — | — | — | — | — |
 | Motorsailing (see below) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
@@ -187,6 +188,27 @@ run_id=<run_id printed by training>
 ```
 
 Training wrote the full per-category results to `runs/20261226_195633_sailing/sailing_metrics.json`; they are also recorded under `sailing` in the [JSON ledger](metrics_ledger.json).
+
+### Stage 3 — Sailing v2 regime mixture
+
+`20261227_152658_sailing` is a fresh Tesla T4 PPO run with 4096 batched CUDA environments, 62,132,224 steps in 1502.7 s (1500 s budget, torch 2.16.0+cu132, training seed 0). It supersedes the v2 fidelity run above and is the committed `models/sailing` checkpoint. Schema, plant and evaluation routes are unchanged. Each quarter of the environments keeps one regime: steady wind, steady wind with current, realistic (gusts, waves, turbulence and current), or calm (0 m/s).
+
+| Controller and condition | Cases | Success | Course VMG (m/s) | VMG efficiency |
+|---|---:|---:|---:|---:|
+| PPO, steady wind | 155 | 155/155 (100.00%) | 2.5850 | 0.8867 |
+| PPO, gusts + waves + turbulence | 155 | 155/155 (100.00%) | 2.4295 | 0.8356 |
+| PPO, calm wind (0 m/s) | 6 | 0/6 (0.00%) | 0.0086 | 0.0000 |
+| PPO, steady wind + 0.4 m/s current | 155 | 155/155 (100.00%) | 2.5651 | 0.8801 |
+| Scripted layline, steady wind | 155 | 155/155 (100.00%) | 2.5574 | 0.8769 |
+| Point at mark, steady wind | 155 | 90/155 (58.06%) | 1.7984 | 0.5228 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus sailing setpoint conversion on 9,904 observations sampled every 10 s before termination on the held-out trajectories (3,029 steady, 3,230 realistic, 540 calm wind, 3,105 current). Maximum absolute normalized action difference: `1.43e-06` (heading differences wrap at ±π). All calm-wind speed setpoints were zero.
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 4096 --budget 1500 --notes stage3_sailing_v2_regime_mix
+run_id=<run_id printed by training>
+.venv/bin/python scripts/export_onnx.py "$run_id"
+```
 
 ## Motorsailing
 
