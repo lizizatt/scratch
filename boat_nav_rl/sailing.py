@@ -440,6 +440,9 @@ class SailingSim:
         noise = torch.randn(self.n, device=self.device, generator=self.rng)
         return decay * state + math.sqrt(1.0 - decay**2) * sigma * noise
 
+    def _turbulence_intensity(self, wind_fraction: torch.Tensor) -> torch.Tensor:
+        return (wind_fraction + self.wave_height / 2.0).clamp(max=1.0)
+
     def _advance_weather(self) -> None:
         wind_fraction = (self.base_tws / TWS_MAX_MPS).clamp(0.0, 1.0)
         if self.gusts_enabled:
@@ -448,7 +451,7 @@ class SailingSim:
             self.tws = (self.base_tws + self.gust_speed).clamp(min=0.0)
             self.wind_from = wrap(self.base_wind_from + self.wind_shift)
         if self.turbulence_enabled:
-            intensity = (wind_fraction + self.wave_height / 2.0).clamp(max=1.0)
+            intensity = self._turbulence_intensity(wind_fraction)
             self.surge_turbulence = self._ou(self.surge_turbulence, 0.06 * intensity, TURBULENCE_TAU_S)
             self.sway_turbulence = self._ou(self.sway_turbulence, 0.08 * intensity, TURBULENCE_TAU_S)
             self.yaw_turbulence = self._ou(self.yaw_turbulence, 0.012 * intensity, TURBULENCE_TAU_S)

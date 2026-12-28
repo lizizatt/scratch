@@ -10,6 +10,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -33,6 +34,46 @@ HEADER = Path(__file__).resolve().parents[1] / "interface" / "boat_nav_rl_interf
 
 
 class MotorsailingPhysicsTests(unittest.TestCase):
+    def test_training_mixture_applies_and_resamples_per_episode(self) -> None:
+        sim = M.MotorsailingSim(2048, regime_mixture=True, seed=5)
+        sim.reset()
+        wind = sim.base_tws > 0.0
+        current = (sim.current_x != 0.0) | (sim.current_y != 0.0)
+        realistic = sim.wave_height > 0.0
+        masks = {
+            "steady": wind & ~current & ~realistic,
+            "steady_with_current": wind & current & ~realistic,
+            "realistic": wind & current & realistic,
+            "calm_wind": ~wind & ~realistic,
+        }
+        for name, mask in masks.items():
+            with self.subTest(regime=name):
+                self.assertAlmostEqual(float(mask.float().mean()), M.TRAINING_REGIME_MIX[name], delta=0.04)
+        sim.step(M.pure_motor_controller(sim.observe()))
+        self.assertTrue(torch.equal(sim.tws[~realistic], sim.base_tws[~realistic]))
+        for field in ("gust_speed", "wind_shift", "surge_turbulence", "sway_turbulence", "yaw_turbulence"):
+            self.assertTrue(torch.equal(getattr(sim, field) != 0, realistic), field)
+
+        first_half_tws = sim.base_tws[:1024].clone()
+        sim.reset_indices(torch.arange(1024, sim.n))
+        torch.testing.assert_close(sim.base_tws[:1024], first_half_tws)
+        self.assertTrue(torch.any((sim.wave_height[1024:] > 0) != realistic[1024:]))
+
+    def test_explicit_cases_override_training_mixture(self) -> None:
+        case = replace(S.build_eval_cases(current_mps=0.4)[0], wave_height=0.75, gust_speed_fraction=0.25)
+        sim = M.MotorsailingSim(1, regime_mixture=True)
+        sim.reset()
+        with self.assertRaisesRegex(ValueError, "expected 1 cases"):
+            sim.reset_to([])
+        sim.reset_to([case])
+        self.assertAlmostEqual(float(sim.base_tws[0]), case.tws)
+        self.assertAlmostEqual(float(sim.current_x[0]), case.current_x)
+        self.assertAlmostEqual(float(sim.current_y[0]), case.current_y)
+        self.assertEqual(float(sim.wave_height[0]), case.wave_height)
+        self.assertEqual(float(sim.gust_speed_fraction[0]), case.gust_speed_fraction)
+        sim.step(M.pure_motor_controller(sim.observe()))
+        self.assertNotEqual(float(sim.surge_turbulence[0]), 0.0)
+
     def test_setpoints_mix_propulsion_and_motor_through_no_go(self) -> None:
         cases = [
             S.SailingCase("beam", 0.0, 8.0, math.pi / 2, 0.0, 300.0, 0.0, 300.0, 0.0),
@@ -98,6 +139,33 @@ class MotorsailingPhysicsTests(unittest.TestCase):
 
 
 class MotorsailingMetricsTests(unittest.TestCase):
+    def test_weather_evaluation_changes_wind_and_attitude(self) -> None:
+        case = replace(S.build_eval_cases()[0], wave_height=1.0)
+        samples = []
+
+        def controller(obs: torch.Tensor) -> torch.Tensor:
+            samples.append(obs.clone())
+            return M.pure_motor_controller(obs)
+
+        weather = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
+        report = M.evaluate(controller, [case], **weather)
+        self.assertEqual(report["overall"]["success_rate"], 1.0)
+        self.assertGreater(float(samples[0][0, 21]), 0.0)
+        self.assertNotEqual(float(samples[1][0, 5]), float(samples[0][0, 5]))
+        self.assertTrue(bool(samples[1][0, 17:21].abs().any()))
+        with self.assertRaisesRegex(ValueError, "invalid wave_height"):
+            M.evaluate(controller, [replace(case, wave_height=-1.0)], **weather)
+
+    def test_calm_evaluation_requires_motor_for_route_completion(self) -> None:
+        cases = S.build_eval_cases(calm_wind=True)
+        weather = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
+        motor = M.evaluate(M.pure_motor_controller, cases, **weather)["overall"]
+        sail = M.evaluate(M.pure_sail_layline_controller, cases, **weather)["overall"]
+        self.assertEqual(motor["success_rate"], 1.0)
+        self.assertGreater(motor["mean_energy_wh"], 0.0)
+        self.assertEqual(sail["success_rate"], 0.0)
+        self.assertEqual(sail["mean_energy_wh"], 0.0)
+
     def test_scripted_motorsail_uses_less_energy_without_losing_arrivals(self) -> None:
         cases = S.build_eval_cases()
         motor = M.evaluate(M.pure_motor_controller, cases)
@@ -122,6 +190,8 @@ class MotorsailingMetricsTests(unittest.TestCase):
 
 class TrainExportTests(unittest.TestCase):
     def test_header_matches_shared_observation_and_action(self) -> None:
+        self.assertEqual((M.MOTORSAILING_SCHEMA_VERSION, M.MOTORSAILING_OBS_DIM, M.MOTORSAILING_ACTION_DIM),
+                         (2, 26, 3))
         text = HEADER.read_text(encoding="utf-8")
         self.assertIn("#define BNRL_MOTORSAILING_OBS_FLAT_LEN BNRL_SAILING_OBS_FLAT_LEN", text)
         self.assertRegex(text, rf"#define BNRL_SAILING_OBS_FLAT_LEN {M.MOTORSAILING_OBS_DIM}\b")
@@ -133,6 +203,7 @@ class TrainExportTests(unittest.TestCase):
 
     def test_vecenv_autoreset_and_shapes(self) -> None:
         env = MT.MotorsailingVecEnv(3, "cpu")
+        self.assertTrue(env.sim.regime_mixture)
         env.sim.max_steps = 1
         self.assertEqual(env.reset().shape, (3, M.MOTORSAILING_OBS_DIM))
         self.assertEqual(env.action_space.shape, (M.MOTORSAILING_ACTION_DIM,))
@@ -163,6 +234,12 @@ class TrainExportTests(unittest.TestCase):
         obs = env.reset()
         env.sim.set_wind(0.0, 0.0)
         obs[0] = env.sim.observe()[0].numpy()
+        cases = S.build_eval_cases()[:2]
+        realistic = M.MotorsailingSim(len(cases))
+        realistic.reset_to(cases)
+        realistic.step(M.pure_motor_controller(realistic.observe()))
+        self.assertTrue(torch.all(realistic.wave_height > 0.0))
+        obs = np.concatenate((obs, realistic.observe().numpy()))
         actions, _ = model.predict(obs, deterministic=True)
         heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(obs), torch.from_numpy(actions))
 

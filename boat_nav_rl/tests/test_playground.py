@@ -259,7 +259,7 @@ class TestPlaygroundHttp(unittest.TestCase):
         hybrid, = [p for p in planners if p["id"] == "motorsailing"]
         self.assertTrue(hybrid["available"])
         self.assertEqual(hybrid["checkpoint"], "models/motorsailing/model.zip")
-        self.assertEqual(dict(hybrid["info"]["results"])["Wh/km saved vs pure motor"], "93.58%")
+        self.assertEqual(dict(hybrid["info"]["results"])["Wh/km saved vs pure motor"], "86.04%")
         status, state = self.post("/api/play/new", {"planner": "sailing"})
         self.assertEqual(status, 200)
         status, state = self.post("/api/play/step", {"session": state["session"], "steps": 3})
