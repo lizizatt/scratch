@@ -101,7 +101,10 @@ class MotorsailingSim(S.SailingSim):
     def _reset_weather(self, idx: torch.Tensor) -> None:
         super()._reset_weather(idx)
         if self.regime_mixture:
-            self.wave_height[idx] *= self._realistic[idx]
+            realistic = self._realistic[idx]
+            self.wave_height[idx] *= realistic
+            self.wave_from[idx] = torch.where(realistic, self.wave_from[idx], self.base_wind_from[idx])
+            self.wave_phase[idx] *= realistic
 
     def _turbulence_intensity(self, wind_fraction: torch.Tensor) -> torch.Tensor:
         intensity = super()._turbulence_intensity(wind_fraction)
