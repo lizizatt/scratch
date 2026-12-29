@@ -14,14 +14,15 @@ _CARGO_LOG_YAW = math.log(P.PLANT_CARGO_SHIP["max_yaw_rate_deg_s"] / 15.0) / 2.0
 
 
 class _SlowHullActionHead(nn.Module):
-    def __init__(self, arch, activation, refine_jitter):
+    def __init__(self, arch, activation, refine_jitter, freeze_adapted):
         super().__init__()
         self.reference = nn.Sequential(*create_mlp(P.OBS_DIM, 2, arch, activation))
         self.adapted = nn.Sequential(*create_mlp(P.OBS_DIM, 2, arch, activation))
         self.reference.requires_grad_(False)
+        if freeze_adapted:
+            self.adapted.requires_grad_(False)
         self.jitter = None
         if refine_jitter:
-            self.adapted.requires_grad_(False)
             self.jitter = nn.Sequential(*create_mlp(P.OBS_DIM, 2, arch, activation))
 
     def forward(self, obs):
@@ -38,12 +39,14 @@ class _SlowHullActionHead(nn.Module):
 
 
 class SlowHullPolicy(ActorCriticPolicy):
-    def __init__(self, *args, refine_jitter=False, **kwargs):
+    def __init__(self, *args, refine_jitter=False, freeze_adapted=None, **kwargs):
         self.refine_jitter = refine_jitter
+        self.freeze_adapted = refine_jitter if freeze_adapted is None else freeze_adapted
         super().__init__(*args, **kwargs)
 
     def _get_constructor_parameters(self):
-        return dict(super()._get_constructor_parameters(), refine_jitter=self.refine_jitter)
+        return dict(super()._get_constructor_parameters(), refine_jitter=self.refine_jitter,
+                    freeze_adapted=self.freeze_adapted)
 
     def _build_mlp_extractor(self):
         self.mlp_extractor = MlpExtractor(
@@ -52,7 +55,9 @@ class SlowHullPolicy(ActorCriticPolicy):
 
     def _build(self, lr_schedule):
         super()._build(lr_schedule)
-        self.action_net = _SlowHullActionHead(self.net_arch["pi"], self.activation_fn, self.refine_jitter)
+        self.action_net = _SlowHullActionHead(
+            self.net_arch["pi"], self.activation_fn, self.refine_jitter, self.freeze_adapted,
+        )
         self.optimizer = self.optimizer_class(
             (p for p in self.parameters() if p.requires_grad), lr=lr_schedule(1), **self.optimizer_kwargs,
         )

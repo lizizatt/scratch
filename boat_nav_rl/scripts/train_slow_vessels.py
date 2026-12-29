@@ -28,6 +28,18 @@ from sim_torch import BatchedBoatSimConfig
 from slow_hull_policy import SlowHullPolicy
 
 
+def enable_cargo_updates(model: PPO, learning_rate) -> None:
+    policy = model.policy
+    if not isinstance(policy, SlowHullPolicy) or not policy.refine_jitter or not policy.freeze_adapted:
+        return
+    policy.action_net.adapted.requires_grad_(True)
+    policy.freeze_adapted = False
+    model.policy_kwargs = dict(model.policy_kwargs, freeze_adapted=False)
+    policy.optimizer = policy.optimizer_class(
+        (p for p in policy.parameters() if p.requires_grad), lr=learning_rate(1), **policy.optimizer_kwargs,
+    )
+
+
 class Milestones(BaseCallback):
     def __init__(
         self, run_dir: Path, metadata: dict, steps: int, sections: int, *,
@@ -142,6 +154,7 @@ def main() -> None:
                 str(args.checkpoint), env=env, device="cuda", seed=args.seed, learning_rate=learning_rate,
                 **({"ent_coef": args.ent_coef} if args.ent_coef is not None else {}),
             )
+            enable_cargo_updates(model, learning_rate)
             parent_timesteps = model.num_timesteps
         steps = updates * cfg.n_envs * model.n_steps
         run_dir = P.RUNS_DIR / datetime.now(timezone.utc).strftime("slow_vessels_%Y%m%d_%H%M%S")
