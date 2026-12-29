@@ -15,6 +15,7 @@
 | 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
 | 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
 | 2 — Slow-hull recovery, 30 kn (nominal USV) | `slow_vessels_20261226_153833` | 206 (69) | 0.8268 | 201/206 (97.57%) | 0.00% / 0.00% | 28.42 m | 7.991 m/s | 0.5291 | 0.4094 |
+| 2 — Cargo and slow-jitter refinement, 30 kn (nominal USV) | `slow_vessels_20261229_154328/step-819200` | 206 (69) | 0.8268 | 201/206 (97.57%) | 0.00% / 0.00% | 28.42 m | 7.991 m/s | 0.5291 | 0.4094 |
 | 4 — COLREGs heading-commitment, 30 kn | `colregs_commit_20261226_203748/step-983040` | 296 (0) | 0.7438 | 271/296 (91.55%) | 1.35% / 1.35% | 37.44 m | 8.782 m/s | 0.4632 | 0.3632 |
 
 Fresh PPO run on a Tesla T4 with 512 batched CUDA environments, 1,327,616 steps, a 90 s training budget, and 94.0 s elapsed before final evaluation. The fixed 3-DOF nominal plant uses 3 s heading and 4 s speed time constants and a 15°/s yaw-rate cap. No plant jitter, current, or traffic was used. Zero collisions and unsafe CPA events are not evidence of traffic safety. The low success rate is a baseline measurement, not a readiness claim.
@@ -462,3 +463,25 @@ Promoted `slow_vessels_20261226_153833` (see the [JSON ledger](metrics_ledger.js
 The unchanged schema-v8 exporter used 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO with absolute waypoint-adjusted heading on 2,080 observations: all initial observations and every tenth step through step 50 for every fifth scenario, across all five hulls. Maximum normalized differences were `2.32e-07` (circular heading) and `1.01e-06` (speed). [model.zip](https://app.devin.ai/attachments/a2a285f9-7c03-4226-9a0c-eaab486483b7/model.zip) · [policy.onnx](https://app.devin.ai/attachments/d862fb8d-21bb-409e-ba15-94099135729d/policy.onnx).
 
 The `reproduction` commands in the JSON ledger start from the historical PR #24 checkpoint, not the replacement now in `models/vessels/`. Use the run IDs printed by the pilot and refinement commands.
+
+## 30-knot cargo and slow-jitter refinement (schema v8)
+
+The previous promoted model timed out on all 57 unsuccessful cargo cases. On the unfinished waypoint, 51 never entered the 50 m zone and five entered but finished outside. In 56 failures the final speed command was below 0.01 m/s. Giving the 25 evaluator-capped cargo cases their full mission budgets recovered only one.
+
+Three PPO runs on a Tesla T4 used seed 24, 512 CUDA environments, no current, `approach_slow=0` and a training-only 0.6 stall penalty for slow hulls commanding and traveling at or below 0.15 m/s between 50 and 200 m from the waypoint. The 390-update pilot used a 45% cargo mixture, `ent_coef=0.005`, and learning-rate decay from `1e-4` to `1e-5` (6,389,760 steps, 509.9 s). It improved cargo but regressed the three fastest fixed hulls. The protected refinement initialized its slow head from the pilot and kept the baseline actor frozen for freighter and faster hulls; its midpoint (983,040 steps, 79.0 s) met the fixed-hull and class-mean gates but missed MC p10. Jitter refinement kept those fixed-hull actions and trained an additional head only between cargo and freighter yaw rates. The selected checkpoint was at 819,200 steps (71.4 s). Both refinements used `ent_coef=0.003` and learning-rate decay from `5e-5` to `1e-5`.
+
+All runs used the same 206 held-out, current-free, traffic-free navigation cases per hull (69 multi-leg), plus 10 seeded plant draws × 40 scenarios. Cells show success / mission score.
+
+| Vessel or aggregate | Previous promoted | Cargo pilot (6.39M) | Protected refinement (0.98M) | Jitter refinement (0.82M) **(promoted)** |
+| --- | ---: | ---: | ---: | ---: |
+| Cargo ship | 149/206 / 0.7663 | 179/206 / 0.7866 | 175/206 / 0.7591 | 175/206 / 0.7591 |
+| Freighter | 190/206 / 0.8074 | 193/206 / 0.8041 | 190/206 / 0.8074 | 190/206 / 0.8074 |
+| Nominal USV | 201/206 / 0.8268 | 186/206 / 0.7585 | 201/206 / 0.8268 | 201/206 / 0.8268 |
+| Patrol craft | 202/206 / 0.8137 | 188/206 / 0.7659 | 202/206 / 0.8137 | 202/206 / 0.8137 |
+| Jetski | 201/206 / 0.8002 | 192/206 / 0.7832 | 201/206 / 0.8002 | 201/206 / 0.8002 |
+| Class mean | 91.55% / 0.8029 | 91.07% / 0.7797 | 94.08% / 0.8014 | 94.08% / 0.8014 |
+| MC p10 | 89.00% / 0.7761 | 81.25% / 0.7117 | 89.75% / 0.7838 | 92.25% / 0.7786 |
+
+Promoted `slow_vessels_20261229_154328/step-819200`, the first checkpoint to meet all success thresholds simultaneously. Cargo improved by 26 cases and the other four classes retained their exact success counts. The MC draws with yaw rates of 4.16°/s and 5.30°/s improved from 32/40 and 36/40 to 36/40 and 37/40, respectively. These comparisons use the selection suite, not an independent post-selection estimate. See the [JSON ledger](metrics_ledger.json) for per-class and MC details and exact reproduction commands.
+
+The unchanged schema-v8 C++ header and ONNX exporter retain 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO with absolute waypoint-adjusted heading on 2,880 observations across all five fixed hulls and the ten MC plant draws, with maximum normalized differences of `1.47e-07` for circular heading and `5.96e-07` for speed. [model.zip](https://app.devin.ai/attachments/7812c6d2-9fb5-4033-a14f-015aab1da406/model.zip) · [policy.onnx](https://app.devin.ai/attachments/f3a3e1ae-42f8-4f58-a193-79bd22d71472/policy.onnx).

@@ -167,6 +167,85 @@ class TestSlowHullSampling(unittest.TestCase):
                 dynamics_jitter=True, slow_hull_fraction=0.5, nominal_hull_fraction=0.5,
             ), device="cpu")
 
+    def test_explicit_mixture_rehearses_all_five_vessels(self):
+        fractions = dict(cargo_ship=0.45, freighter=0.15, nominal_usv=0.10, patrol_craft=0.075, jetski=0.075)
+        sim = BatchedBoatSim(BatchedBoatSimConfig(
+            n_envs=4096, dynamics_jitter=True, vessel_hull_fractions=fractions,
+        ), device="cpu")
+        sim.reset(seed=42)
+        observed = torch.stack((sim.tau_h, sim.tau_s, sim.max_yaw), dim=1)
+        exact_hull = torch.zeros(sim.n, dtype=torch.bool)
+        for name, fraction in fractions.items():
+            plant = P.plant_from_dict(P.VESSEL_CLASS_PLANTS[name])
+            target = torch.tensor([plant.tau_heading_s, plant.tau_speed_s, plant.max_yaw_rate_rps])
+            exact = torch.isclose(observed, target).all(dim=1)
+            self.assertAlmostEqual(exact.float().mean().item(), fraction, delta=0.03, msg=name)
+            exact_hull |= exact
+        self.assertAlmostEqual((~exact_hull).float().mean().item(), 1.0 - sum(fractions.values()), delta=0.03)
+
+    def test_zero_explicit_mixture_matches_continuous_jitter(self):
+        baseline = BatchedBoatSim(BatchedBoatSimConfig(n_envs=16, dynamics_jitter=True), device="cpu")
+        zero_mix = BatchedBoatSim(BatchedBoatSimConfig(
+            n_envs=16, dynamics_jitter=True, vessel_hull_fractions={"cargo_ship": 0.0},
+        ), device="cpu")
+        torch.testing.assert_close(baseline.reset(seed=42), zero_mix.reset(seed=42))
+
+    def test_rejects_invalid_explicit_mixture(self):
+        for kwargs, error in (
+            ({"vessel_hull_fractions": {"cargo": 0.2}}, "unknown vessel class"),
+            ({"vessel_hull_fractions": {"cargo_ship": -0.1}}, "nonnegative"),
+            ({"vessel_hull_fractions": {"cargo_ship": float("nan")}}, "nonnegative"),
+            ({"vessel_hull_fractions": {"cargo_ship": 0.8, "freighter": 0.2}}, "continuous coverage"),
+            ({"vessel_hull_fractions": {"cargo_ship": 0.2}, "slow_hull_fraction": 0.5}, "cannot be combined"),
+            ({"vessel_hull_fractions": {"cargo_ship": 0.2}, "dynamics_jitter": False}, "requires dynamics_jitter"),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
+                BatchedBoatSim(BatchedBoatSimConfig(**({"dynamics_jitter": True} | kwargs)), device="cpu")
+
+    def test_slow_jitter_bias_increases_intermediate_hull_coverage(self):
+        sizes = []
+        for bias in (0.0, 0.75):
+            sim = BatchedBoatSim(BatchedBoatSimConfig(
+                n_envs=4096, dynamics_jitter=True, slow_jitter_fraction=bias,
+            ), device="cpu")
+            sim.reset(seed=42)
+            yaw = torch.rad2deg(sim.max_yaw)
+            sizes.append(int(((yaw > 3.5) & (yaw < 6.0)).sum()))
+            self.assertTrue((yaw > 22.0).any())
+        self.assertGreater(sizes[1], 2 * sizes[0])
+
+    def test_slow_jitter_requires_enabled_dynamics_and_a_valid_fraction(self):
+        with self.assertRaisesRegex(ValueError, "requires dynamics_jitter"):
+            BatchedBoatSim(BatchedBoatSimConfig(slow_jitter_fraction=0.75), device="cpu")
+        for bias in (-0.1, 1.01, float("nan")):
+            with self.subTest(bias=bias), self.assertRaisesRegex(ValueError, "slow_jitter_fraction"):
+                BatchedBoatSim(BatchedBoatSimConfig(dynamics_jitter=True, slow_jitter_fraction=bias), device="cpu")
+
+
+class TestStallPenalty(unittest.TestCase):
+    def test_penalty_only_applies_to_stopped_slow_hulls_commanding_stop_near_goal(self):
+        ranges = torch.tensor([75.0, 49.0, 201.0, 75.0, 75.0, 75.0])
+        n = len(ranges)
+        actions = torch.zeros(n, 2)
+        zeros = torch.zeros(n)
+
+        def rewards(weight):
+            sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=n, stall_penalty=weight), device="cpu")
+            sim.speed[3] = 1.0
+            sim.cmd_speed[4] = 1.0
+            sim.max_yaw[:] = math.radians(P.PLANT_CARGO_SHIP["max_yaw_rate_deg_s"])
+            sim.max_yaw[-1] = math.radians(P.PLANT_NOMINAL["max_yaw_rate_deg_s"])
+            return sim._compute_rewards(
+                actions, ranges, ranges < P.GOAL_SUCCESS_RANGE_M, zeros, zeros, zeros.bool(), zeros, zeros,
+            )[0]
+
+        torch.testing.assert_close(rewards(0.6) - rewards(0.0), torch.tensor([-0.6, 0, 0, 0, 0, 0]))
+
+    def test_rejects_invalid_penalty(self):
+        for weight in (-0.1, float("inf"), float("nan")):
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "stall_penalty"):
+                BatchedBoatSim(BatchedBoatSimConfig(stall_penalty=weight), device="cpu")
+
 
 class TestColregsShaping(unittest.TestCase):
     def test_turn_shaping_direction_and_threat_gates(self):
