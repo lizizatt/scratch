@@ -139,6 +139,7 @@ class BatchedBoatSimConfig:
     max_episode_steps: int = P.MAX_STEPS
     goal_hold_sec: int = P.DEFAULT_GOAL_HOLD_SEC
     current_enabled: bool = False
+    current_fraction: float = 1.0  # share of episodes with a current when enabled
     own_radius_m: float = P.OWN_RADIUS_M
     contact_obs_noise_m: float = 0.0
     contact_obs_noise_bearing_rad: float = 0.0
@@ -248,6 +249,7 @@ class BatchedBoatSim:
         self.cur_speed = self._z(n)
         self.cur_sin = self._z(n)
         self.cur_cos = torch.ones(n, device=self.device)
+        self.bank_index = torch.zeros(n, dtype=torch.long, device=self.device)
         self.c_x = self._z(n, K_MAX)
         self.c_y = self._z(n, K_MAX)
         self.c_cog = self._z(n, K_MAX)
@@ -498,6 +500,7 @@ class BatchedBoatSim:
         assert bank is not None
         m = idx.numel()
         s = self._randint((m,), 0, bank.size)
+        self.bank_index[idx] = s
         self.heading[idx] = bank.own_heading[s]
         self.speed[idx] = bank.own_speed[s]
         self.x[idx] = bank.own_x[s]
@@ -578,6 +581,8 @@ class BatchedBoatSim:
         if self.cfg.current_enabled:
             cs = self._rand((m,), 0.0, P.CURRENT_MAX_MPS)
             cd = self._rand((m,), -PI, PI)
+            if self.cfg.current_fraction < 1.0:
+                cs = cs * (self._rand((m,), 0.0, 1.0) < self.cfg.current_fraction)
             self.cur_speed[idx] = cs
             self.cur_sin[idx] = torch.sin(cd)
             self.cur_cos[idx] = torch.cos(cd)
@@ -638,6 +643,7 @@ class BatchedBoatSim:
         idx = torch.arange(self.n, device=self.device)
         self._assign_plant(idx)
         self._assign_current(idx)
+        self.bank_index[:] = idx
         self.heading[:] = bank.own_heading
         self.speed[:] = bank.own_speed
         self.x[:] = bank.own_x

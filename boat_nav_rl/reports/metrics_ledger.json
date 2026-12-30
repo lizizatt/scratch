@@ -56,7 +56,7 @@
         "verified": true,
         "obs_dim": 89,
         "action_dim": 2,
-        "max_abs_diff_vs_ppo": 5.960464477539062e-07,
+        "max_abs_diff_vs_ppo": 5.960464477539062e-7,
         "onnxruntime_version": "1.32.0",
         "observations_checked": 206,
         "observations_with_distinct_targets": 69
@@ -269,7 +269,7 @@
         "max_abs_diff_vs_ppo_by_class": {
           "cargo_ship": 4.76837158203125e-07,
           "freighter": 5.364418029785156e-07,
-          "nominal_usv": 5.960464477539062e-07,
+          "nominal_usv": 5.960464477539062e-7,
           "patrol_craft": 4.76837158203125e-07,
           "jetski": 6.556510925292969e-07
         }
@@ -4992,7 +4992,7 @@
         "obs_dim": 26,
         "action_dim": 2,
         "max_abs_diff_vs_ppo": 1.430511474609375e-06,
-        "max_abs_heading_diff_normalized": 5.960464477539062e-07,
+        "max_abs_heading_diff_normalized": 5.960464477539062e-7,
         "max_abs_speed_diff_normalized": 1.430511474609375e-06,
         "onnxruntime_version": "1.32.0",
         "observations_checked": 9904,
@@ -5925,6 +5925,31 @@
         "refine_jitter": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/train_slow_vessels.py --checkpoint \"runs/$protected_run_id/step-983040/model.zip\" --cargo-focus --refine --jitter-refine --updates 150 --ent-coef 0.003 --stall-penalty 0.6",
         "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$jitter_run_id/step-819200\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
         "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$jitter_run_id/step-819200\""
+      }
+    },
+    {
+      "stage": "stage4_colregs_clear_turn_followup_not_promoted",
+      "run_id": null,
+      "timestamp_utc": "2026-12-30T10:16:15+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "description": "Teacher distillation, unanchored and BC-anchored PPO polish and a 512-wide distilled actor. No checkpoint strictly beat the promoted model on unclear turns, collisions and current-enabled success, so models/colregs/ is unchanged.",
+      "promoted_baseline": {
+        "eval_scenarios": 296,
+        "successful_episodes": 287,
+        "successful_episodes_current": 257,
+        "collisions": 4,
+        "colregs_unclear_turn_rate": 0.2436
+      },
+      "best_anchored": {
+        "run_id": "colregs_polish_safety_20261230_090135",
+        "successful_episodes": 287,
+        "successful_episodes_current": 265,
+        "collisions": 4,
+        "colregs_unclear_turn_rate": 0.25,
+        "r13_16": 65.84,
+        "r_cpa": 81.14,
+        "r14": 86.88
       }
     }
   ]

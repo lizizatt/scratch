@@ -418,6 +418,17 @@ class TestColregsShaping(unittest.TestCase):
         torch.testing.assert_close(ended, torch.tensor([10.0, -10.0]))
         self.assertFalse(bool(sim._clear_turn_reward(inactive, severity, sim.heading).any()))
 
+    def test_current_fraction_leaves_some_episodes_still(self):
+        def still_share(fraction):
+            cfg = BatchedBoatSimConfig(mode="avoid", n_envs=400, current_enabled=True, current_fraction=fraction)
+            sim = BatchedBoatSim(cfg, device="cpu")
+            sim.reset(seed=0)
+            return float((sim.cur_speed == 0.0).float().mean())
+
+        self.assertEqual(still_share(1.0), 0.0)
+        self.assertEqual(still_share(0.0), 1.0)
+        self.assertAlmostEqual(still_share(0.5), 0.5, delta=0.1)
+
     def test_teacher_overrides_only_give_way_and_overtaking_contacts(self):
         cases = (
             (0.0, 400.0, 180.0, 8.0, True),    # head-on
@@ -443,12 +454,12 @@ class TestColregsShaping(unittest.TestCase):
             sim.c_sog[i, 0] = sog
             sim.c_radius[i, 0] = P.OWN_RADIUS_M
             sim.c_active[i, 0] = active
-        cfg = TeacherConfig()
+        cfg = TeacherConfig(safe_m=0.0)
         base = torch.full((len(cases), 2), 0.5)
 
         actions = teacher_actions(sim._pack_obs(), base, cfg)
 
-        self.assertAlmostEqual(float(actions[0, 0]), cfg.crossing_offset_deg / 180.0)
+        self.assertAlmostEqual(float(actions[0, 0]), cfg.head_on_offset_deg / 180.0)
         self.assertAlmostEqual(float(actions[0, 1]), 0.5)
         self.assertAlmostEqual(float(actions[1, 0]), cfg.overtaking_offset_deg / 180.0)
         speed = P.V_MIN_MPS + (float(actions[1, 1]) + 1.0) / 2.0 * (P.V_MAX_MPS - P.V_MIN_MPS)

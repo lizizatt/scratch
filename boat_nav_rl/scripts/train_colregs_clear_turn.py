@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -115,6 +116,46 @@ STAGES["polish_safety"] = replace(
 )
 
 
+class Anchor(BaseCallback):
+    """Add a KL-style pull toward a frozen clear-turn actor to every PPO optimizer step."""
+
+    def __init__(self, path: Path, weight: float, batch: int = 2048) -> None:
+        super().__init__()
+        self.path = path
+        self.weight = weight
+        self.batch = batch
+
+    def _on_training_start(self) -> None:
+        anchor = PPO.load(str(self.path), device=self.model.device).policy.eval().requires_grad_(False)
+        policy = self.model.policy
+        step = policy.optimizer.step
+
+        def anchored_step(*args, **kwargs):
+            index = torch.randint(len(self.obs), (self.batch,), device=self.obs.device)
+            obs = self.obs[index]
+            still = obs.clone()  # the anchor was trained without current
+            still[:, P.OBS_OWN_DIM : P.OBS_OWN_DIM + 2] = 0.0
+            still[:, P.OBS_OWN_DIM + 2] = 1.0
+            error = policy.get_distribution(obs).distribution.mean - anchor._predict(still, deterministic=True)
+            # The heading residual is an angle: +1 and -1 are the same command.
+            heading = 2.0 * (1.0 - torch.cos(math.pi * error[:, 0])) / math.pi**2
+            (self.weight * (4.0 * heading + 0.25 * error[:, 1] ** 2).mean()).backward()
+            return step(*args, **kwargs)
+
+        policy.optimizer.step = anchored_step
+        self._restore = step
+
+    def _on_rollout_end(self) -> None:
+        observations = self.model.rollout_buffer.observations
+        self.obs = torch.as_tensor(observations, device=self.model.device).reshape(-1, P.OBS_DIM)
+
+    def _on_training_end(self) -> None:
+        self.model.policy.optimizer.step = self._restore
+
+    def _on_step(self) -> bool:
+        return True
+
+
 class Milestones(BaseCallback):
     def __init__(
         self,
@@ -166,9 +207,16 @@ def main() -> None:
     parser.add_argument("--updates", type=int, default=None, help="Override PPO rollout count")
     parser.add_argument("--n-envs", type=int, default=512)
     parser.add_argument("--seed", type=int, default=28)
+    parser.add_argument("--current", action="store_true", help="train under random water current")
+    parser.add_argument("--current-fraction", type=float, default=1.0, help="share of episodes with a current")
+    parser.add_argument("--clear-weight", type=float, default=None, help="Override the clear-turn outcome reward")
+    parser.add_argument("--anchor", type=Path, default=None, help="actor the policy is regularized toward")
+    parser.add_argument("--anchor-weight", type=float, default=100.0)
     args = parser.parse_args()
 
     preset = STAGES[args.stage]
+    if args.clear_weight is not None:
+        preset = replace(preset, colregs_clear_outcome_weight=args.clear_weight)
     updates = args.updates if args.updates is not None else preset.updates
     sections = preset.sections if updates % preset.sections == 0 else 1
     if updates <= 0:
@@ -189,7 +237,8 @@ def main() -> None:
         n_envs=args.n_envs,
         train_seeds=train_seeds_for_mode("avoid"),
         dynamics_jitter=False,
-        current_enabled=False,
+        current_enabled=args.current,
+        current_fraction=args.current_fraction,
         reward_config=reward_config,
         colregs_heading_commit_weight=preset.colregs_heading_commit_weight,
         colregs_turn_reversal_weight=preset.colregs_turn_reversal_weight,
@@ -237,6 +286,9 @@ def main() -> None:
                 "learning_rate_start": preset.lr_start,
                 "learning_rate_end": preset.lr_end,
                 "ent_coef": model.ent_coef,
+                "current_fraction": cfg.current_fraction,
+                "anchor_checkpoint": None if args.anchor is None else str(args.anchor),
+                "anchor_weight": None if args.anchor is None else args.anchor_weight,
                 "obs_schema_version": P.OBS_SCHEMA_VERSION,
                 "colregs_shaping": {
                     "heading_commit_weight": preset.colregs_heading_commit_weight,
@@ -255,7 +307,10 @@ def main() -> None:
             current_enabled=cfg.current_enabled,
             reward_config=reward_config,
         )
-        model.learn(total_timesteps=steps, callback=milestones, log_interval=25)
+        callbacks = [milestones]
+        if args.anchor is not None:
+            callbacks.append(Anchor(args.anchor, args.anchor_weight))
+        model.learn(total_timesteps=steps, callback=callbacks, log_interval=25)
         milestones.save_checkpoint(run_dir)
     finally:
         env.close()

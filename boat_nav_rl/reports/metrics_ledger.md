@@ -544,3 +544,21 @@ All runs used the same 206 held-out, current-free, traffic-free navigation cases
 Promoted `slow_vessels_20261229_154328/step-819200`, the first checkpoint to meet all success thresholds simultaneously. Cargo improved by 26 cases and the other four classes retained their exact success counts. The MC draws with yaw rates of 4.16°/s and 5.30°/s improved from 32/40 and 36/40 to 36/40 and 37/40, respectively. These comparisons use the selection suite, not an independent post-selection estimate. See the [JSON ledger](metrics_ledger.json) for per-class and MC details and exact reproduction commands.
 
 The unchanged schema-v8 C++ header and ONNX exporter retain 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO with absolute waypoint-adjusted heading on 2,880 observations across all five fixed hulls and the ten MC plant draws, with maximum normalized differences of `1.47e-07` for circular heading and `5.96e-07` for speed. [model.zip](https://app.devin.ai/attachments/7812c6d2-9fb5-4033-a14f-015aab1da406/model.zip) · [policy.onnx](https://app.devin.ai/attachments/f3a3e1ae-42f8-4f58-a193-79bd22d71472/policy.onnx).
+
+## COLREGs clear-turn follow-up (not promoted)
+
+`models/colregs/` is unchanged: no checkpoint had fewer unclear turns, fewer collisions and higher current-enabled success than the promoted model at the same time. The targets (unclear below 15%, at most 2/296 collisions) were not met. All runs used a Tesla T4; counts are on the 296 held-out scenarios, still water / random current. Checkpoints were compared on this suite, so the figures are optimistic.
+
+| Policy | Run | Success | Collisions | Unclear turns |
+|---|---|---:|---:|---:|
+| Promoted model | | 287 / 257 | 4 / 4 | 0.244 / 0.276 |
+| Scripted teacher (not a model; no scripted overtaking) | | 290 / 264 | 5 / 1 | 0.115 / 0.186 |
+| Distilled, 120 iterations | `colregs_distill_20261230_065306` | 271 / 181 | 16 / 15 | 0.199 / 0.314 |
+| Distilled, 512-wide actor | `colregs_distill_20261230_094317` | 277 / 215 | 9 / 10 | 0.244 / 0.244 |
+| PPO polish, 50% current | `colregs_polish_20261230_074313/step-3932160` | 290 / 270 | 2 / 4 | 0.801 / 0.821 |
+| Same, anchored to the promoted actor (weight 100) | `colregs_polish_20261230_082624/step-3932160` | 287 / 265 | 4 / 5 | 0.250 / 0.237 |
+| Safety polish, anchored (weight 10) | `colregs_polish_safety_20261230_090135` | 287 / 265 | 4 / 5 | 0.250 / 0.237 |
+
+- Without an anchor, long PPO polish reduced collisions but stopped turning clearly.
+- A behavioral-cloning anchor (weights 1 to 100) to the promoted actor prevented that drift and kept the promoted model's unclear-turn rate, collisions included.
+- Anchoring to the distilled actor, at weights 10 to 100, reached 0.14 unclear turns at some checkpoints but with 11 or more collisions.
