@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -21,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 from batched_boat_vecenv import BatchedBoatVecEnv
-from colregs.clear_turn_teacher import without_current
+from colregs.clear_turn_teacher import heading_loss, without_current
 from device_util import configure_training_backend
 from rewards import RewardConfig, get_reward_config
 from scenario_seeds import train_seeds_for_mode
@@ -135,10 +134,11 @@ class Anchor(BaseCallback):
             index = torch.randint(len(self.obs), (self.batch,), device=self.obs.device)
             obs = self.obs[index]
             still = without_current(obs)  # the anchor was trained without current
-            error = policy.get_distribution(obs).distribution.mean - anchor._predict(still, deterministic=True)
-            # The heading residual is an angle: +1 and -1 are the same command.
-            heading = 2.0 * (1.0 - torch.cos(math.pi * error[:, 0])) / math.pi**2
-            (self.weight * (4.0 * heading + 0.25 * error[:, 1] ** 2).mean()).backward()
+            prediction = policy.get_distribution(obs).distribution.mean
+            target = anchor._predict(still, deterministic=True)
+            heading = heading_loss(prediction[:, 0], target[:, 0])
+            speed = (prediction[:, 1] - target[:, 1]) ** 2
+            (self.weight * (4.0 * heading + 0.25 * speed).mean()).backward()
             return step(*args, **kwargs)
 
         policy.optimizer.step = anchored_step

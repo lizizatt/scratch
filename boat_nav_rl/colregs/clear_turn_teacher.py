@@ -68,6 +68,16 @@ def without_current(obs: torch.Tensor) -> torch.Tensor:
     return still
 
 
+def heading_loss(predicted: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Squared-error-like loss on heading residuals in half turns, as rollouts execute them.
+
+    +1 and -1 are the same heading, but outputs outside [-1, 1] are clipped, not wrapped.
+    """
+    clipped = predicted.clamp(-1.0, 1.0)
+    angular = 2.0 * (1.0 - torch.cos(math.pi * (clipped - target.clamp(-1.0, 1.0)))) / math.pi**2
+    return angular + (predicted - clipped) ** 2
+
+
 def teacher_actions(obs: torch.Tensor, base: torch.Tensor, cfg: TeacherConfig) -> torch.Tensor:
     """Override the base policy's normalized actions while a give-way contact is engaged."""
     start = P.OBS_OWN_DIM + P.OBS_CURRENT_DIM

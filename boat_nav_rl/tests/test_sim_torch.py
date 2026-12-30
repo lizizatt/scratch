@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import prepare as P
-from colregs.clear_turn_teacher import TeacherConfig, teacher_actions, without_current
+from colregs.clear_turn_teacher import TeacherConfig, heading_loss, teacher_actions, without_current
 from env import BoatNavEnv
 from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
@@ -450,6 +450,18 @@ class TestColregsShaping(unittest.TestCase):
         sim.cur_cos.fill_(1.0)
 
         torch.testing.assert_close(without_current(drifting), sim._pack_obs())
+
+    def test_heading_loss_wraps_at_half_turns_but_penalizes_clipped_outputs(self):
+        predicted = torch.tensor([-1.0, 2.0, -1.5], requires_grad=True)
+        target = torch.tensor([1.0, 0.0, -1.0])
+
+        loss = heading_loss(predicted, target)
+        loss.sum().backward()
+
+        self.assertAlmostEqual(float(loss[0]), 0.0)
+        self.assertGreater(float(loss[1]), 1.0)
+        self.assertGreater(float(predicted.grad[1]), 0.0)
+        self.assertLess(float(predicted.grad[2]), 0.0)
 
     def test_current_fraction_leaves_some_episodes_still(self):
         def still_share(fraction):

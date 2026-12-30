@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 import time
 from dataclasses import asdict, fields, replace
@@ -20,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 import train_config as C
-from colregs.clear_turn_teacher import TeacherConfig, teacher_actions, without_current
+from colregs.clear_turn_teacher import TeacherConfig, heading_loss, teacher_actions, without_current
 from eval_parallel import aggregate_eval_metrics, rollout_episodes_sequential
 from scenario_seeds import train_seeds_for_mode
 from sim_torch import BatchedBoatSim, BatchedBoatSimConfig
@@ -182,10 +181,10 @@ def main() -> None:
         total = 0.0
         for _ in range(updates):
             index = torch.randint(size, (batch,), device="cuda")
-            error = actor(student, buffer_obs[index]) - buffer_act[index]
-            # The heading residual is an angle: +1 and -1 are the same command.
-            heading_error = 2.0 * (1.0 - torch.cos(math.pi * error[:, 0])) / math.pi**2
-            weighted = buffer_weight[index] * (4.0 * heading_error + 0.25 * error[:, 1] ** 2)
+            prediction = actor(student, buffer_obs[index])
+            heading_error = heading_loss(prediction[:, 0], buffer_act[index, 0])
+            speed_error = prediction[:, 1] - buffer_act[index, 1]
+            weighted = buffer_weight[index] * (4.0 * heading_error + 0.25 * speed_error**2)
             loss = weighted.sum() / buffer_weight[index].sum()
             optimizer.zero_grad()
             loss.backward()
