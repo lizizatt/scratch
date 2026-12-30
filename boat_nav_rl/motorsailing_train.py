@@ -20,6 +20,7 @@ from sailing_train import DEFAULT_N_ENVS, EVAL_CURRENT_MPS, SailingVecEnv, make_
 from train_job_state import RUNS_DIR, clear_stale_cancel_flag
 
 CHECKPOINT_NAME = "motorsailing_model"
+METRICS_NAME = "motorsailing_metrics.json"
 
 
 class MotorsailingVecEnv(SailingVecEnv):
@@ -93,7 +94,7 @@ def train(
     device: str = "auto",
     resume: Optional[str] = None,
     init_model: Optional[Path] = None,
-    motor_energy_penalty: float = M.W_ENERGY,
+    motor_energy_penalty: Optional[float] = None,
     learning_rate: Optional[float] = None,
     notes: str = "motorsailing",
     seed: int = 0,
@@ -103,6 +104,16 @@ def train(
         raise ValueError("resume and init_model are mutually exclusive")
     if learning_rate is not None and (not math.isfinite(learning_rate) or learning_rate <= 0.0):
         raise ValueError("learning_rate must be finite and positive")
+    if motor_energy_penalty is None and resume:
+        for name in ("metrics.json", METRICS_NAME):
+            parent_metrics = runs_dir / resume / name
+            if parent_metrics.is_file():
+                training = json.loads(parent_metrics.read_text(encoding="utf-8")).get("training", {})
+                motor_energy_penalty = training.get("motor_energy_penalty")
+                if motor_energy_penalty is not None:
+                    break
+    if motor_energy_penalty is None:
+        motor_energy_penalty = M.W_ENERGY
     device = resolve_device(device)
     configure_training_backend(device)
     run_dir = runs_dir / datetime.now().strftime("%Y%m%d_%H%M%S_motorsailing")
@@ -149,7 +160,7 @@ def train(
         },
         "evaluation": report,
     }
-    (run_dir / "motorsailing_metrics.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    (run_dir / METRICS_NAME).write_text(json.dumps(payload, indent=2), encoding="utf-8")
     for name, row in [("overall", report["policy"]["overall"]), *report["policy"]["per_category"].items()]:
         print(
             f"[motorsailing] {name:<17} success={row['success_rate']:.3f} "

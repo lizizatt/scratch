@@ -258,11 +258,46 @@ class TrainExportTests(unittest.TestCase):
         torch.testing.assert_close(env.sim.energy_wh, torch.zeros(3))
 
     def test_train_dispatch(self) -> None:
-        with patch.object(sys, "argv", ["train.py", "--mode", "motorsailing", "--n-envs", "8"]), patch.multiple(
+        args = ["train.py", "--mode", "motorsailing", "--n-envs", "8"]
+        with patch.object(sys, "argv", args), patch.multiple(
             train.C, MODE=train.C.MODE, N_ENVS=train.C.N_ENVS
         ), patch.object(MT, "train") as run:
             train.main()
         self.assertEqual(run.call_args.kwargs["n_envs"], 8)
+        self.assertIsNone(run.call_args.kwargs["motor_energy_penalty"])
+        with patch.object(sys, "argv", args + ["--motor-energy-penalty", "0.9"]), patch.multiple(
+            train.C, MODE=train.C.MODE, N_ENVS=train.C.N_ENVS
+        ), patch.object(MT, "train") as run:
+            train.main()
+        self.assertEqual(run.call_args.kwargs["motor_energy_penalty"], 0.9)
+
+    def test_resume_inherits_parent_motor_energy_penalty_unless_overridden(self) -> None:
+        source = MT.make_model(MT.MotorsailingVecEnv(2, "cpu"), "cpu")
+        overall = dict(success_rate=0.0, mean_course_vmg_mps=0.0, mean_energy_wh=0.0, mean_motor_fraction=0.0)
+        evaluation = {"policy": {"overall": overall, "per_category": {}}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            MT, "evaluate_report", return_value=evaluation,
+        ), patch.object(MT, "clear_stale_cancel_flag"), patch.object(PPO, "load", wraps=PPO.load) as load:
+            for label, filename, stored, override, expected in (
+                ("generic", "metrics.json", 0.9, None, 0.9),
+                ("native", MT.METRICS_NAME, 0.8, None, 0.8),
+                ("override", "metrics.json", 0.9, 0.0, 0.0),
+                ("missing", None, None, None, M.W_ENERGY),
+                ("legacy", "metrics.json", None, None, M.W_ENERGY),
+            ):
+                with self.subTest(label=label):
+                    runs_dir = Path(tmp) / label
+                    parent = runs_dir / "previous"
+                    parent.mkdir(parents=True)
+                    source.save(parent / MT.CHECKPOINT_NAME)
+                    if filename:
+                        training = {} if stored is None else {"motor_energy_penalty": stored}
+                        (parent / filename).write_text(json.dumps({"training": training}), encoding="utf-8")
+                    kwargs = {} if override is None else {"motor_energy_penalty": override}
+                    run = MT.train(budget_sec=0, n_envs=2, device="cpu", resume=parent.name, runs_dir=runs_dir, **kwargs)
+                    self.assertEqual(load.call_args.kwargs["env"].sim.motor_energy_penalty, expected)
+                    training = json.loads((run / MT.METRICS_NAME).read_text(encoding="utf-8"))["training"]
+                    self.assertEqual(training["motor_energy_penalty"], expected)
 
     def test_warm_start_preserves_initial_weights_and_uses_run_hyperparameters(self) -> None:
         env = MT.MotorsailingVecEnv(2, "cpu", seed=9)

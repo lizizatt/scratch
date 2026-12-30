@@ -105,12 +105,14 @@ def main() -> None:
 
     if C.MODE in ("sailing", "motorsailing"):
         trainer = motorsailing_train if C.MODE == "motorsailing" else sailing_train
+        mode_args = {"motor_energy_penalty": args.motor_energy_penalty} if C.MODE == "motorsailing" else {}
         trainer.train(
             budget_sec=C.TRAIN_BUDGET_SEC,
             n_envs=C.N_ENVS,
             device=C.DEVICE,
             resume=resume_run_id,
             notes=C.NOTES,
+            **mode_args,
         )
         return
 
