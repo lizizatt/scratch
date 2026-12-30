@@ -288,6 +288,27 @@ class EvaluationTests(unittest.TestCase):
         )
 
 
+class TrainingMixTests(unittest.TestCase):
+    def test_each_regime_keeps_its_own_weather(self) -> None:
+        sim = sailing_train.MixedRegimeSailingSim(8, seed=3)
+        sim.reset()
+        regimes = [sailing_train.TRAIN_REGIMES[i] for i in sim.regime.tolist()]
+        for _ in range(20):
+            sim.sail(torch.full((8,), math.pi / 2), torch.ones(8))
+        sim.reset_indices(torch.arange(8))
+        for _ in range(20):
+            sim.sail(torch.full((8,), math.pi / 2), torch.ones(8))
+        for i, regime in enumerate(regimes):
+            with self.subTest(regime=regime, env=i):
+                current = math.hypot(float(sim.current_x[i]), float(sim.current_y[i]))
+                disturbed = regime in ("realistic", "calm_wind")
+                self.assertEqual(current > 0.0, regime in ("steady_current", "realistic"))
+                self.assertEqual(float(sim.tws[i]) == 0.0, regime == "calm_wind")
+                self.assertEqual(float(sim.wave_height[i]) > 0.0, regime == "realistic")
+                self.assertEqual(float(sim.surge_turbulence[i]) != 0.0, regime == "realistic")
+                self.assertEqual(float(sim.gust_speed_fraction[i]) > 0.0, disturbed)
+
+
 class TrainExportTests(unittest.TestCase):
     def test_report_separates_calm_wind_and_realistic_weather(self) -> None:
         with patch.object(S, "evaluate", return_value={"overall": {}}) as evaluate:

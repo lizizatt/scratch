@@ -8,7 +8,9 @@
 | 2 — Vessel generalization (nominal USV) | `20261225_121828` | 206 (69) | 0.8609 | 202/206 (98.06%) | 0% / 0% | 27.25 m | 5.613 m/s | 0.3275 | 0.6209 |
 | 3 — Sailing (see below) | `20261225_125036_sailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | — | — |
 | 3 — Sailing v2 fidelity (see below) | `20261226_195633_sailing` | 155 (15 two-leg) | — | 123/155 (79.35%) | — | — | — | — | — |
-| Motorsailing (see below) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
+| 3 — Sailing v2 regime mixture (see below) | `20261227_152658_sailing` | 155 (15 two-leg) | — | 155/155 (100.00%) | — | — | — | — | — |
+| Motorsailing v1 (historical) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
+| Motorsailing v2 (promoted; steady wind) | `20261228_152651_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 55.60 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
 | 1 — Nominal, 30 kn | `20261226_014342` | 206 (69) | 0.8700 | 201/206 (97.57%) | 0% / 0% | 17.95 m | 8.027 m/s | 0.5304 | 0.5564 |
@@ -189,7 +191,30 @@ run_id=<run_id printed by training>
 
 Training wrote the full per-category results to `runs/20261226_195633_sailing/sailing_metrics.json`; they are also recorded under `sailing` in the [JSON ledger](metrics_ledger.json).
 
+### Stage 3 — Sailing v2 regime mixture
+
+`20261227_152658_sailing` is a fresh Tesla T4 PPO run with 4096 batched CUDA environments, 62,132,224 steps in 1502.7 s (1500 s budget, torch 2.16.0+cu132, training seed 0). It supersedes the v2 fidelity run above and is the committed `models/sailing` checkpoint. Schema, plant and evaluation routes are unchanged. Each quarter of the environments keeps one regime: steady wind, steady wind with current, realistic (gusts, waves, turbulence and current), or calm (0 m/s).
+
+| Controller and condition | Cases | Success | Course VMG (m/s) | VMG efficiency |
+|---|---:|---:|---:|---:|
+| PPO, steady wind | 155 | 155/155 (100.00%) | 2.5850 | 0.8867 |
+| PPO, gusts + waves + turbulence | 155 | 155/155 (100.00%) | 2.4295 | 0.8356 |
+| PPO, calm wind (0 m/s) | 6 | 0/6 (0.00%) | 0.0086 | 0.0000 |
+| PPO, steady wind + 0.4 m/s current | 155 | 155/155 (100.00%) | 2.5651 | 0.8801 |
+| Scripted layline, steady wind | 155 | 155/155 (100.00%) | 2.5574 | 0.8769 |
+| Point at mark, steady wind | 155 | 90/155 (58.06%) | 1.7984 | 0.5228 |
+
+ONNX Runtime 1.32.0 matched deterministic PPO plus sailing setpoint conversion on 9,904 observations sampled every 10 s before termination on the held-out trajectories (3,029 steady, 3,230 realistic, 540 calm wind, 3,105 current). Maximum absolute normalized action difference: `1.43e-06` (heading differences wrap at ±π). All calm-wind speed setpoints were zero.
+
+```sh
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode sailing --device cuda --n-envs 4096 --budget 1500 --notes stage3_sailing_v2_regime_mix
+run_id=<run_id printed by training>
+.venv/bin/python scripts/export_onnx.py "$run_id"
+```
+
 ## Motorsailing
+
+### Historical schema v1 baseline
 
 `20261226_002358_motorsailing` is a fresh PPO run on a Tesla T4: 2,048 batched CUDA environments, 11,929,600 steps in 300.3 s before evaluation (300 s budget, torch 2.10.0+cu126, seed 0). It uses sailing's 19-float wind-frame observation and adds motor throttle to the heading-offset and sail-trim actions. Training penalizes motor energy (`W_ENERGY = 0.45`).
 
@@ -219,11 +244,28 @@ On the same 155 held-out cases as Sailing, including 15 two-leg courses, PPO rea
 
 ONNX Runtime 1.32.0 matched deterministic SB3 PPO setpoints for 4,942 observations sampled every 10 s along live held-out trajectories (2,455 without current, 2,487 with 0.4 m/s current). Maximum absolute difference: `1.01327896e-6`. The v1 graph accepts 19 floats and emits `[heading/π, normalized speed, motor throttle]`.
 
+### Schema v2: 0-wind envelope and sea state
+
+`20261228_152651_motorsailing` is the promoted schema v2 checkpoint: 2,977,792 steps in 300.2 s on a Tesla T4 (512 CUDA environments, torch 2.10.0+cu126, seed 0). On each episode reset the simulator samples steady wind (25%), steady wind with current (25%), wind with current and gusts, shifts, waves and turbulence (35%), or 0-wind calm with current (15%). The 26-float schema includes heel, pitch, their rates and wave features.
+
+| Held-out regime or baseline | Arrived | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Mean throttle | Wh saved vs pure motor | Wh/km saved vs pure motor |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Steady wind | 155/155 | 2.8106 | 55.5973 | 102.5931 | 0.1029 | 83.09% | 86.04% |
+| Steady wind + 0.4 m/s current | 155/155 | 2.7922 | 55.8791 | 103.7138 | 0.1028 | — | — |
+| Realistic sea state | 155/155 | 2.6670 | 57.1784 | 104.1564 | 0.1007 | 83.76% | 86.77% |
+| 0-wind calm | 6/6 | 2.9873 | 205.9267 | 476.1561 | 0.4207 | — | — |
+| Pure motor, steady | 155/155 | 3.7323 | 328.8361 | 735.1238 | 0.6400 | 0.00% | 0.00% |
+| Pure motor, realistic | 155/155 | 3.5000 | 352.1239 | 787.1118 | 0.6400 | 0.00% | 0.00% |
+
+Realistic and calm evaluations enable all weather effects without imposed current; at zero wind the wind-driven disturbances stay at zero. The pure-motor comparisons use the same respective courses and weather. In a fixed-state sweep of the six calm cases, mean initial throttle changed from 54.06% at 0 m/s to 54.04% at 0.01 m/s (maximum per-case change 0.04 percentage points), and fell to 27.09% at 2 m/s.
+
+ONNX Runtime 1.32.0 matched deterministic PyTorch commands to a maximum absolute difference of `6.56e-7` across 8,064 live trajectory observations (2,593 steady, 2,647 with current, 2,743 realistic, 81 calm). The v2 graph accepts 26 floats and emits `[heading/π, normalized speed, motor throttle]`, matching the C++ header's schema and dimensions.
+
 To repeat from `boat_nav_rl/` with CUDA PyTorch, ONNX and ONNX Runtime installed (use the run ID printed by training):
 
 ```sh
-OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 2048 --budget 300 --notes motorsailing-t4
-run_id=20261226_002358_motorsailing  # Replace with the new run ID after retraining.
+OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 512 --budget 300 --notes motorsailing-v2-regime-mixture
+run_id=20261228_152651_motorsailing  # Use the new run ID after retraining.
 .venv/bin/python scripts/export_onnx.py "$run_id"
 OMP_NUM_THREADS=1 .venv/bin/python - "$run_id" <<'PY'
 import json
@@ -252,9 +294,16 @@ session = ort.InferenceSession(str(path), sess_options=options, providers=["CPUE
 assert session.get_inputs()[0].shape == ["batch", M.MOTORSAILING_OBS_DIM]
 assert session.get_outputs()[0].shape == ["batch", M.MOTORSAILING_ACTION_DIM]
 counts, max_diff = {}, np.zeros(M.MOTORSAILING_ACTION_DIM, dtype=np.float64)
-for current in (0.0, EVAL_CURRENT_MPS):
-    cases = S.build_eval_cases(current_mps=current)
-    sim = M.MotorsailingSim(len(cases))
+weather_on = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
+weather_off = dict.fromkeys(weather_on, False)
+steady = S.build_eval_cases()
+for regime, cases, weather in (
+    ("steady", steady, weather_off),
+    ("steady_with_current", S.build_eval_cases(current_mps=EVAL_CURRENT_MPS), weather_off),
+    ("realistic", steady, weather_on),
+    ("calm_wind", S.build_eval_cases(calm_wind=True), weather_on),
+):
+    sim = M.MotorsailingSim(len(cases), **weather)
     obs = sim.reset_to(cases)
     live = torch.ones(len(cases), dtype=torch.bool)
     samples = []
@@ -268,7 +317,7 @@ for current in (0.0, EVAL_CURRENT_MPS):
         live &= ~(out["terminated"] | out["truncated"])
         obs = sim.observe()
     sampled = np.concatenate(samples)
-    counts[str(current)] = len(sampled)
+    counts[regime] = len(sampled)
     for rows in np.array_split(sampled, max(1, math.ceil(len(sampled) / 1024))):
         action, _ = model.predict(rows, deterministic=True)
         heading, speed, _, throttle = M.action_to_setpoints(torch.from_numpy(rows), torch.from_numpy(action))
@@ -286,13 +335,13 @@ print(json.dumps({
     "max_abs_diff_per_action": dict(zip(("heading_over_pi", "speed_action", "motor_throttle"), max_diff.tolist())),
     "onnxruntime_version": ort.__version__,
     "observations_checked": sum(counts.values()),
-    "observations_by_current_mps": counts,
+    "observations_by_regime": counts,
     "sample_interval_sec": 10,
 }, indent=2))
 PY
 ```
 
-Training writes `runs/<run_id>/motorsailing_metrics.json`. The [JSON ledger](metrics_ledger.json) contains the full policy and baseline results under `motorsailing`.
+Training writes `runs/<run_id>/motorsailing_metrics.json`. The [JSON ledger](metrics_ledger.json) contains the full policy and baseline results under the `motorsailing_v2` stage.
 
 
 ## Stage 4 — COLREGs baseline
