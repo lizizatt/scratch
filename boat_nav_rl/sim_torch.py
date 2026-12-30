@@ -150,6 +150,9 @@ class BatchedBoatSimConfig:
     train_max_contacts: int = TRAIN_K_MAX
     slow_hull_fraction: float = 0.0
     nominal_hull_fraction: float = 0.0
+    vessel_hull_fractions: Optional[dict[str, float]] = None
+    slow_jitter_fraction: float = 0.0
+    stall_penalty: float = 0.0
     colregs_heading_commit_weight: float = 0.0
     colregs_turn_reversal_weight: float = 0.0
     colregs_head_on_starboard_weight: float = 0.0
@@ -170,8 +173,25 @@ class BatchedBoatSim:
             raise ValueError("slow_hull_fraction must be in [0, 1)")
         if not 0.0 <= cfg.nominal_hull_fraction < 1.0 - cfg.slow_hull_fraction:
             raise ValueError("nominal_hull_fraction must be nonnegative and leave continuous coverage")
-        if (cfg.slow_hull_fraction or cfg.nominal_hull_fraction) and not cfg.dynamics_jitter:
+        hull_fractions = cfg.vessel_hull_fractions or {}
+        if hull_fractions and (cfg.slow_hull_fraction or cfg.nominal_hull_fraction):
+            raise ValueError("explicit vessel fractions cannot be combined with legacy hull fractions")
+        if set(hull_fractions) - P.VESSEL_CLASS_PLANTS.keys():
+            raise ValueError("unknown vessel class in vessel_hull_fractions")
+        if any(not 0.0 <= fraction < 1.0 for fraction in hull_fractions.values()) or sum(hull_fractions.values()) >= 1.0:
+            raise ValueError("vessel fractions must be nonnegative and leave continuous coverage")
+        self._hull_fractions = hull_fractions or {
+            "freighter": cfg.slow_hull_fraction / 2,
+            "cargo_ship": cfg.slow_hull_fraction / 2,
+            "nominal_usv": cfg.nominal_hull_fraction,
+        }
+        self._hull_fractions = {name: share for name, share in self._hull_fractions.items() if share}
+        if not 0.0 <= cfg.slow_jitter_fraction <= 1.0:
+            raise ValueError("slow_jitter_fraction must be in [0, 1]")
+        if (self._hull_fractions or cfg.slow_jitter_fraction) and not cfg.dynamics_jitter:
             raise ValueError("hull mixture requires dynamics_jitter")
+        if not math.isfinite(cfg.stall_penalty) or cfg.stall_penalty < 0.0:
+            raise ValueError("stall_penalty must be finite and nonnegative")
         self.cfg = cfg
         self.device = _device_or_cpu(device)
         self.mode = cfg.mode if cfg.mode != "all" else "avoid"
@@ -524,23 +544,25 @@ class BatchedBoatSim:
         m = idx.numel()
         if self.cfg.dynamics_jitter:
             scale = self._rand((m,), 0.0, 1.0)
+            if self.cfg.slow_jitter_fraction:
+                slow = self._rand((m,), 0.0, 1.0) < self.cfg.slow_jitter_fraction
+                scale = torch.where(slow, 0.70 + 0.30 * scale, scale)
             width = P.PLANT_LOG_JITTER_HALF_WIDTH
-            slow_share = self.cfg.slow_hull_fraction
-            mix = slow_share + self.cfg.nominal_hull_fraction
-            if mix:
+            hull_masks = []
+            if self._hull_fractions:
                 draw = self._rand((m,), 0.0, 1.0)
-                freighter = draw < slow_share / 2
-                cargo_ship = (draw >= slow_share / 2) & (draw < slow_share)
-                nominal = (draw >= slow_share) & (draw < mix)
+                lower = 0.0
+                for name, fraction in self._hull_fractions.items():
+                    upper = lower + fraction
+                    hull_masks.append(((draw >= lower) & (draw < upper), P.VESSEL_CLASS_PLANTS[name]))
+                    lower = upper
 
             def sample(key: str) -> torch.Tensor:
                 value = P.plant_param_from_scale(
                     key, scale, self._rand((m,), -width, width), exp=torch.exp, clamp=torch.clamp,
                 )
-                if mix:
-                    value = torch.where(freighter, P.PLANT_FREIGHTER[key], value)
-                    value = torch.where(cargo_ship, P.PLANT_CARGO_SHIP[key], value)
-                    value = torch.where(nominal, P.PLANT_NOMINAL[key], value)
+                for mask, plant in hull_masks:
+                    value = torch.where(mask, plant[key], value)
                 return value
 
             self.tau_h[idx] = sample("tau_heading_s")
@@ -1111,6 +1133,16 @@ class BatchedBoatSim:
             torch.zeros(n, device=self.device),
         )
         reward = reward + approach_r
+
+        if self.cfg.stall_penalty:
+            stalled = (
+                ~in_goal
+                & (curr_goal_range < cfg.approach_slow_range_m)
+                & (self.speed <= cfg.hold_stationary_speed_mps)
+                & (self.cmd_speed <= cfg.hold_stationary_speed_mps)
+                & (self.max_yaw <= math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"]))
+            )
+            reward = reward - self.cfg.stall_penalty * stalled
 
         smooth = -cfg.w_smooth * torch.linalg.vector_norm(actions - self.prev_action, dim=1)
         reward = reward + smooth - cpa_penalty + colregs_turn

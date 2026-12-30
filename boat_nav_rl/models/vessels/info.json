@@ -1,11 +1,11 @@
 {
   "name": "vessels",
-  "run_id": "slow_vessels_20261226_153833",
-  "total_timesteps": 3276800,
+  "run_id": "slow_vessels_20261229_154328/step-819200",
+  "total_timesteps": 819200,
   "results": [
     [
       "Reached goal (cargo_ship)",
-      "72.3%"
+      "85.0%"
     ],
     [
       "Reached goal (freighter)",
