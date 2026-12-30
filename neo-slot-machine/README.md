@@ -5,6 +5,7 @@ Bring-up firmware for:
 - **Waveshare ESP32-S3-Touch-LCD-7** (800x480 RGB LCD, GT911 touch, CH422G IO expander, 16MB flash / 8MB PSRAM) — confirmed working on hardware.
 - **XD2PA22 joystick** — read via an **ADS1115** I2C ADC (board has only one free analog pin). Confirmed working so far via the virtual joystick tool (`tools/virtual_joystick.py`); a physical joystick hasn't been wired in yet.
 - **EC16920301 RFID kit** — PN532 NFC/RFID V3 in **I2C** mode, confirmed working: reads MIFARE Classic/Ultralight UIDs and dumps full tag contents.
+- **Adafruit RP2040 Prop-Maker Feather** (lights + speaker sidecar, see "Lights + speaker" below) — bring-up firmware written, not yet wired up on hardware.
 
 Shows "Hello World", a live joystick position/raw values/button, a tap counter + uptime clock, and the last scanned tag's UID. Full tag dumps (sector/page contents, decoded access bits, NDEF) go only to Serial/logs — the LCD stays on the joystick view the whole time (see "Tag dump" below). Also logs to Serial (115200) and, via `tools/virtual_joystick.py`, to `logs/` on the PC. The earlier 1.28" round-LCD version is in git history.
 
@@ -36,10 +37,32 @@ PH2.0 headers are 1.0/2.0 mm style connectors: use PH2.0-to-2.54mm Dupont leads 
 | PN532 SDA | UART header GPIO43 | SDA |
 | PN532 SCL | UART header GPIO44 | SCL |
 | PN532 VCC / GND | 3.3V / GND | VCC / GND |
+| Propmaker SDA / SCL | I2C header GPIO8 / GPIO9 (teed onto the same wires as the ADS1115) | SDA / SCL |
+| Propmaker GND | GND | GND |
 
 PN532 DIP switches for I2C: **SEL0 = ON, SEL1 = OFF** (check silkscreen). I2C level translator on the board's I2C header: set to 3.3V.
 
 3.3V source: the I2C header supplies power at the level its translator is set to; if it can't supply enough for the PN532 (~150 mA peak), use an external 3.3V regulator with a common GND (see earlier notes: AMS1117-3.3 or a breadboard supply).
+
+## Lights + speaker (Propmaker RP2040 Feather)
+
+The main board has zero free GPIOs, so lights and speaker are driven by a separate **Adafruit RP2040 Prop-Maker Feather** (PID 5768, built-in NeoPixel driver + MAX98357 I2S amp + STEMMA QT I2C), teed onto the main board's I2C header as a slave at `PROPMAKER_I2C_ADDR` (0x55) -- see `propmaker_cues.h`. The main board forwards each `SlotSfx` cue (login, reel tick/stop, wins, errors, ...) as a single I2C byte in `loop()`; `scenePropmakerOk` on the Hello World screen reflects whether the last write was ACKed.
+
+| Signal | Propmaker Feather pin | Part pin |
+|---|---|---|
+| I2C SDA / SCL | SDA / SCL (STEMMA QT or header pins) | tee onto main board's I2C header |
+| NeoPixel data | Neo (external NeoPixel terminal block, GPIO21) | HD-5V-WS2812B-100L-B-IP30 data in |
+| NeoPixel 5V / GND | 5V / G (terminal block) | strip VCC / GND |
+| Speaker + / - | I2S amp terminal block | 4Ω 5W speaker (amp drives up to 3W) |
+
+This is its own PlatformIO project (`propmaker_feather/`, different MCU) since the Feather is a separate board from the ESP32-S3:
+
+```
+pio run -d propmaker_feather -t upload
+pio device monitor -d propmaker_feather
+```
+
+Bring-up firmware (`propmaker_feather/src/main.cpp`) is written and plays a light flash + speaker tone per cue, but hasn't been wired up and tested on real hardware yet.
 
 ## Build & flash
 

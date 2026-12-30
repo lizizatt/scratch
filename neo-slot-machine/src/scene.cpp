@@ -21,7 +21,7 @@ static const int LCD_W = 800, LCD_H = 480;
 
 const int SCENE_CX = 400, SCENE_CY = 290, SCENE_R = 130;
 
-bool sceneAdsOk = false, sceneNfcOk = false;
+bool sceneAdsOk = false, sceneNfcOk = false, scenePropmakerOk = false;
 uint32_t sceneTapCount = 0;
 bool sceneWipeArmed = false;
 
@@ -92,6 +92,9 @@ void sceneDrawStatic(IGfx *gfx, uint32_t nowMs) {
   gfx->setTextColor(sceneAdsOk ? C_GREEN : C_RED);
   gfx->setCursor(40, 140);
   gfx->print(sceneAdsOk ? "ADS1115 OK" : "ADS1115 NOT FOUND");
+  gfx->setTextColor(scenePropmakerOk ? C_GREEN : C_RED);
+  gfx->setCursor(40, 170);
+  gfx->print(scenePropmakerOk ? "PROPMAKER OK" : "PROPMAKER NOT FOUND");
   sceneDrawRing(gfx);
   sceneDrawStatusLine(gfx, nowMs);
   sceneDrawClock(gfx, nowMs);

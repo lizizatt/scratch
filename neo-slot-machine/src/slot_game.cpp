@@ -182,7 +182,10 @@ static constexpr float PH_C = 1.0f;      // Coulomb friction
 static constexpr int PH_MAX_STEPS = 2400;
 static constexpr float PH_MOTOR_TAU = 0.25f;
 
+static uint32_t gPhysStepCount = 0;
+
 static inline void physStep(float &x, float &v, float b) {
+  gPhysStepCount++;
   float a = -PH_A * sinf(6.2831853f * x) - b * v - PH_LOWB * v / (1.0f + v * v * 0.25f)
             - PH_C * v / (fabsf(v) + 0.05f);
   v += a * PH_DT;
@@ -208,6 +211,9 @@ void SlotGame::pushSfx(SlotSfx s) {
   sfxQueue_[sfxTail_] = s;
   sfxTail_ = next;
 }
+
+uint32_t SlotGame::debugPhysStepCount() { return gPhysStepCount; }
+void SlotGame::debugResetPhysStepCount() { gPhysStepCount = 0; }
 
 SlotSfx SlotGame::popSfx() {
   if (sfxHead_ == sfxTail_) return SFX_NONE;
@@ -297,6 +303,7 @@ void SlotGame::performDecorativeSpin(uint32_t nowMs) {
     reelSpinning_[i] = true;
     reelHasTarget_[i] = false;
     reelStoppedEvt_[i] = false;
+    brake_[i] = BrakeSolve();
     reelVel_[i] = 0.0f;
     reelVTarget_[i] = 14.0f + rand01() * 2.0f;
     reelPlanN_[i] = -1;
@@ -320,6 +327,7 @@ void SlotGame::performSingleReelSpin(uint32_t nowMs) {
   // One full turn: the display is unchanged, so no strip write; the planner hits start+16 exactly.
   reelSpinning_[rIdx] = true;
   reelStoppedEvt_[rIdx] = false;
+  brake_[rIdx] = BrakeSolve();
   reelVel_[rIdx] = 0.0f;
   reelVTarget_[rIdx] = 13.0f;
   reelPlanN_[rIdx] = (int32_t)lroundf(rs_.position[rIdx]) + SLOT_STRIP_LEN;
@@ -335,6 +343,7 @@ void SlotGame::cancelDecorativeSpin() {
     if (reelSpinning_[i]) {
       reelSpinning_[i] = false;
       reelStoppedEvt_[i] = true;
+      brake_[i] = BrakeSolve();
       reelWriteStrip_[i] = false;
       beginCoast(i, 4.0f, -1);
     }
@@ -385,6 +394,7 @@ void SlotGame::performScoredSpin(SlotIcon *forcedIcon, uint32_t nowMs) {
     reelSpinning_[i] = true;
     reelHasTarget_[i] = false;
     reelStoppedEvt_[i] = false;
+    brake_[i] = BrakeSolve();
     reelVel_[i] = 0.0f;
     reelVTarget_[i] = 14.0f + rand01() * 2.0f;
     reelPlanN_[i] = -1;
@@ -696,24 +706,59 @@ void SlotGame::beginCoast(int reel, float b, int32_t plannedN) {
   reelHasTarget_[reel] = true;
 }
 
-// Choose the drag so the (deterministic) coast ends on a known slot. The integrator is the same one the
-// live reel runs, so the outcome is fixed now but only becomes visible as the reel crawls into its detent.
-void SlotGame::planBrake(int reel, int exactTargetN) {
-  float x = rs_.position[reel], v = reelVel_[reel];
-  int32_t target = exactTargetN >= 0 ? exactTargetN : (int32_t)lroundf(x) + 7 + rand() % 3;
+// Finding the exact brake drag for a target slot is an 11-iteration bisection search
+// run twice (once each for the target slot and the one after it, so the final blend
+// always lands exactly on target -- same math as the old synchronous planBrake()),
+// each iteration up to 2400 physics sub-steps. Spread across frames via stepBrakeSolve()
+// instead of run all at once, which used to cost up to ~500us per physStep -- compounding
+// into a 50-400ms single-frame stall, worst right as a reel hits its stop (see
+// FRAME_HITCH profiling notes) -- so the reel is left spinning normally while this runs.
+static constexpr int BRAKE_STEPS_PER_FRAME = 2;
 
-  auto edge = [&](int32_t n) {
-    float lo = 0.05f, hi = 8.0f;
-    for (int i = 0; i < 11; i++) {
-      float mid = 0.5f * (lo + hi);
-      if (physCoastN(x, v, mid) >= n) lo = mid; else hi = mid;
+void SlotGame::startBrakeSolve(int reel, int exactTargetN) {
+  BrakeSolve &s = brake_[reel];
+  s = BrakeSolve();
+  s.x0 = rs_.position[reel];
+  s.v0 = reelVel_[reel];
+  s.target0 = exactTargetN >= 0 ? exactTargetN : (int32_t)lroundf(s.x0) + 7 + rand() % 3;
+  s.started = true;
+  s.active = true;
+}
+
+void SlotGame::stepBrakeSolve(int reel, int budget) {
+  BrakeSolve &s = brake_[reel];
+  for (int k = 0; k < budget && s.active; k++) {
+    int32_t n = (s.phase == 0) ? s.target0 : (s.target0 + 1);
+    float mid = 0.5f * (s.lo + s.hi);
+    float xx = s.x0, vv = s.v0; // physCoastN mutates by reference; solve against the frozen snapshot
+    if (physCoastN(xx, vv, mid) >= n) s.lo = mid; else s.hi = mid;
+    s.iter++;
+    if (s.iter >= 11) {
+      if (s.phase == 0) {
+        s.b1 = s.lo;
+        s.phase = 1;
+        s.iter = 0;
+        s.lo = 0.05f;
+        s.hi = 8.0f;
+      } else {
+        s.b2 = s.lo;
+        s.active = false;
+      }
     }
-    return lo;
-  };
-  float b1 = edge(target);
-  float b2 = edge(target + 1);
-  float b = 0.5f * (b1 + b2);
-  if (physCoastN(x, v, b) != target) b = b1;
+  }
+}
+
+void SlotGame::finishBrakeSolve(int reel) {
+  BrakeSolve &s = brake_[reel];
+  float xx = s.x0, vv = s.v0;
+  float b = 0.5f * (s.b1 + s.b2);
+  if (physCoastN(xx, vv, b) != s.target0) b = s.b1;
+
+  // The reel kept spinning for real while the solve ran in the background; the detent
+  // force is periodic in x (sin(2*pi*x)), so the same b lands however many whole slots
+  // further along the reel has actually traveled since the snapshot was taken.
+  int32_t delta = (int32_t)lroundf(rs_.position[reel] - s.x0);
+  int32_t target = s.target0 + delta;
 
   if (reelWriteStrip_[reel]) {
     int slot = (((int32_t)target % SLOT_STRIP_LEN) + SLOT_STRIP_LEN) % SLOT_STRIP_LEN;
@@ -736,10 +781,18 @@ void SlotGame::tick(uint32_t nowMs, uint32_t dtMs) {  float rawDt = dtMs / 1000.
 
   // Reel physics (motor spin-up -> brake -> detent coast -> rest) + living tics
   for (int i = 0; i < SLOT_REELS; i++) {
-    if (reelSpinning_[i] && !reelStoppedEvt_[i] && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
-      reelStoppedEvt_[i] = true;
-      reelSpinning_[i] = false;
-      planBrake(i, reelPlanN_[i]);
+    if (reelSpinning_[i] && !reelStoppedEvt_[i]) {
+      if (!brake_[i].started && (int32_t)(nowMs - stopAtMs_[i]) >= 0) {
+        startBrakeSolve(i, reelPlanN_[i]);
+      }
+      if (brake_[i].active) {
+        stepBrakeSolve(i, BRAKE_STEPS_PER_FRAME);
+      }
+      if (brake_[i].started && !brake_[i].active) {
+        reelStoppedEvt_[i] = true;
+        reelSpinning_[i] = false;
+        finishBrakeSolve(i);
+      }
     }
 
     if (reelSpinning_[i]) {

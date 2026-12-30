@@ -54,6 +54,11 @@ public:
   void init(uint32_t nowMs);
   void tick(uint32_t nowMs, uint32_t dtMs);
 
+  // Diagnostic: total physStep() calls since the last reset, for correlating
+  // a slow tick() with the detent-coast binary search in planBrake().
+  static uint32_t debugPhysStepCount();
+  static void debugResetPhysStepCount();
+
   // Inputs from hardware / virtual joystick / PN532
   void onJoystick(JoyDir dir, bool btnPressedEdge, uint32_t nowMs);
   void onBandTapped(const BandInfo &band, ITag *tagForWrite, uint32_t nowMs);
@@ -101,7 +106,25 @@ private:
   uint32_t lastRestMs_ = 0;
 
   void beginCoast(int reel, float b, int32_t plannedN);
-  void planBrake(int reel, int exactTargetN);
+
+  // Finding the exact brake drag that lands a reel on its target slot is a 22-step
+  // bisection search (11 iterations x 2 edges), each iteration up to 2400 physics
+  // sub-steps -- too much to do synchronously in one frame without a visible hitch.
+  // Instead it's spread across several frames (BRAKE_STEPS_PER_FRAME iterations each),
+  // with the reel left spinning normally in the meantime; see startBrakeSolve().
+  struct BrakeSolve {
+    bool started = false, active = false;
+    float x0 = 0, v0 = 0;
+    int32_t target0 = 0;
+    int phase = 0; // 0 = solving edge(target0), 1 = solving edge(target0+1)
+    int iter = 0;  // iterations completed within the current phase
+    float lo = 0.05f, hi = 8.0f;
+    float b1 = 0, b2 = 0;
+  };
+  BrakeSolve brake_[SLOT_REELS];
+  void startBrakeSolve(int reel, int exactTargetN);
+  void stepBrakeSolve(int reel, int budget);
+  void finishBrakeSolve(int reel);
 
   // Living micro-tics
   float ticVel_[SLOT_REELS] = {0, 0, 0};

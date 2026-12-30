@@ -10,8 +10,8 @@
 
 extern const int SCENE_CX, SCENE_CY, SCENE_R;
 
-// PN532/ADS1115 init status, shown on the static Hello World screen.
-extern bool sceneAdsOk, sceneNfcOk;
+// PN532/ADS1115/Propmaker-feather init status, shown on the static Hello World screen.
+extern bool sceneAdsOk, sceneNfcOk, scenePropmakerOk;
 
 // Tap counter + wipe queue, surfaced on the status line.
 extern uint32_t sceneTapCount;

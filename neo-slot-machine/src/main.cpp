@@ -123,6 +123,16 @@ static void ch422gWrite(uint8_t addr, uint8_t val) {
   Wire.endTransmission();
 }
 
+// Forwards one SlotSfx cue byte to the Propmaker feather (lights + speaker),
+// which is teed onto the same I2C wires as a slave at PROPMAKER_I2C_ADDR.
+// Non-blocking beyond the single-byte I2C write; scenePropmakerOk reflects
+// whether the last write was ACKed, shown on the Hello World screen.
+static void sendPropmakerCue(SlotSfx sfx) {
+  Wire.beginTransmission(PROPMAKER_I2C_ADDR);
+  Wire.write((uint8_t)sfx);
+  scenePropmakerOk = Wire.endTransmission() == 0;
+}
+
 // setError() sets state + redraws the status line (shared with the native
 // simulator via scene.cpp) and also logs the error over Serial.
 static void setError(const String &msg) {
@@ -340,6 +350,9 @@ void setup() {
   Serial.println("UART0 mode: PN532 on GPIO43/44 disabled; use serial TAP [name] [corp]");
 #endif
   Serial.printf("ADS1115 %s\n", sceneAdsOk ? "ok" : "not found");
+
+  sendPropmakerCue(SFX_NONE); // boot ping, just to learn whether it's present
+  Serial.printf("Propmaker feather %s\n", scenePropmakerOk ? "ok" : "not found");
 
   gFrameBuf = (uint16_t *)ps_malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
   if (!gFrameBuf) gFrameBuf = (uint16_t *)malloc(SLOT_W * SLOT_H * sizeof(uint16_t));
@@ -603,6 +616,7 @@ void loop() {
   static bool joyNeutral = true;
   static bool prevBtn = false;
 
+  uint32_t frameStartUs = micros();
   uint32_t now = millis();
   uint32_t dt = now - lastFrameMs;
   lastFrameMs = now;
@@ -626,6 +640,7 @@ void loop() {
     gSlotGame.onJoystick(dir, btnEdge, now);
   }
 
+  uint32_t preHealthUs = micros();
   // Periodic PN532 liveness check
 #if ARDUINO_USB_CDC_ON_BOOT
   if (now - lastHealth > 3000) {
@@ -639,7 +654,9 @@ void loop() {
 #else
   (void)lastHealth;
 #endif
+  uint32_t healthUs = micros() - preHealthUs;
 
+  uint32_t prePollUs = micros();
   // Poll PN532 for NeoBand tap (~6.5 Hz, 30ms timeout so InListPassiveTarget completes reliably)
   if (sceneNfcOk && now - lastNfcPoll >= 150) {
     lastNfcPoll = now;
@@ -666,15 +683,48 @@ void loop() {
       lastUid = "-";
     }
   }
+  uint32_t pollUs = micros() - prePollUs;
 
+  uint32_t preTickUs = micros();
+  SlotGame::debugResetPhysStepCount();
   gSlotGame.tick(now, dt);
+  uint32_t tickUs = micros() - preTickUs;
+  uint32_t physSteps = SlotGame::debugPhysStepCount();
+
+  uint32_t preSfxUs = micros();
+  SlotSfx sfx;
+  while ((sfx = gSlotGame.popSfx()) != SFX_NONE) {
+    sendPropmakerCue(sfx);
+  }
+  uint32_t sfxUs = micros() - preSfxUs;
+
+  uint32_t preRenderUs = micros();
   renderAndPresent(now);
+  uint32_t renderUs = micros() - preRenderUs;
+
+  uint32_t frameUs = micros() - frameStartUs;
+  static char hitchBuf[2048];
+  static size_t hitchLen = 0;
+  if (frameUs > 120000 && hitchLen < sizeof(hitchBuf) - 160) {
+    // Deferred: printing here (and any USB/TinyUSB housekeeping it triggers) would itself
+    // perturb the very timing we're trying to measure, so just buffer it and flush later.
+    hitchLen += snprintf(hitchBuf + hitchLen, sizeof(hitchBuf) - hitchLen,
+                  "FRAME_HITCH total=%luus health=%luus poll=%luus tick=%luus(steps=%lu) sfx=%luus render=%luus\n",
+                  (unsigned long)frameUs, (unsigned long)healthUs, (unsigned long)pollUs,
+                  (unsigned long)tickUs, (unsigned long)physSteps, (unsigned long)sfxUs, (unsigned long)renderUs);
+  }
+
   static uint32_t fpsFrames = 0;
   static uint32_t fpsLastMs = 0;
   if (fpsLastMs == 0) fpsLastMs = now;
   fpsFrames++;
   if (now - fpsLastMs >= 3000) {
     Serial.printf("fps=%.1f nfc=%d ads=%d\n", (fpsFrames * 1000.0f) / (now - fpsLastMs), (int)sceneNfcOk, (int)sceneAdsOk);
+    if (hitchLen) {
+      Serial.print(hitchBuf);
+      hitchLen = 0;
+      hitchBuf[0] = 0;
+    }
     fpsFrames = 0;
     fpsLastMs = now;
   }

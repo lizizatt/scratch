@@ -1,10 +1,16 @@
 #pragma once
 
+#include "../propmaker_cues.h"
+
 // Waveshare ESP32-S3-Touch-LCD-7 (800x480 RGB panel, GT911 touch, CH422G IO expander)
 // Nearly every GPIO is consumed by the RGB panel, so the build uses the board's headers:
 //   I2C header    -> GPIO8/9 (shared with CH422G @0x20-0x27/0x30-0x3F and GT911 @0x5D)
 //   Sensor AD hdr -> GPIO6
 //   UART header   -> GPIO43/44
+//
+// The Propmaker RP2040 feather (lights + speaker) is a third device teed
+// onto the same I2C header wires as a slave at PROPMAKER_I2C_ADDR -- see
+// propmaker_cues.h and propmaker_feather/.
 
 #define LCD_W 800
 #define LCD_H 480
