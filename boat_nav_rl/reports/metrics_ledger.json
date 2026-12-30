@@ -56,7 +56,7 @@
         "verified": true,
         "obs_dim": 89,
         "action_dim": 2,
-        "max_abs_diff_vs_ppo": 5.960464477539062e-7,
+        "max_abs_diff_vs_ppo": 5.960464477539062e-07,
         "onnxruntime_version": "1.32.0",
         "observations_checked": 206,
         "observations_with_distinct_targets": 69
@@ -269,7 +269,7 @@
         "max_abs_diff_vs_ppo_by_class": {
           "cargo_ship": 4.76837158203125e-07,
           "freighter": 5.364418029785156e-07,
-          "nominal_usv": 5.960464477539062e-7,
+          "nominal_usv": 5.960464477539062e-07,
           "patrol_craft": 4.76837158203125e-07,
           "jetski": 6.556510925292969e-07
         }
@@ -4992,7 +4992,7 @@
         "obs_dim": 26,
         "action_dim": 2,
         "max_abs_diff_vs_ppo": 1.430511474609375e-06,
-        "max_abs_heading_diff_normalized": 5.960464477539062e-7,
+        "max_abs_heading_diff_normalized": 5.960464477539062e-07,
         "max_abs_speed_diff_normalized": 1.430511474609375e-06,
         "onnxruntime_version": "1.32.0",
         "observations_checked": 9904,
