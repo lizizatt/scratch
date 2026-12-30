@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import prepare as P
+from colregs.clear_turn_teacher import TeacherConfig, teacher_actions
 from env import BoatNavEnv
 from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
@@ -283,6 +284,97 @@ class TestColregsShaping(unittest.TestCase):
         sim.c_y[:, 0] = -200.0
         self.assertEqual(float(sim._contact_metrics()[-1][0]), 0.0)
         self.assertFalse(bool(sim._give_way_contacts.any()))
+
+    def test_encounter_window_holds_until_closest_approach_and_does_not_relatch(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=1, colregs_encounter_window=True), device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.speed.fill_(4.0)
+        sim.c_active.zero_()
+        sim.c_active[:, 0] = True
+        sim.c_x[:, 0] = 0.0
+        sim.c_y[:, 0] = 300.0
+        sim.c_sog[:, 0] = 4.0
+        sim.c_cog[:, 0] = math.pi
+        sim.c_radius[:, 0] = P.OWN_RADIUS_M
+        sim._contact_metrics()
+        self.assertTrue(bool(sim._give_way_contacts[0, 0]))
+
+        sim.c_x[:, 0] = 200.0
+        sim.c_y[:, 0] = 150.0
+        sim._contact_metrics()
+        self.assertTrue(bool(sim._give_way_contacts[0, 0]))
+        sim.c_y[:, 0] = -300.0
+        sim._contact_metrics()
+        self.assertFalse(bool(sim._give_way_contacts.any()))
+
+        sim.c_x[:, 0] = 0.0
+        sim.c_y[:, 0] = 300.0
+        sim._contact_metrics()
+        self.assertFalse(bool(sim._give_way_contacts.any()))
+        sim._finalize_reset(torch.tensor([0]))
+        self.assertFalse(bool(sim._encounter_done.any()))
+
+    def test_clear_outcome_is_scored_when_the_encounter_ends(self):
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=2, colregs_clear_outcome_weight=10.0), device="cpu",
+        )
+        sim.reset(seed=0)
+        give_way = torch.zeros_like(sim.c_active)
+        give_way[:, 0] = True
+        severity = torch.ones(2)
+        sim.heading.zero_()
+        sim.yaw_rate.zero_()
+        sim._clear_turn_reward(give_way, severity, sim.heading)
+        previous = sim.heading.clone()
+        sim.heading = torch.deg2rad(torch.tensor([15.0, 2.0]))
+        sim._clear_turn_reward(give_way, severity, previous)
+
+        inactive = torch.zeros_like(give_way)
+        ended = sim._clear_turn_reward(inactive, severity, sim.heading)
+        torch.testing.assert_close(ended, torch.tensor([10.0, -10.0]))
+        self.assertFalse(bool(sim._clear_turn_reward(inactive, severity, sim.heading).any()))
+
+    def test_teacher_overrides_only_give_way_and_overtaking_contacts(self):
+        cases = (
+            (0.0, 400.0, 180.0, 8.0, True),    # head-on
+            (0.0, 200.0, 0.0, 2.0, True),      # overtaking
+            (0.0, 400.0, 180.0, 8.0, False),   # masked contact
+            (0.0, 2000.0, 180.0, 8.0, True),   # beyond the avoidance range
+        )
+        sim = BatchedBoatSim(
+            BatchedBoatSimConfig(mode="avoid", n_envs=len(cases), current_enabled=False), device="cpu",
+        )
+        sim.reset(seed=0)
+        sim.x.zero_()
+        sim.y.zero_()
+        sim.heading.zero_()
+        sim.goal_x.zero_()
+        sim.goal_y.fill_(3000.0)
+        sim.speed.fill_(8.0)
+        sim.c_active.zero_()
+        for i, (x, y, cog, sog, active) in enumerate(cases):
+            sim.c_x[i, 0] = x
+            sim.c_y[i, 0] = y
+            sim.c_cog[i, 0] = math.radians(cog)
+            sim.c_sog[i, 0] = sog
+            sim.c_radius[i, 0] = P.OWN_RADIUS_M
+            sim.c_active[i, 0] = active
+        cfg = TeacherConfig()
+        base = torch.full((len(cases), 2), 0.5)
+
+        actions = teacher_actions(sim._pack_obs(), base, cfg)
+
+        self.assertAlmostEqual(float(actions[0, 0]), cfg.crossing_offset_deg / 180.0)
+        self.assertAlmostEqual(float(actions[0, 1]), 0.5)
+        self.assertAlmostEqual(float(actions[1, 0]), cfg.overtaking_offset_deg / 180.0)
+        speed = P.V_MIN_MPS + (float(actions[1, 1]) + 1.0) / 2.0 * (P.V_MAX_MPS - P.V_MIN_MPS)
+        self.assertAlmostEqual(speed, cfg.overtaking_speed_mps, places=5)
+        torch.testing.assert_close(actions[2:], base[2:])
 
     def test_overtaking_off_starboard_bow_does_not_shape_turns(self):
         sim = BatchedBoatSim(

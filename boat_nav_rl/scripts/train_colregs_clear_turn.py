@@ -45,6 +45,8 @@ class StagePreset:
     ent_coef: float = 0.0
     colregs_overtaking_commit: bool = True
     colregs_cross_track_relief: bool = True
+    colregs_encounter_window: bool = False
+    colregs_clear_outcome_weight: float = 0.0
 
 
 STAGES = {
@@ -85,6 +87,32 @@ STAGES = {
         colregs_cross_track_relief=False,
     ),
 }
+
+# Short PPO polish of a distilled actor (`distill_colregs_clear_turn.py`): near-deterministic
+# exploration, evaluator-matched encounter windows, and a terminal clear-turn outcome term.
+STAGES["polish"] = replace(
+    STAGES["refine"],
+    name="polish",
+    updates=160,
+    sections=8,
+    init_log_std=-3.5,
+    lr_start=2e-5,
+    lr_end=2e-6,
+    colregs_cross_track_relief=True,
+    colregs_encounter_window=True,
+    colregs_meander_scale=1.0,
+    colregs_heading_commit_weight=0.0,
+    colregs_clear_outcome_weight=10.0,
+)
+STAGES["polish_safety"] = replace(
+    STAGES["polish"],
+    name="polish_safety",
+    updates=120,
+    sections=12,
+    lr_start=1.5e-5,
+    w_cpa=80.0,
+    w_collision=600.0,
+)
 
 
 class Milestones(BaseCallback):
@@ -170,6 +198,8 @@ def main() -> None:
         colregs_give_way_range_mult=preset.colregs_give_way_range_mult,
         colregs_overtaking_commit=preset.colregs_overtaking_commit,
         colregs_cross_track_relief=preset.colregs_cross_track_relief,
+        colregs_encounter_window=preset.colregs_encounter_window,
+        colregs_clear_outcome_weight=preset.colregs_clear_outcome_weight,
     )
     env = BatchedBoatVecEnv(cfg, device="cuda", seed=args.seed)
     try:
@@ -216,6 +246,8 @@ def main() -> None:
                     "give_way_range_mult": preset.colregs_give_way_range_mult,
                     "overtaking_commit": preset.colregs_overtaking_commit,
                     "cross_track_relief": preset.colregs_cross_track_relief,
+                    "encounter_window": preset.colregs_encounter_window,
+                    "clear_outcome_weight": preset.colregs_clear_outcome_weight,
                 },
             },
             steps,
