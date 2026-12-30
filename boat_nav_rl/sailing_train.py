@@ -81,10 +81,11 @@ class MixedRegimeSailingSim(S.SailingSim):
 
 class SailingVecEnv(VecEnv):
     SIM_CLASS = MixedRegimeSailingSim
+    SIM_KWARGS: Dict[str, Any] = {}
     ACTION_DIM = 2
 
     def __init__(self, n_envs: int, device: str, seed: int = 0) -> None:
-        self.sim = self.SIM_CLASS(n_envs, device, seed=seed)
+        self.sim = self.SIM_CLASS(n_envs, device, seed=seed, **self.SIM_KWARGS)
         super().__init__(
             n_envs,
             spaces.Box(-np.inf, np.inf, shape=(S.SAILING_OBS_DIM,), dtype=np.float32),

@@ -19,6 +19,7 @@ PURE_MOTOR_THROTTLE = 0.64
 PURE_MOTOR_WH_PER_KM = MOTOR_MAX_POWER_KW * PURE_MOTOR_THROTTLE * 1000.0 / (3.6 * MOTOR_MAX_SPEED_MPS)
 MOTOR_ACTIVE_THRESHOLD = 0.05
 W_ENERGY = 0.45
+TRAINING_REGIME_MIX = {"steady": 0.25, "steady_with_current": 0.25, "realistic": 0.35, "calm_wind": 0.15}
 
 
 def motor_power_kw(throttle: torch.Tensor) -> torch.Tensor:
@@ -54,7 +55,7 @@ class MotorsailingSim(S.SailingSim):
     def __init__(
         self, n_envs: int, device: str = "cpu", *, max_steps: int = S.MAX_STEPS,
         current_enabled: bool = True, gusts_enabled: bool = True, waves_enabled: bool = True,
-        turbulence_enabled: bool = True, seed: int = 0,
+        turbulence_enabled: bool = True, regime_mixture: bool = False, seed: int = 0,
     ) -> None:
         super().__init__(
             n_envs, device, max_steps=max_steps, current_enabled=current_enabled, seed=seed,
@@ -62,11 +63,52 @@ class MotorsailingSim(S.SailingSim):
         )
         self.energy_wh = torch.zeros(self.n, device=self.device)
         self.motor_steps = torch.zeros_like(self.step_count)
+        self.regime_mixture = regime_mixture
+        self._realistic = torch.ones_like(self.on_final)
+        self._has_wind = torch.ones_like(self.on_final)
+        self._has_current = torch.ones_like(self.on_final)
+
+    def reset_indices(self, idx: torch.Tensor) -> None:
+        if self.regime_mixture:
+            draw = self._uniform(idx.numel(), 0.0, 1.0)
+            steady = TRAINING_REGIME_MIX["steady"]
+            realistic = steady + TRAINING_REGIME_MIX["steady_with_current"]
+            calm = realistic + TRAINING_REGIME_MIX["realistic"]
+            self._has_current[idx] = draw >= steady
+            self._has_wind[idx] = draw < calm
+            self._realistic[idx] = (draw >= realistic) & (draw < calm)
+        super().reset_indices(idx)
+
+    def reset_to(self, cases: Sequence[S.SailingCase]) -> torch.Tensor:
+        if self.regime_mixture and len(cases) == self.n:
+            self._has_current.fill_(True)
+            self._has_wind.fill_(True)
+            self._realistic.fill_(True)
+        return super().reset_to(cases)
 
     def _start(self, idx: torch.Tensor) -> None:
+        if self.regime_mixture:
+            self.base_tws[idx] *= self._has_wind[idx]
+            self.current_x[idx] *= self._has_current[idx]
+            self.current_y[idx] *= self._has_current[idx]
         super()._start(idx)
+        if self.regime_mixture:
+            self.gust_speed_fraction[idx] *= self._realistic[idx]
+            self.wind_shift_std_rad[idx] *= self._realistic[idx]
         self.energy_wh[idx] = 0.0
         self.motor_steps[idx] = 0
+
+    def _reset_weather(self, idx: torch.Tensor) -> None:
+        super()._reset_weather(idx)
+        if self.regime_mixture:
+            realistic = self._realistic[idx]
+            self.wave_height[idx] *= realistic
+            self.wave_from[idx] = torch.where(realistic, self.wave_from[idx], self.base_wind_from[idx])
+            self.wave_phase[idx] *= realistic
+
+    def _turbulence_intensity(self, wind_fraction: torch.Tensor) -> torch.Tensor:
+        intensity = super()._turbulence_intensity(wind_fraction)
+        return intensity * self._realistic if self.regime_mixture else intensity
 
     def _target_speed(
         self, twa: torch.Tensor, trim: torch.Tensor, throttle: torch.Tensor | None
@@ -124,6 +166,7 @@ def _course_lengths(cases: Sequence[S.SailingCase]) -> Tuple[torch.Tensor, torch
 
 def evaluate(
     controller: S.Controller, cases: Sequence[S.SailingCase], *, max_steps: int = S.MAX_STEPS,
+    gusts_enabled: bool = False, waves_enabled: bool = False, turbulence_enabled: bool = False,
 ) -> Dict[str, object]:
     """Aggregate course progress and motor energy (Wh/km of ground track)."""
     if not cases:
@@ -131,7 +174,10 @@ def evaluate(
     if max_steps <= 0:
         raise ValueError("max_steps must be positive")
     n = len(cases)
-    sim = MotorsailingSim(n, max_steps=max_steps, gusts_enabled=False, waves_enabled=False, turbulence_enabled=False)
+    sim = MotorsailingSim(
+        n, max_steps=max_steps, gusts_enabled=gusts_enabled, waves_enabled=waves_enabled,
+        turbulence_enabled=turbulence_enabled,
+    )
     obs = sim.reset_to(cases)
     done = torch.zeros(n, dtype=torch.bool)
     success = done.clone()

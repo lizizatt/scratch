@@ -23,26 +23,34 @@ CHECKPOINT_NAME = "motorsailing_model"
 
 class MotorsailingVecEnv(SailingVecEnv):
     SIM_CLASS = M.MotorsailingSim
+    SIM_KWARGS = {"regime_mixture": True}
     ACTION_DIM = M.MOTORSAILING_ACTION_DIM
 
 
 def evaluate_report(model: PPO) -> Dict[str, Any]:
-    calm = S.build_eval_cases()
+    steady = S.build_eval_cases()
     drifting = S.build_eval_cases(current_mps=EVAL_CURRENT_MPS)
+    calm_wind = S.build_eval_cases(calm_wind=True)
     act = policy_controller(model)
-    policy = M.evaluate(act, calm)
+    realistic = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
+    policy = M.evaluate(act, steady)
+    policy_realistic = M.evaluate(act, steady, **realistic)
     baselines = {
-        "pure_motor": M.evaluate(M.pure_motor_controller, calm),
-        "scripted_motorsail": M.evaluate(M.scripted_motorsail_controller, calm),
-        "pure_sail_layline": M.evaluate(M.pure_sail_layline_controller, calm),
+        "pure_motor": M.evaluate(M.pure_motor_controller, steady),
+        "scripted_motorsail": M.evaluate(M.scripted_motorsail_controller, steady),
+        "pure_sail_layline": M.evaluate(M.pure_sail_layline_controller, steady),
+        "pure_motor_realistic": M.evaluate(M.pure_motor_controller, steady, **realistic),
     }
-    motor = baselines["pure_motor"]["overall"]
     efficiency = {}
-    for name, report in {"policy": policy, **baselines}.items():
-        if name == "pure_motor":
-            continue
+    for name, report in {
+        "policy": policy,
+        "scripted_motorsail": baselines["scripted_motorsail"],
+        "pure_sail_layline": baselines["pure_sail_layline"],
+        "realistic": policy_realistic,
+    }.items():
         row = report["overall"]
-        motor_energy = motor["mean_energy_wh"]
+        reference = "pure_motor_realistic" if name == "realistic" else "pure_motor"
+        motor_energy = baselines[reference]["overall"]["mean_energy_wh"]
         efficiency[name] = {
             "energy_savings_vs_pure_motor_pct": round(100.0 * (1.0 - row["mean_energy_wh"] / motor_energy), 2)
             if motor_energy else None,
@@ -50,11 +58,13 @@ def evaluate_report(model: PPO) -> Dict[str, Any]:
             "mean_course_vmg_mps": row["mean_course_vmg_mps"],
         }
     return {
-        "eval_scenarios": len(calm),
+        "eval_scenarios": len(steady),
         "arrival_radius_m": S.ARRIVAL_RADIUS_M,
         "max_episode_steps": S.MAX_STEPS,
         "policy": policy,
         "policy_with_current": {"current_mps": EVAL_CURRENT_MPS, **M.evaluate(act, drifting)},
+        "calm_wind": M.evaluate(act, calm_wind, **realistic),
+        "realistic": policy_realistic,
         "baselines": baselines,
         "efficiency_vs_pure_motor": efficiency,
     }
@@ -105,6 +115,7 @@ def train(
             "total_timesteps": int(model.num_timesteps),
             "n_envs": n_envs,
             "seed": seed,
+            "regime_mixture": M.TRAINING_REGIME_MIX,
         },
         "evaluation": report,
     }
