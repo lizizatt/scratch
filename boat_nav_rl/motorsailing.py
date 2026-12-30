@@ -56,12 +56,16 @@ class MotorsailingSim(S.SailingSim):
         self, n_envs: int, device: str = "cpu", *, max_steps: int = S.MAX_STEPS,
         current_enabled: bool = True, gusts_enabled: bool = True, waves_enabled: bool = True,
         turbulence_enabled: bool = True, regime_mixture: bool = False, seed: int = 0,
+        motor_energy_penalty: float = W_ENERGY,
     ) -> None:
+        if not math.isfinite(motor_energy_penalty) or motor_energy_penalty < 0.0:
+            raise ValueError("motor_energy_penalty must be finite and nonnegative")
         super().__init__(
             n_envs, device, max_steps=max_steps, current_enabled=current_enabled, seed=seed,
             gusts_enabled=gusts_enabled, waves_enabled=waves_enabled, turbulence_enabled=turbulence_enabled,
         )
         self.energy_wh = torch.zeros(self.n, device=self.device)
+        self.motor_energy_penalty = motor_energy_penalty
         self.motor_steps = torch.zeros_like(self.step_count)
         self.regime_mixture = regime_mixture
         self._realistic = torch.ones_like(self.on_final)
@@ -125,7 +129,7 @@ class MotorsailingSim(S.SailingSim):
         step_energy_wh = power_kw * (P.DT_S / 3.6)
         self.energy_wh += step_energy_wh
         self.motor_steps += throttle > MOTOR_ACTIVE_THRESHOLD
-        out["reward"] -= W_ENERGY * (power_kw / MOTOR_MAX_POWER_KW)
+        out["reward"] -= self.motor_energy_penalty * (power_kw / MOTOR_MAX_POWER_KW)
         out["energy_wh"] = step_energy_wh
         out["motor_throttle"] = throttle
         return out
@@ -206,9 +210,12 @@ def evaluate(
     remaining = (torch.hypot(sim.wp_x - sim.x, sim.wp_y - sim.y) - S.ARRIVAL_RADIUS_M).clamp(min=0.0)
     remaining += final_legs * ~sim.on_final
     made = torch.where(success, course, course - remaining)
+    elapsed = steps * P.DT_S
     rows = {
         "success_rate": success.double(),
-        "mean_course_vmg_mps": made / (steps * P.DT_S),
+        "mean_time_s": elapsed,
+        "mean_speed_over_ground_mps": distance / elapsed,
+        "mean_course_vmg_mps": made / elapsed,
         "mean_energy_wh": energy,
         "mean_energy_per_km_wh": torch.where(distance > 0.0, energy * 1000.0 / distance, 0.0),
         "mean_motor_throttle": throttle / steps,

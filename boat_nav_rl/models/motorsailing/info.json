@@ -1,13 +1,13 @@
 {
   "name": "motorsailing",
-  "run_id": "20261228_152651_motorsailing",
+  "run_id": "20261230_153236_motorsailing",
   "obs_schema_version": 2,
   "obs_dim": 26,
   "action_dim": 3,
   "phases": [
     {
       "mode": "motorsailing",
-      "timesteps": 2977792,
+      "timesteps": 2240512,
       "regime_mixture": {
         "steady": 0.25,
         "steady_with_current": 0.25,
@@ -16,8 +16,8 @@
       }
     }
   ],
-  "total_timesteps": 2977792,
-  "note": "Tesla T4 run 20261228_152651_motorsailing (300.2 s)",
+  "total_timesteps": 2240512,
+  "note": "Tesla T4 run 20261230_153236_motorsailing (230.2 s), warm-started from 20261228_152651_motorsailing",
   "device": "cuda",
   "seed": 0,
   "results": [
@@ -43,15 +43,23 @@
     ],
     [
       "Course VMG",
-      "2.81 m/s"
+      "2.62 m/s"
     ],
     [
       "Wh/km saved vs pure motor",
-      "86.04%"
+      "97.38%"
+    ],
+    [
+      "Steady + current Wh/km saved vs pure motor",
+      "97.33%"
     ],
     [
       "Realistic Wh/km saved vs pure motor",
-      "86.77%"
+      "97.20%"
+    ],
+    [
+      "0-wind calm Wh/km saved vs pure motor",
+      "65.08%"
     ]
   ]
 }
