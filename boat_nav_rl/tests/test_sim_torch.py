@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import prepare as P
-from colregs.clear_turn_teacher import TeacherConfig, teacher_actions
+from colregs.clear_turn_teacher import TeacherConfig, heading_loss, teacher_actions, without_current
 from env import BoatNavEnv
 from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
@@ -418,6 +418,62 @@ class TestColregsShaping(unittest.TestCase):
         torch.testing.assert_close(ended, torch.tensor([10.0, -10.0]))
         self.assertFalse(bool(sim._clear_turn_reward(inactive, severity, sim.heading).any()))
 
+    def test_teacher_ignores_a_stationary_obstacle_while_drifting(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=1), device="cpu")
+        sim.reset(seed=0)
+        for state in (sim.x, sim.y, sim.heading, sim.sway, sim.goal_x):
+            state.zero_()
+        sim.goal_y.fill_(3000.0)
+        sim.speed.fill_(8.0)
+        sim.cur_speed.fill_(0.5)
+        sim.cur_sin.fill_(1.0)
+        sim.cur_cos.zero_()
+        sim.c_active.zero_()
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 600.0
+        sim.c_cog[0, 0] = 0.0
+        sim.c_sog[0, 0] = 0.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim.c_active[0, 0] = True
+        base = torch.full((1, 2), 0.5)
+
+        actions = teacher_actions(sim._pack_obs(), base, TeacherConfig(safe_m=0.0))
+
+        torch.testing.assert_close(actions, base)
+
+    def test_without_current_matches_the_still_water_observation(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=16, current_enabled=True), device="cpu")
+        sim.reset(seed=0)
+        drifting = sim._pack_obs().clone()
+        sim.cur_speed.zero_()
+        sim.cur_sin.zero_()
+        sim.cur_cos.fill_(1.0)
+
+        torch.testing.assert_close(without_current(drifting), sim._pack_obs())
+
+    def test_heading_loss_wraps_at_half_turns_but_penalizes_clipped_outputs(self):
+        predicted = torch.tensor([-1.0, 2.0, -1.5], requires_grad=True)
+        target = torch.tensor([1.0, 0.0, -1.0])
+
+        loss = heading_loss(predicted, target)
+        loss.sum().backward()
+
+        self.assertAlmostEqual(float(loss[0]), 0.0)
+        self.assertGreater(float(loss[1]), 1.0)
+        self.assertGreater(float(predicted.grad[1]), 0.0)
+        self.assertLess(float(predicted.grad[2]), 0.0)
+
+    def test_current_fraction_leaves_some_episodes_still(self):
+        def still_share(fraction):
+            cfg = BatchedBoatSimConfig(mode="avoid", n_envs=400, current_enabled=True, current_fraction=fraction)
+            sim = BatchedBoatSim(cfg, device="cpu")
+            sim.reset(seed=0)
+            return float((sim.cur_speed == 0.0).float().mean())
+
+        self.assertEqual(still_share(1.0), 0.0)
+        self.assertEqual(still_share(0.0), 1.0)
+        self.assertAlmostEqual(still_share(0.5), 0.5, delta=0.1)
+
     def test_teacher_overrides_only_give_way_and_overtaking_contacts(self):
         cases = (
             (0.0, 400.0, 180.0, 8.0, True),    # head-on
@@ -443,12 +499,12 @@ class TestColregsShaping(unittest.TestCase):
             sim.c_sog[i, 0] = sog
             sim.c_radius[i, 0] = P.OWN_RADIUS_M
             sim.c_active[i, 0] = active
-        cfg = TeacherConfig()
+        cfg = TeacherConfig(safe_m=0.0)
         base = torch.full((len(cases), 2), 0.5)
 
         actions = teacher_actions(sim._pack_obs(), base, cfg)
 
-        self.assertAlmostEqual(float(actions[0, 0]), cfg.crossing_offset_deg / 180.0)
+        self.assertAlmostEqual(float(actions[0, 0]), cfg.head_on_offset_deg / 180.0)
         self.assertAlmostEqual(float(actions[0, 1]), 0.5)
         self.assertAlmostEqual(float(actions[1, 0]), cfg.overtaking_offset_deg / 180.0)
         speed = P.V_MIN_MPS + (float(actions[1, 1]) + 1.0) / 2.0 * (P.V_MAX_MPS - P.V_MIN_MPS)

@@ -5926,6 +5926,31 @@
         "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$jitter_run_id/step-819200\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
         "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$jitter_run_id/step-819200\""
       }
+    },
+    {
+      "stage": "stage4_colregs_clear_turn_followup_not_promoted",
+      "run_id": null,
+      "timestamp_utc": "2026-12-30T10:16:15+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "description": "Teacher distillation, unanchored and BC-anchored PPO polish and a 512-wide distilled actor. No checkpoint strictly beat the promoted model on unclear turns, collisions and current-enabled success, so models/colregs/ is unchanged.",
+      "promoted_baseline": {
+        "eval_scenarios": 296,
+        "successful_episodes": 287,
+        "successful_episodes_current": 257,
+        "collisions": 4,
+        "colregs_unclear_turn_rate": 0.2436
+      },
+      "best_anchored": {
+        "run_id": "colregs_polish_safety_20261230_090135",
+        "successful_episodes": 287,
+        "successful_episodes_current": 265,
+        "collisions": 4,
+        "colregs_unclear_turn_rate": 0.25,
+        "r13_16": 65.84,
+        "r_cpa": 81.14,
+        "r14": 86.88
+      }
     }
   ]
 }
