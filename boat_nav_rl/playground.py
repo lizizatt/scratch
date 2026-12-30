@@ -395,7 +395,7 @@ class SailingSession:
             tws = _number(body, "tws", self.tws)
             self.tws = min(max(tws, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
             self.sim.set_wind(math.radians(self.wind_from_deg), self.tws)
-        elif action == "sea_state" and self.planner == "sailing":
+        elif action == "sea_state":
             flags = {name: body[name] for name in SEA_STATE if name in body}
             if not all(isinstance(value, bool) for value in flags.values()):
                 raise PlaygroundError("sea state flags must be true or false")

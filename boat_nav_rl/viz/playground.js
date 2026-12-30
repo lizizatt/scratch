@@ -346,7 +346,7 @@ function renderPanels() {
         lines.push(`True wind angle ${Math.round(b.twa_deg)}° · ${trimLabel} ${Math.round(b.trim * 100)}%`);
         lines.push(`${b.tacks} tacks · ${b.gybes} gybes`);
       }
-      if (state.planner === "sailing") {
+      if (b.heel_deg !== undefined) {
         lines.push(`Heel ${b.heel_deg.toFixed(1)}° · pitch ${b.pitch_deg.toFixed(1)}° · waves ${b.wave_height_m.toFixed(2)} m`);
       }
       if (b.min_contact_range != null) lines.push(`Closest approach so far ${Math.round(b.min_contact_range)} m`);

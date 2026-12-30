@@ -122,6 +122,26 @@ class MotorsailingPhysicsTests(unittest.TestCase):
         torch.testing.assert_close(sim.energy_wh, torch.zeros(2))
         torch.testing.assert_close(sim.motor_steps, torch.zeros(2, dtype=torch.long))
 
+    def test_motor_energy_penalty_only_changes_reward(self) -> None:
+        case = S.build_eval_cases()[0]
+        action = torch.tensor([[0.0, 1.0, 0.0]])
+        default = M.MotorsailingSim(1)
+        default.reset_to([case])
+        reference = default.step(action)
+        for weight in (0.0, 0.9):
+            with self.subTest(weight=weight):
+                sim = M.MotorsailingSim(1, motor_energy_penalty=weight)
+                sim.reset_to([case])
+                out = sim.step(action)
+                torch.testing.assert_close(out["energy_wh"], reference["energy_wh"])
+                torch.testing.assert_close(sim.observe(), default.observe())
+                torch.testing.assert_close(
+                    out["reward"], reference["reward"] - (weight - M.W_ENERGY) * 0.5**1.5,
+                )
+        for weight in (-1.0, math.nan):
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "motor_energy_penalty"):
+                M.MotorsailingSim(1, motor_energy_penalty=weight)
+
     def test_only_motor_produces_thrust_in_calm_wind(self) -> None:
         case = S.SailingCase("calm_wind", 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 300.0)
         sim = M.MotorsailingSim(2)
@@ -163,8 +183,11 @@ class MotorsailingMetricsTests(unittest.TestCase):
         sail = M.evaluate(M.pure_sail_layline_controller, cases, **weather)["overall"]
         self.assertEqual(motor["success_rate"], 1.0)
         self.assertGreater(motor["mean_energy_wh"], 0.0)
+        self.assertGreater(motor["mean_time_s"], 0.0)
+        self.assertGreater(motor["mean_speed_over_ground_mps"], 0.0)
         self.assertEqual(sail["success_rate"], 0.0)
         self.assertEqual(sail["mean_energy_wh"], 0.0)
+        self.assertEqual(sail["mean_time_s"], S.MAX_STEPS * P.DT_S)
 
     def test_scripted_motorsail_uses_less_energy_without_losing_arrivals(self) -> None:
         cases = S.build_eval_cases()
@@ -179,6 +202,25 @@ class MotorsailingMetricsTests(unittest.TestCase):
         self.assertGreater(hybrid["overall"]["mean_motor_fraction"], 0.0)
         self.assertLess(hybrid["overall"]["mean_motor_fraction"], 1.0)
         self.assertEqual(set(hybrid["per_category"]), {case.category for case in cases})
+
+    def test_report_compares_wh_and_wh_per_km_against_matching_baselines(self) -> None:
+        with patch.object(MT, "policy_controller", return_value=M.scripted_motorsail_controller):
+            report = MT.evaluate_report(None)
+        for regime, baseline in (
+            ("policy", "pure_motor"),
+            ("policy_with_current", "pure_motor_with_current"),
+            ("realistic", "pure_motor_realistic"),
+            ("calm_wind", "pure_motor_calm_wind"),
+        ):
+            with self.subTest(regime=regime):
+                actual = report["efficiency_vs_pure_motor"][regime]
+                policy = report[regime]["overall"]
+                motor = report["baselines"][baseline]["overall"]
+                for metric, key in (
+                    ("mean_energy_wh", "energy_savings_vs_pure_motor_pct"),
+                    ("mean_energy_per_km_wh", "energy_per_km_savings_vs_pure_motor_pct"),
+                ):
+                    self.assertEqual(actual[key], round(100.0 * (1.0 - policy[metric] / motor[metric]), 2))
 
     def test_empty_and_invalid_eval(self) -> None:
         self.assertEqual(
@@ -216,11 +258,70 @@ class TrainExportTests(unittest.TestCase):
         torch.testing.assert_close(env.sim.energy_wh, torch.zeros(3))
 
     def test_train_dispatch(self) -> None:
-        with patch.object(sys, "argv", ["train.py", "--mode", "motorsailing", "--n-envs", "8"]), patch.multiple(
+        args = ["train.py", "--mode", "motorsailing", "--n-envs", "8"]
+        with patch.object(sys, "argv", args), patch.multiple(
             train.C, MODE=train.C.MODE, N_ENVS=train.C.N_ENVS
         ), patch.object(MT, "train") as run:
             train.main()
         self.assertEqual(run.call_args.kwargs["n_envs"], 8)
+        self.assertIsNone(run.call_args.kwargs["motor_energy_penalty"])
+        with patch.object(sys, "argv", args + ["--motor-energy-penalty", "0.9"]), patch.multiple(
+            train.C, MODE=train.C.MODE, N_ENVS=train.C.N_ENVS
+        ), patch.object(MT, "train") as run:
+            train.main()
+        self.assertEqual(run.call_args.kwargs["motor_energy_penalty"], 0.9)
+
+    def test_resume_inherits_parent_motor_energy_penalty_unless_overridden(self) -> None:
+        source = MT.make_model(MT.MotorsailingVecEnv(2, "cpu"), "cpu")
+        overall = dict(success_rate=0.0, mean_course_vmg_mps=0.0, mean_energy_wh=0.0, mean_motor_fraction=0.0)
+        evaluation = {"policy": {"overall": overall, "per_category": {}}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            MT, "evaluate_report", return_value=evaluation,
+        ), patch.object(MT, "clear_stale_cancel_flag"), patch.object(PPO, "load", wraps=PPO.load) as load:
+            for label, filename, stored, override, expected in (
+                ("generic", "metrics.json", 0.9, None, 0.9),
+                ("native", MT.METRICS_NAME, 0.8, None, 0.8),
+                ("override", "metrics.json", 0.9, 0.0, 0.0),
+                ("missing", None, None, None, M.W_ENERGY),
+                ("legacy", "metrics.json", None, None, M.W_ENERGY),
+            ):
+                with self.subTest(label=label):
+                    runs_dir = Path(tmp) / label
+                    parent = runs_dir / "previous"
+                    parent.mkdir(parents=True)
+                    source.save(parent / MT.CHECKPOINT_NAME)
+                    if filename:
+                        training = {} if stored is None else {"motor_energy_penalty": stored}
+                        (parent / filename).write_text(json.dumps({"training": training}), encoding="utf-8")
+                    kwargs = {} if override is None else {"motor_energy_penalty": override}
+                    run = MT.train(budget_sec=0, n_envs=2, device="cpu", resume=parent.name, runs_dir=runs_dir, **kwargs)
+                    self.assertEqual(load.call_args.kwargs["env"].sim.motor_energy_penalty, expected)
+                    training = json.loads((run / MT.METRICS_NAME).read_text(encoding="utf-8"))["training"]
+                    self.assertEqual(training["motor_energy_penalty"], expected)
+
+    def test_warm_start_preserves_initial_weights_and_uses_run_hyperparameters(self) -> None:
+        env = MT.MotorsailingVecEnv(2, "cpu", seed=9)
+        source = MT.make_model(env, "cpu", seed=9)
+        overall = dict(success_rate=0.0, mean_course_vmg_mps=0.0, mean_energy_wh=0.0, mean_motor_fraction=0.0)
+        evaluation = {"policy": {"overall": overall, "per_category": {}}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            MT, "evaluate_report", return_value=evaluation,
+        ), patch.object(MT, "clear_stale_cancel_flag"):
+            checkpoint = Path(tmp) / "source.zip"
+            source.save(checkpoint)
+            run = MT.train(
+                budget_sec=0, n_envs=2, device="cpu", init_model=checkpoint,
+                motor_energy_penalty=0.9, learning_rate=3e-4, runs_dir=Path(tmp),
+            )
+            restored = PPO.load(run / MT.CHECKPOINT_NAME, device="cpu")
+            for name, value in source.policy.state_dict().items():
+                torch.testing.assert_close(restored.policy.state_dict()[name], value)
+            training = json.loads((run / "motorsailing_metrics.json").read_text(encoding="utf-8"))["training"]
+            self.assertEqual(training["init_model"], str(checkpoint))
+            self.assertEqual(training["motor_energy_penalty"], 0.9)
+            self.assertEqual(restored.lr_schedule(1.0), 3e-4)
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                MT.train(budget_sec=0, resume="previous", init_model=checkpoint)
 
     def test_onnx_matches_policy_commands_and_rejects_wrong_action_dim(self) -> None:
         try:

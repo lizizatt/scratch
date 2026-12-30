@@ -10,7 +10,8 @@
 | 3 — Sailing v2 fidelity (see below) | `20261226_195633_sailing` | 155 (15 two-leg) | — | 123/155 (79.35%) | — | — | — | — | — |
 | 3 — Sailing v2 regime mixture (see below) | `20261227_152658_sailing` | 155 (15 two-leg) | — | 155/155 (100.00%) | — | — | — | — | — |
 | Motorsailing v1 (historical) | `20261226_002358_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 29.37 Wh | — |
-| Motorsailing v2 (promoted; steady wind) | `20261228_152651_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 55.60 Wh | — |
+| Motorsailing v2 (historical; steady wind) | `20261228_152651_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 55.60 Wh | — |
+| Motorsailing v2 efficiency (promoted; steady wind) | `20261230_153236_motorsailing` | 155 (15 two-leg) | — | 155/155 (100%) | — | — | — | 13.57 Wh | — |
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
 | 1 — Nominal, 30 kn | `20261226_014342` | 206 (69) | 0.8700 | 201/206 (97.57%) | 0% / 0% | 17.95 m | 8.027 m/s | 0.5304 | 0.5564 |
@@ -246,7 +247,7 @@ ONNX Runtime 1.32.0 matched deterministic SB3 PPO setpoints for 4,942 observatio
 
 ### Schema v2: 0-wind envelope and sea state
 
-`20261228_152651_motorsailing` is the promoted schema v2 checkpoint: 2,977,792 steps in 300.2 s on a Tesla T4 (512 CUDA environments, torch 2.10.0+cu126, seed 0). On each episode reset the simulator samples steady wind (25%), steady wind with current (25%), wind with current and gusts, shifts, waves and turbulence (35%), or 0-wind calm with current (15%). The 26-float schema includes heel, pitch, their rates and wave features.
+`20261228_152651_motorsailing` introduced the schema v2 checkpoint: 2,977,792 steps in 300.2 s on a Tesla T4 (512 CUDA environments, torch 2.10.0+cu126, seed 0). On each episode reset the simulator samples steady wind (25%), steady wind with current (25%), wind with current and gusts, shifts, waves and turbulence (35%), or 0-wind calm with current (15%). The 26-float schema includes heel, pitch, their rates and wave features.
 
 | Held-out regime or baseline | Arrived | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Mean throttle | Wh saved vs pure motor | Wh/km saved vs pure motor |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -261,11 +262,28 @@ Realistic and calm evaluations enable all weather effects without imposed curren
 
 ONNX Runtime 1.32.0 matched deterministic PyTorch commands to a maximum absolute difference of `6.56e-7` across 8,064 live trajectory observations (2,593 steady, 2,647 with current, 2,743 realistic, 81 calm). The v2 graph accepts 26 floats and emits `[heading/π, normalized speed, motor throttle]`, matching the C++ header's schema and dimensions.
 
+### Schema v2 efficiency: warm-started T4 run
+
+`20261230_153236_motorsailing` is the promoted schema v2 checkpoint. It warm-started from `20261228_152651_motorsailing` and trained for 2,240,512 steps in 230.2 s on a Tesla T4 (512 CUDA environments, torch 2.10.0+cu126, seed 0), with the same regime mixture, a motor energy penalty of `0.90` instead of `0.45`, and a learning rate of `3e-4`.
+
+Wh/km savings rose from 86.04% to **97.38%** in steady wind and from 86.77% to **97.20%** in realistic weather, with no loss of completion. Steady course VMG decreased from 2.8106 to 2.6162 m/s, and realistic VMG from 2.6670 to 2.4756 m/s. Each savings figure compares mean Wh/km with the corresponding pure-motor baseline on the same courses and weather.
+
+| Held-out regime | Arrived | Mean time (s) | Ground speed (m/s) | Course VMG (m/s) | Motor energy (Wh) | Energy intensity (Wh/km) | Pure motor (Wh/km) | Wh/km saved | Mean throttle |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Steady wind | 155/155 | 181.9097 | 3.0760 | 2.6162 | 13.5690 | 19.2296 | 735.1238 | 97.38% | 2.45% |
+| Steady wind + 0.4 m/s current | 155/155 | 185.6968 | 3.0498 | 2.5984 | 13.5517 | 19.7853 | 740.1737 | 97.33% | 2.50% |
+| Realistic sea state | 155/155 | 192.9806 | 2.9081 | 2.4756 | 15.3479 | 22.0588 | 787.1118 | 97.20% | 2.63% |
+| 0-wind calm | 6/6 | 175.0000 | 2.3724 | 2.2628 | 108.5646 | 255.7274 | 732.3447 | 65.08% | 22.80% |
+
+ONNX Runtime 1.32.0 matched deterministic PPO setpoints to `2.68e-6` maximum absolute difference over 9,015 live trajectory observations (2,894 steady, 2,952 with current, 3,061 realistic, 108 calm). The C++ schema v2 ABI and export action mapping are unchanged. The Playground's Motorsailing tab now shares Sailing's gusts and wind shifts, waves, and water turbulence controls and live heel, pitch, and wave height; it keeps its motor-energy telemetry.
+
 To repeat from `boat_nav_rl/` with CUDA PyTorch, ONNX and ONNX Runtime installed (use the run ID printed by training):
 
 ```sh
-OMP_NUM_THREADS=1 .venv/bin/python train.py --mode motorsailing --device cuda --n-envs 512 --budget 300 --notes motorsailing-v2-regime-mixture
-run_id=20261228_152651_motorsailing  # Use the new run ID after retraining.
+mkdir -p runs/20261228_152651_motorsailing
+git show a0b074d:boat_nav_rl/models/motorsailing/model.zip > runs/20261228_152651_motorsailing/motorsailing_model.zip
+OMP_NUM_THREADS=1 .venv/bin/python -c 'from pathlib import Path; from motorsailing_train import train; train(budget_sec=230, n_envs=512, device="cuda", init_model=Path("runs/20261228_152651_motorsailing/motorsailing_model.zip"), motor_energy_penalty=0.9, learning_rate=3e-4, notes="motorsailing-v2-efficiency-e090")'
+run_id=20261230_153236_motorsailing  # Use the new run ID after retraining.
 .venv/bin/python scripts/export_onnx.py "$run_id"
 OMP_NUM_THREADS=1 .venv/bin/python - "$run_id" <<'PY'
 import json
@@ -341,7 +359,7 @@ print(json.dumps({
 PY
 ```
 
-Training writes `runs/<run_id>/motorsailing_metrics.json`. The [JSON ledger](metrics_ledger.json) contains the full policy and baseline results under the `motorsailing_v2` stage.
+Training writes `runs/<run_id>/motorsailing_metrics.json` with per-category results. The [JSON ledger](metrics_ledger.json) records the suite and baseline summaries under `motorsailing_v2_efficiency` and the historical checkpoint's results under `motorsailing_v2`.
 
 
 ## Stage 4 — COLREGs baseline

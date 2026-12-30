@@ -116,31 +116,37 @@ class TestPlaygroundPlanners(unittest.TestCase):
                     self.assertEqual(state["boats"][0]["speed"], 0.0)
 
     def test_sailing_sea_state_toggles_and_attitude_telemetry(self):
-        state = new("sailing")
-        session = state["session"]
-        self.assertEqual(state["sea_state"], {"gusts": True, "waves": True, "turbulence": True})
-        command(session, "wind", from_deg=90, tws=8)
-        command(session, "waypoint", x=0, y=500)
-        boat = step(session, 10)["boats"][0]
-        self.assertNotEqual(boat["heel_deg"], 0.0)
-        self.assertGreater(boat["wave_height_m"], 0.0)
-        self.assertIn("pitch_deg", boat)
+        for planner in ("sailing", "motorsailing"):
+            with self.subTest(planner=planner):
+                state = new(planner)
+                session = state["session"]
+                self.assertEqual(state["sea_state"], {"gusts": True, "waves": True, "turbulence": True})
+                command(session, "wind", from_deg=90, tws=8)
+                command(session, "waypoint", x=0, y=500)
+                boat = step(session, 10)["boats"][0]
+                self.assertNotEqual(boat["heel_deg"], 0.0)
+                self.assertGreater(boat["wave_height_m"], 0.0)
+                self.assertIn("pitch_deg", boat)
 
-        state = command(session, "sea_state", gusts=False, waves=False, turbulence=False)
-        self.assertEqual(state["sea_state"], {"gusts": False, "waves": False, "turbulence": False})
-        state = step(session, 3)
-        sim = PG._sessions[session].sim
-        self.assertEqual(state["boats"][0]["wave_height_m"], 0.0)
-        self.assertEqual(float(sim.tws[0]), 8.0)
-        self.assertEqual(float(sim.surge_turbulence[0]), 0.0)
-        self.assertFalse(command(session, "reset")["sea_state"]["waves"])
+                state = command(session, "sea_state", gusts=False, waves=False, turbulence=False)
+                self.assertEqual(state["sea_state"], {"gusts": False, "waves": False, "turbulence": False})
+                state = step(session, 3)
+                sim = PG._sessions[session].sim
+                self.assertEqual(state["boats"][0]["wave_height_m"], 0.0)
+                self.assertEqual(float(sim.tws[0]), 8.0)
+                self.assertEqual(float(sim.surge_turbulence[0]), 0.0)
+                self.assertFalse(command(session, "reset")["sea_state"]["waves"])
 
-        self.assertTrue(command(session, "sea_state", waves=True)["sea_state"]["waves"])
-        self.assertGreater(float(sim.wave_height[0]), 0.0)
+                self.assertTrue(command(session, "sea_state", waves=True)["sea_state"]["waves"])
+                self.assertGreater(float(sim.wave_height[0]), 0.0)
+                self.assertEqual(
+                    command(session, "sea_state")["sea_state"],
+                    {"gusts": False, "waves": True, "turbulence": False},
+                )
+                with self.assertRaises(PG.PlaygroundError):
+                    command(session, "sea_state", waves="no")
         with self.assertRaises(PG.PlaygroundError):
-            command(session, "sea_state", waves="no")
-        with self.assertRaises(PG.PlaygroundError):
-            command(new("motorsailing")["session"], "sea_state", waves=False)
+            command(new("nominal")["session"], "sea_state", waves=False)
 
     def test_committed_sailing_policy_drifts_to_a_stop_without_wind(self):
         session = new("sailing")["session"]
@@ -298,7 +304,7 @@ class TestPlaygroundHttp(unittest.TestCase):
         hybrid, = [p for p in planners if p["id"] == "motorsailing"]
         self.assertTrue(hybrid["available"])
         self.assertEqual(hybrid["checkpoint"], "models/motorsailing/model.zip")
-        self.assertEqual(dict(hybrid["info"]["results"])["Wh/km saved vs pure motor"], "86.04%")
+        self.assertEqual(dict(hybrid["info"]["results"])["Wh/km saved vs pure motor"], "97.38%")
         status, state = self.post("/api/play/new", {"planner": "sailing"})
         self.assertEqual(status, 200)
         status, state = self.post("/api/play/step", {"session": state["session"], "steps": 3})

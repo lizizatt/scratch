@@ -65,6 +65,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--budget", type=int, default=None, help="Training budget seconds")
     parser.add_argument("--n-envs", type=int, default=None)
     parser.add_argument("--resume", type=str, default=None, help="Run id to continue from")
+    parser.add_argument(
+        "--motor-energy-penalty", type=float, default=None,
+        help="Motorsailing reward penalty; defaults to the parent run's value on resume",
+    )
     parser.add_argument("--notes", type=str, default=None)
     parser.add_argument(
         "--device",

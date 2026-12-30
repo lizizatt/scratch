@@ -2995,6 +2995,236 @@
       }
     },
     {
+      "stage": "motorsailing_v2_efficiency",
+      "run_id": "20261230_153236_motorsailing",
+      "timestamp_utc": "2026-12-30T15:37:37.080183+00:00",
+      "notes": "motorsailing-v2-efficiency-e090",
+      "init_run_id": "20261228_152651_motorsailing",
+      "obs_schema_version": 2,
+      "obs_dim": 26,
+      "action_dim": 3,
+      "plant": {
+        "model": "motorsailing_polar",
+        "motor_max_speed_mps": 5,
+        "motor_max_power_kw": 20,
+        "pure_motor_throttle": 0.64,
+        "reward_energy_weight": 0.9
+      },
+      "training": {
+        "mode": "motorsailing",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.10.0+cu126",
+        "budget_sec": 230,
+        "wall_time_sec": 230.2,
+        "total_timesteps": 2240512,
+        "n_envs": 512,
+        "seed": 0,
+        "init_model": "models/motorsailing/model.zip",
+        "motor_energy_penalty": 0.9,
+        "learning_rate": 0.0003,
+        "regime_mixture": {
+          "steady": 0.25,
+          "steady_with_current": 0.25,
+          "realistic": 0.35,
+          "calm_wind": 0.15
+        }
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_dim": 26,
+        "action_dim": 3,
+        "max_abs_diff_vs_ppo": 0.000002682209014892578,
+        "max_abs_diff_per_action": {
+          "heading_over_pi": 5.364418029785156e-7,
+          "speed_action": 0.000002682209014892578,
+          "motor_throttle": 2.086162567138672e-7
+        },
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 9015,
+        "observations_by_regime": {
+          "steady": 2894,
+          "steady_with_current": 2952,
+          "realistic": 3061,
+          "calm_wind": 108
+        },
+        "sample_interval_sec": 10
+      },
+      "motorsailing": {
+        "eval_scenarios": 155,
+        "arrival_radius_m": 50,
+        "max_episode_steps": 900,
+        "policy": {
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_time_s": 181.9097,
+            "mean_speed_over_ground_mps": 3.076,
+            "mean_course_vmg_mps": 2.6162,
+            "mean_energy_wh": 13.569,
+            "mean_energy_per_km_wh": 19.2296,
+            "mean_motor_throttle": 0.0245,
+            "mean_motor_fraction": 0.183,
+            "mean_tacks": 1.1613,
+            "mean_gybes": 0.529
+          }
+        },
+        "policy_with_current": {
+          "current_mps": 0.4,
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_time_s": 185.6968,
+            "mean_speed_over_ground_mps": 3.0498,
+            "mean_course_vmg_mps": 2.5984,
+            "mean_energy_wh": 13.5517,
+            "mean_energy_per_km_wh": 19.7853,
+            "mean_motor_throttle": 0.025,
+            "mean_motor_fraction": 0.1879,
+            "mean_tacks": 1.1806,
+            "mean_gybes": 0.4903
+          }
+        },
+        "realistic": {
+          "overall": {
+            "episodes": 155,
+            "success_rate": 1,
+            "mean_time_s": 192.9806,
+            "mean_speed_over_ground_mps": 2.9081,
+            "mean_course_vmg_mps": 2.4756,
+            "mean_energy_wh": 15.3479,
+            "mean_energy_per_km_wh": 22.0588,
+            "mean_motor_throttle": 0.0263,
+            "mean_motor_fraction": 0.1942,
+            "mean_tacks": 1.2387,
+            "mean_gybes": 0.5742
+          }
+        },
+        "calm_wind": {
+          "overall": {
+            "episodes": 6,
+            "success_rate": 1,
+            "mean_time_s": 175,
+            "mean_speed_over_ground_mps": 2.3724,
+            "mean_course_vmg_mps": 2.2628,
+            "mean_energy_wh": 108.5646,
+            "mean_energy_per_km_wh": 255.7274,
+            "mean_motor_throttle": 0.228,
+            "mean_motor_fraction": 0.9956,
+            "mean_tacks": 0,
+            "mean_gybes": 0
+          }
+        },
+        "baselines": {
+          "pure_motor": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_time_s": 115.6065,
+              "mean_speed_over_ground_mps": 3.8703,
+              "mean_course_vmg_mps": 3.7323,
+              "mean_energy_wh": 328.8361,
+              "mean_energy_per_km_wh": 735.1238,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 0.4065,
+              "mean_gybes": 0.2903
+            }
+          },
+          "pure_motor_realistic": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_time_s": 123.7935,
+              "mean_speed_over_ground_mps": 3.6237,
+              "mean_course_vmg_mps": 3.5,
+              "mean_energy_wh": 352.1239,
+              "mean_energy_per_km_wh": 787.1118,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 2.3226,
+              "mean_gybes": 1.6645
+            }
+          },
+          "pure_motor_with_current": {
+            "overall": {
+              "episodes": 155,
+              "success_rate": 1,
+              "mean_time_s": 116.7097,
+              "mean_speed_over_ground_mps": 3.8592,
+              "mean_course_vmg_mps": 3.7138,
+              "mean_energy_wh": 331.9742,
+              "mean_energy_per_km_wh": 740.1737,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 0.4194,
+              "mean_gybes": 0.4194
+            }
+          },
+          "pure_motor_calm_wind": {
+            "overall": {
+              "episodes": 6,
+              "success_rate": 1,
+              "mean_time_s": 105.5,
+              "mean_speed_over_ground_mps": 3.8848,
+              "mean_course_vmg_mps": 3.7567,
+              "mean_energy_wh": 300.0889,
+              "mean_energy_per_km_wh": 732.3447,
+              "mean_motor_throttle": 0.64,
+              "mean_motor_fraction": 1,
+              "mean_tacks": 0,
+              "mean_gybes": 0
+            }
+          }
+        },
+        "efficiency_vs_pure_motor": {
+          "policy": {
+            "energy_savings_vs_pure_motor_pct": 95.87,
+            "energy_per_km_savings_vs_pure_motor_pct": 97.38,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.6162
+          },
+          "realistic": {
+            "energy_savings_vs_pure_motor_pct": 95.64,
+            "energy_per_km_savings_vs_pure_motor_pct": 97.2,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.4756
+          },
+          "policy_with_current": {
+            "energy_savings_vs_pure_motor_pct": 95.92,
+            "energy_per_km_savings_vs_pure_motor_pct": 97.33,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.5984
+          },
+          "calm_wind": {
+            "energy_savings_vs_pure_motor_pct": 63.82,
+            "energy_per_km_savings_vs_pure_motor_pct": 65.08,
+            "success_rate": 1,
+            "mean_course_vmg_mps": 2.2628
+          }
+        }
+      },
+      "playground": {
+        "sea_state_parity_with_sailing": true,
+        "controls": [
+          "gusts",
+          "waves",
+          "turbulence"
+        ],
+        "telemetry": [
+          "heel_deg",
+          "pitch_deg",
+          "wave_height_m"
+        ],
+        "motor_energy_telemetry_retained": true
+      },
+      "reproduction": {
+        "prepare_init_model": "mkdir -p runs/20261228_152651_motorsailing && git show a0b074d:boat_nav_rl/models/motorsailing/model.zip > runs/20261228_152651_motorsailing/motorsailing_model.zip",
+        "train": "OMP_NUM_THREADS=1 .venv/bin/python -c 'from pathlib import Path; from motorsailing_train import train; train(budget_sec=230, n_envs=512, device=\"cuda\", init_model=Path(\"runs/20261228_152651_motorsailing/motorsailing_model.zip\"), motor_energy_penalty=0.9, learning_rate=3e-4, notes=\"motorsailing-v2-efficiency-e090\")'",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py \"$run_id\""
+      }
+    },
+    {
       "stage": "stage4_colregs_baseline",
       "run_id": "20261225_153545",
       "timestamp_utc": "2026-12-25T15:51:05.340141+00:00",
