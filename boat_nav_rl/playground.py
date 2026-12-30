@@ -58,6 +58,7 @@ MAX_STEP_BATCH = 30
 MAX_CONTACTS = P.N_MAX_CONTACTS
 START_SPEED_MPS = 3.0
 MAX_CURRENT_MPS = 10.0
+SEA_STATE = ("gusts", "waves", "turbulence")
 
 # name -> (own start, waypoint, contacts as (x, y, cog_deg, sog_mps))
 # Own ship runs north as in the training traffic cases; the policy avoids far worse east or west.
@@ -394,6 +395,13 @@ class SailingSession:
             tws = _number(body, "tws", self.tws)
             self.tws = min(max(tws, S.TWS_MIN_MPS), S.TWS_MAX_MPS)
             self.sim.set_wind(math.radians(self.wind_from_deg), self.tws)
+        elif action == "sea_state" and self.planner == "sailing":
+            flags = {name: body[name] for name in SEA_STATE if name in body}
+            if not all(isinstance(value, bool) for value in flags.values()):
+                raise PlaygroundError("sea state flags must be true or false")
+            for name, value in flags.items():
+                setattr(self.sim, f"{name}_enabled", value)
+            self.sim.set_wind(math.radians(self.wind_from_deg), self.tws)
         else:
             raise PlaygroundError(f"unknown action {action!r} for {self.planner}")
 
@@ -441,6 +449,7 @@ class SailingSession:
             "waypoints": [list(w) for w in self.waypoints],
             "contacts": [],
             "wind": {"from_deg": self.wind_from_deg, "tws": self.tws},
+            "sea_state": {name: getattr(self.sim, f"{name}_enabled") for name in SEA_STATE},
             "boats": [
                 {
                     "name": "sailboat",
@@ -450,6 +459,9 @@ class SailingSession:
                     "speed": round(float(self.sim.speed[0]), 2),
                     "twa_deg": round((heading - self.wind_from_deg + 180.0) % 360.0 - 180.0, 1),
                     "trim": round(self.trim, 2),
+                    "heel_deg": round(math.degrees(float(self.sim.heel[0])), 1),
+                    "pitch_deg": round(math.degrees(float(self.sim.pitch[0])), 1),
+                    "wave_height_m": round(float(self.sim.wave_height[0]), 2),
                     "tacks": self.tacks,
                     "gybes": self.gybes,
                     "leg": self.leg,
