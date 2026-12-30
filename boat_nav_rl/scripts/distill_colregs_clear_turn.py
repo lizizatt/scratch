@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 import train_config as C
-from colregs.clear_turn_teacher import TeacherConfig, teacher_actions
+from colregs.clear_turn_teacher import TeacherConfig, teacher_actions, without_current
 from eval_parallel import aggregate_eval_metrics, rollout_episodes_sequential
 from scenario_seeds import train_seeds_for_mode
 from sim_torch import BatchedBoatSim, BatchedBoatSimConfig
@@ -43,14 +43,6 @@ OVERTAKING_REPEATS = 4
 def actor(model: PPO, obs: torch.Tensor) -> torch.Tensor:
     policy = model.policy
     return policy.action_net(policy.mlp_extractor.forward_actor(obs))
-
-
-def without_current(obs: torch.Tensor) -> torch.Tensor:
-    """The observation as the still-water base policy was trained to see it."""
-    start = P.OBS_OWN_DIM
-    still = obs.clone()
-    still[:, start : start + P.OBS_CURRENT_DIM] = obs.new_tensor((0.0, 0.0, 1.0))
-    return still
 
 
 class TeacherPolicy:

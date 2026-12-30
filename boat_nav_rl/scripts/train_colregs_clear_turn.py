@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import prepare as P
 from batched_boat_vecenv import BatchedBoatVecEnv
+from colregs.clear_turn_teacher import without_current
 from device_util import configure_training_backend
 from rewards import RewardConfig, get_reward_config
 from scenario_seeds import train_seeds_for_mode
@@ -133,9 +134,7 @@ class Anchor(BaseCallback):
         def anchored_step(*args, **kwargs):
             index = torch.randint(len(self.obs), (self.batch,), device=self.obs.device)
             obs = self.obs[index]
-            still = obs.clone()  # the anchor was trained without current
-            still[:, P.OBS_OWN_DIM : P.OBS_OWN_DIM + 2] = 0.0
-            still[:, P.OBS_OWN_DIM + 2] = 1.0
+            still = without_current(obs)  # the anchor was trained without current
             error = policy.get_distribution(obs).distribution.mean - anchor._predict(still, deterministic=True)
             # The heading residual is an angle: +1 and -1 are the same command.
             heading = 2.0 * (1.0 - torch.cos(math.pi * error[:, 0])) / math.pi**2

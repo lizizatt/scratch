@@ -53,6 +53,21 @@ def current_drift(obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return speed * torch.cos(relative), speed * torch.sin(relative)
 
 
+def without_current(obs: torch.Tensor) -> torch.Tensor:
+    """The observation as a policy trained in still water sees it: no current, no drift in contacts."""
+    start = P.OBS_OWN_DIM
+    contacts = start + P.OBS_CURRENT_DIM
+    mask = obs[:, P.OBS_MASK_OFFSET : P.OBS_MASK_OFFSET + K_MAX]
+    drift_fwd, drift_stbd = current_drift(obs)
+    still = obs.clone()
+    still[:, start : contacts] = obs.new_tensor((0.0, 0.0, 1.0))
+    # Contact velocities are relative over ground: remove own ship's drift from them.
+    for offset, drift in ((5, drift_fwd), (6, drift_stbd)):
+        columns = slice(contacts + offset, contacts + K_MAX * P.OBS_CONTACT_DIM, P.OBS_CONTACT_DIM)
+        still[:, columns] += mask * (drift / P.REL_VEL_SCALE_MPS)[:, None]
+    return still
+
+
 def teacher_actions(obs: torch.Tensor, base: torch.Tensor, cfg: TeacherConfig) -> torch.Tensor:
     """Override the base policy's normalized actions while a give-way contact is engaged."""
     start = P.OBS_OWN_DIM + P.OBS_CURRENT_DIM

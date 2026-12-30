@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import prepare as P
-from colregs.clear_turn_teacher import TeacherConfig, teacher_actions
+from colregs.clear_turn_teacher import TeacherConfig, teacher_actions, without_current
 from env import BoatNavEnv
 from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
@@ -440,6 +440,16 @@ class TestColregsShaping(unittest.TestCase):
         actions = teacher_actions(sim._pack_obs(), base, TeacherConfig(safe_m=0.0))
 
         torch.testing.assert_close(actions, base)
+
+    def test_without_current_matches_the_still_water_observation(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=16, current_enabled=True), device="cpu")
+        sim.reset(seed=0)
+        drifting = sim._pack_obs().clone()
+        sim.cur_speed.zero_()
+        sim.cur_sin.zero_()
+        sim.cur_cos.fill_(1.0)
+
+        torch.testing.assert_close(without_current(drifting), sim._pack_obs())
 
     def test_current_fraction_leaves_some_episodes_still(self):
         def still_share(fraction):
