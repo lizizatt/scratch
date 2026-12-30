@@ -4,16 +4,24 @@
     {
       "mode": "sailing",
       "dynamics_jitter": false,
-      "timesteps": 16001024
+      "timesteps": 62132224
     }
   ],
-  "total_timesteps": 16001024,
-  "note": "checkpoint saved at 16.0M of a planned 18.5M steps",
-  "device": "cpu",
+  "total_timesteps": 62132224,
+  "note": "schema v2, equal mix of steady, current, sea-state and calm training environments",
+  "device": "cuda",
   "seed": 0,
   "results": [
     [
       "Arrived",
+      "100.0%"
+    ],
+    [
+      "Sea state",
+      "100.0%"
+    ],
+    [
+      "Current",
       "100.0%"
     ],
     [

@@ -160,7 +160,7 @@ Set mode in `train_config.py` `CONFIG` or via CLI `--mode`. Curriculum phases ov
 
 `--mode motorsailing` uses the same sea-state observations and adds motor throttle and an electrical energy penalty. Training mixes steady wind, steady wind with current, gusts/waves/turbulence, and 0-wind calm. It writes `motorsailing_model.zip` and `motorsailing_metrics.json`, including Wh/km and pure-motor baselines. Select the run in the Exercise playground to change wind and waypoints and see live power, energy and savings. See the [motorsailing results and repeat commands](reports/metrics_ledger.md#motorsailing).
 
-New sailing and motorsailing runs, including the bundled motorsailing checkpoint, use the 26-float sailing schema v2 and support wind from 0 to 12 m/s on reset. Legacy v1 checkpoints can still run in the Playground using their original 19 observation fields; new ONNX exports use schema v2.
+New sailing and motorsailing runs and both bundled checkpoints use the 26-float sailing schema v2 and support wind from 0 to 12 m/s on reset. Legacy v1 checkpoints can still run in the Playground using their original 19 observation fields; new ONNX exports use schema v2. Sailing training splits its environments equally between steady wind, steady wind with current, realistic sea state and calm (0 m/s); the Playground sailing tab can switch gusts, waves and water turbulence on and off.
 
 ---
 

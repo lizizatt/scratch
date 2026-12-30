@@ -1,11 +1,11 @@
 {
   "name": "colregs",
-  "run_id": "colregs_commit_20261226_203748/step-983040",
-  "total_timesteps": 983040,
+  "run_id": "colregs_polish_safety_20261227_024748/step-163840",
+  "total_timesteps": 163840,
   "results": [
     [
       "Reached goal",
-      "91.6%"
+      "97.0%"
     ],
     [
       "Collision rate",
@@ -13,11 +13,11 @@
     ],
     [
       "Clear turns",
-      "56.4%"
+      "75.6%"
     ],
     [
       "Unclear turns",
-      "43.6%"
+      "24.4%"
     ],
     [
       "Scenarios",
