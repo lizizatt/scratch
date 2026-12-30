@@ -160,6 +160,9 @@ class BatchedBoatSimConfig:
     colregs_give_way_range_mult: float = 1.0
     colregs_overtaking_commit: bool = False
     colregs_cross_track_relief: bool = False
+    # Hold each give-way contact from detection to its actual closest approach, as the evaluator does.
+    colregs_encounter_window: bool = False
+    colregs_clear_outcome_weight: float = 0.0
 
 
 class BatchedBoatSim:
@@ -252,6 +255,8 @@ class BatchedBoatSim:
         self.c_radius = torch.full((n, K_MAX), P.OWN_RADIUS_M, device=self.device)
         self.c_active = torch.zeros(n, K_MAX, device=self.device, dtype=torch.bool)
         self._give_way_contacts = torch.zeros_like(self.c_active)
+        self._encounter_done = torch.zeros_like(self.c_active)
+        self._encounter_min_range = torch.full_like(self.c_x, float("inf"))
         self._head_on_contacts = torch.zeros_like(self.c_active)
         self._overtaking_contacts = torch.zeros_like(self.c_active)
         self._turn_start_heading = self._z(n)
@@ -790,6 +795,8 @@ class BatchedBoatSim:
 
     def _clear_turn_state(self, idx: slice | torch.Tensor) -> None:
         self._give_way_contacts[idx] = False
+        self._encounter_done[idx] = False
+        self._encounter_min_range[idx] = float("inf")
         self._head_on_contacts[idx] = False
         self._overtaking_contacts[idx] = False
         self._turn_start_heading[idx] = 0.0
@@ -809,6 +816,11 @@ class BatchedBoatSim:
     ) -> torch.Tensor:
         active = give_way.any(dim=1)
         continuing = (self._give_way_contacts & give_way).any(dim=1)
+        ended = self._give_way_contacts.any(dim=1) & ~active
+        was_clear = (self._turn_peak >= COLREGS_CLEAR_TURN_RAD) & (
+            self._turn_sweep
+            <= (COLREGS_TURN_RATIO_LIMIT * self._turn_peak).clamp_max(COLREGS_TURN_SWEEP_LIMIT_RAD)
+        )
         self._give_way_contacts.copy_(give_way)
         if head_on is not None:
             self._head_on_contacts.copy_(head_on)
@@ -894,6 +906,10 @@ class BatchedBoatSim:
             )
             reward = reward + ho_w * severity * ho_bias
 
+        outcome_w = float(self.cfg.colregs_clear_outcome_weight)
+        if outcome_w > 0.0:
+            reward = reward + outcome_w * ended * (2.0 * was_clear.float() - 1.0)
+
         return reward
 
     def _contact_metrics(
@@ -961,19 +977,30 @@ class BatchedBoatSim:
             )
             warning_range = safe * cfg.cpa_warning_mult
             give_way_range = warning_range * max(float(self.cfg.colregs_give_way_range_mult), 1.0)
-            in_gw_window = (
-                active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
-                & ((cpa_m < warning_range) | ((dist <= 900.0) & (cpa_m < give_way_range)))
-            )
-            head_on_gw = (in_gw_window & head_on) | (self._head_on_contacts & in_horizon)
+            approaching = active & (self.c_sog > 0.0) & (tcpa > 0.0) & (tcpa < P.CPA_HORIZON_S)
+            if self.cfg.colregs_encounter_window:
+                latched = self._give_way_contacts & active
+                self._encounter_min_range = torch.where(
+                    latched, torch.minimum(self._encounter_min_range, dist), float("inf"),
+                )
+                passed = latched & (tcpa <= 0.0) & (dist > self._encounter_min_range + 1.0)
+                self._encounter_done |= passed
+                in_gw_window = approaching & (dist <= 900.0) & ~latched & ~self._encounter_done
+                held = latched & ~passed
+            else:
+                in_gw_window = approaching & (
+                    (cpa_m < warning_range) | ((dist <= 900.0) & (cpa_m < give_way_range))
+                )
+                held = in_horizon
+            head_on_gw = (in_gw_window & head_on) | (self._head_on_contacts & held)
             crossing_gw = in_gw_window & starboard_crossing
             if self.cfg.colregs_overtaking_commit:
                 overtaking = (bearing_rel.abs() < math.radians(45.0)) & (contact_aspect > crossing_limit)
-                overtaking_gw = (in_gw_window & overtaking) | (self._overtaking_contacts & in_horizon)
+                overtaking_gw = (in_gw_window & overtaking) | (self._overtaking_contacts & held)
             else:
                 overtaking_gw = torch.zeros_like(active)
             # Keep the encounter through approach even if the maneuver clears the projected risk.
-            give_way = head_on_gw | crossing_gw | overtaking_gw | (self._give_way_contacts & in_horizon)
+            give_way = head_on_gw | crossing_gw | overtaking_gw | (self._give_way_contacts & held)
             severity = (1.0 - cpa_m / warning_range.clamp_min(1e-6)).clamp(0.0, 1.0)
             max_severity = torch.where(give_way, severity.clamp_min(0.25), 0.0).max(dim=1).values
             colregs_turn = self._clear_turn_reward(
