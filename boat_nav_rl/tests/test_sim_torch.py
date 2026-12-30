@@ -418,6 +418,29 @@ class TestColregsShaping(unittest.TestCase):
         torch.testing.assert_close(ended, torch.tensor([10.0, -10.0]))
         self.assertFalse(bool(sim._clear_turn_reward(inactive, severity, sim.heading).any()))
 
+    def test_teacher_ignores_a_stationary_obstacle_while_drifting(self):
+        sim = BatchedBoatSim(BatchedBoatSimConfig(mode="avoid", n_envs=1), device="cpu")
+        sim.reset(seed=0)
+        for state in (sim.x, sim.y, sim.heading, sim.sway, sim.goal_x):
+            state.zero_()
+        sim.goal_y.fill_(3000.0)
+        sim.speed.fill_(8.0)
+        sim.cur_speed.fill_(0.5)
+        sim.cur_sin.fill_(1.0)
+        sim.cur_cos.zero_()
+        sim.c_active.zero_()
+        sim.c_x[0, 0] = 0.0
+        sim.c_y[0, 0] = 600.0
+        sim.c_cog[0, 0] = 0.0
+        sim.c_sog[0, 0] = 0.0
+        sim.c_radius[0, 0] = P.OWN_RADIUS_M
+        sim.c_active[0, 0] = True
+        base = torch.full((1, 2), 0.5)
+
+        actions = teacher_actions(sim._pack_obs(), base, TeacherConfig(safe_m=0.0))
+
+        torch.testing.assert_close(actions, base)
+
     def test_current_fraction_leaves_some_episodes_still(self):
         def still_share(fraction):
             cfg = BatchedBoatSimConfig(mode="avoid", n_envs=400, current_enabled=True, current_fraction=fraction)

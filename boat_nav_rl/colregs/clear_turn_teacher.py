@@ -45,6 +45,14 @@ def _speed_action(speed_mps):
     return 2.0 * (speed_mps - P.V_MIN_MPS) / (P.V_MAX_MPS - P.V_MIN_MPS) - 1.0
 
 
+def current_drift(obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Water current in the body frame (forward, starboard), m/s."""
+    start = P.OBS_OWN_DIM
+    speed = obs[:, start] * P.CURRENT_MAX_MPS
+    relative = torch.atan2(obs[:, start + 1], obs[:, start + 2]) - obs[:, 0] * math.pi
+    return speed * torch.cos(relative), speed * torch.sin(relative)
+
+
 def teacher_actions(obs: torch.Tensor, base: torch.Tensor, cfg: TeacherConfig) -> torch.Tensor:
     """Override the base policy's normalized actions while a give-way contact is engaged."""
     start = P.OBS_OWN_DIM + P.OBS_CURRENT_DIM
@@ -72,7 +80,12 @@ def teacher_actions(obs: torch.Tensor, base: torch.Tensor, cfg: TeacherConfig) -
     p_fwd = distance * torch.cos(bearing)
     p_stbd = distance * torch.sin(bearing)
     tcpa = -(p_fwd * v_fwd + p_stbd * v_stbd) / (v_fwd**2 + v_stbd**2).clamp_min(1e-6)
-    moving = present & (torch.hypot(v_fwd + own_speed, v_stbd) > 0.3)
+    # Relative velocity is over ground, so own sway and current must be restored too.
+    drift_fwd, drift_stbd = current_drift(obs)
+    sway = obs[:, 5] * P.SPEED_SCALE_MPS
+    moving = present & (
+        torch.hypot(v_fwd + own_speed + drift_fwd[:, None], v_stbd + (sway + drift_stbd)[:, None]) > 0.3
+    )
     # Stay engaged while the contact would still close with own ship back on the goal bearing.
     turn_back = _wrap(goal_bearing[:, None] - heading)
     back_fwd = v_fwd + own_speed * (1.0 - torch.cos(turn_back))
