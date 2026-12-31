@@ -153,6 +153,7 @@ class BatchedBoatSimConfig:
     vessel_hull_fractions: Optional[dict[str, float]] = None
     slow_jitter_fraction: float = 0.0
     stall_penalty: float = 0.0
+    stall_penalty_range_m: Optional[float] = None
     colregs_heading_commit_weight: float = 0.0
     colregs_turn_reversal_weight: float = 0.0
     colregs_head_on_starboard_weight: float = 0.0
@@ -192,6 +193,10 @@ class BatchedBoatSim:
             raise ValueError("hull mixture requires dynamics_jitter")
         if not math.isfinite(cfg.stall_penalty) or cfg.stall_penalty < 0.0:
             raise ValueError("stall_penalty must be finite and nonnegative")
+        if cfg.stall_penalty_range_m is not None and (
+            not math.isfinite(cfg.stall_penalty_range_m) or cfg.stall_penalty_range_m <= P.GOAL_SUCCESS_RANGE_M
+        ):
+            raise ValueError("stall_penalty_range_m must be finite and larger than the arrival zone")
         self.cfg = cfg
         self.device = _device_or_cpu(device)
         self.mode = cfg.mode if cfg.mode != "all" else "avoid"
@@ -1135,9 +1140,10 @@ class BatchedBoatSim:
         reward = reward + approach_r
 
         if self.cfg.stall_penalty:
+            stall_range = self.cfg.stall_penalty_range_m or cfg.approach_slow_range_m
             stalled = (
                 ~in_goal
-                & (curr_goal_range < cfg.approach_slow_range_m)
+                & (curr_goal_range < stall_range)
                 & (self.speed <= cfg.hold_stationary_speed_mps)
                 & (self.cmd_speed <= cfg.hold_stationary_speed_mps)
                 & (self.max_yaw <= math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"]))

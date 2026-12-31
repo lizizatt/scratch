@@ -230,8 +230,10 @@ class TestStallPenalty(unittest.TestCase):
         actions = torch.zeros(n, 2)
         zeros = torch.zeros(n)
 
-        def rewards(weight):
-            sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=n, stall_penalty=weight), device="cpu")
+        def rewards(weight, stall_range=None):
+            sim = BatchedBoatSim(BatchedBoatSimConfig(
+                n_envs=n, stall_penalty=weight, stall_penalty_range_m=stall_range,
+            ), device="cpu")
             sim.speed[3] = 1.0
             sim.cmd_speed[4] = 1.0
             sim.max_yaw[:] = math.radians(P.PLANT_CARGO_SHIP["max_yaw_rate_deg_s"])
@@ -241,11 +243,17 @@ class TestStallPenalty(unittest.TestCase):
             )[0]
 
         torch.testing.assert_close(rewards(0.6) - rewards(0.0), torch.tensor([-0.6, 0, 0, 0, 0, 0]))
+        torch.testing.assert_close(rewards(0.6, 600) - rewards(0.0), torch.tensor([-0.6, 0, -0.6, 0, 0, 0]))
 
     def test_rejects_invalid_penalty(self):
         for weight in (-0.1, float("inf"), float("nan")):
             with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "stall_penalty"):
                 BatchedBoatSim(BatchedBoatSimConfig(stall_penalty=weight), device="cpu")
+
+    def test_rejects_invalid_stall_range(self):
+        for distance in (P.GOAL_SUCCESS_RANGE_M, float("inf"), float("nan")):
+            with self.subTest(distance=distance), self.assertRaisesRegex(ValueError, "stall_penalty_range_m"):
+                BatchedBoatSim(BatchedBoatSimConfig(stall_penalty_range_m=distance), device="cpu")
 
 
 class TestColregsShaping(unittest.TestCase):
