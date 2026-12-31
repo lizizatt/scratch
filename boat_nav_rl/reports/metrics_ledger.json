@@ -5926,6 +5926,330 @@
         "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$jitter_run_id/step-819200\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
         "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$jitter_run_id/step-819200\""
       }
+    },
+    {
+      "stage": "stage2_vessel_generalization_30kn_slow_hull_waypoint_recovery",
+      "run_id": "slow_vessels_20261231_153028/step-491520",
+      "timestamp_utc": "2026-12-31T15:31:47.538637+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3,
+        "tau_speed_s": 4,
+        "max_yaw_rate_deg_s": 15,
+        "dynamics_jitter": true
+      },
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.9.1+cu126",
+        "seed": 24,
+        "n_envs": 512,
+        "total_timesteps": 491520,
+        "current_enabled": false,
+        "learning_rate_start": 5e-05,
+        "learning_rate_end": 1e-05,
+        "ent_coef": 0.003,
+        "vessel_hull_fractions": {
+          "cargo_ship": 0.3,
+          "freighter": 0.25,
+          "nominal_usv": 0.05,
+          "patrol_craft": 0.025,
+          "jetski": 0.025
+        },
+        "slow_jitter_fraction": 0.75,
+        "waypoint_weight": 6,
+        "arrival_assist": true,
+        "stall_penalty": 2.0,
+        "stall_penalty_range_m": 600.0,
+        "parent_timesteps": 819200,
+        "vecenv_backend": "gpu",
+        "wall_time_sec": 79.1,
+        "ppo_rollout_steps": 32,
+        "parent_run_id": "slow_vessels_20261229_154328/step-819200",
+        "protected_hulls": [
+          "nominal_usv",
+          "patrol_craft",
+          "jetski"
+        ],
+        "base_train_scenarios": 381,
+        "intermediate_hold_train_scenarios": 26,
+        "weighted_train_scenario_slots": 511,
+        "reward_overrides": {
+          "approach_slow": 0.0,
+          "stall_penalty": 2.0
+        }
+      },
+      "metrics": {
+        "plant": {
+          "tau_heading_s": 3.0,
+          "tau_speed_s": 4.0,
+          "max_yaw_rate_deg_s": 15.0
+        },
+        "mission_score": 0.8268,
+        "nav_score_strict": 0.5163,
+        "success_rate": 0.9757,
+        "successful_episodes": 201,
+        "eval_scenarios": 206,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "mean_final_range_m": 28.42,
+        "mean_speed_mps": 7.991,
+        "energy_score": 0.5291,
+        "directness_score": 0.4094
+      },
+      "model_path": "models/vessels/model.zip",
+      "model_sha256": "4dab7f21a12d63cd75e35499e065093171bcd2bc840fcc28f20bdf11f2cee99b",
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 4.76837158203125e-07,
+        "max_abs_speed_diff_norm": 5.960464477539062e-07,
+        "max_abs_diff_vs_ppo": 5.960464477539062e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 2880,
+        "unique_scenarios_checked": 206,
+        "vessel_classes_checked": 5,
+        "monte_carlo_plant_draws_checked": 10,
+        "trajectory_sample_stride_steps": 10,
+        "sha256": "f2601926b78d5679bc274dcab86893626781ba2d7f83006429bc44b155e09764"
+      },
+      "vessel_generalization": {
+        "per_class": {
+          "cargo_ship": {
+            "plant": {
+              "tau_heading_s": 12.0,
+              "tau_speed_s": 15.0,
+              "max_yaw_rate_deg_s": 3.5
+            },
+            "mission_score": 0.8088,
+            "nav_score_strict": 0.7665,
+            "success_rate": 0.9272,
+            "successful_episodes": 191,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 29.2,
+            "mean_speed_mps": 4.807,
+            "energy_score": 0.8267,
+            "directness_score": 0.3144
+          },
+          "freighter": {
+            "plant": {
+              "tau_heading_s": 8.0,
+              "tau_speed_s": 10.0,
+              "max_yaw_rate_deg_s": 6.0
+            },
+            "mission_score": 0.8136,
+            "nav_score_strict": 0.7107,
+            "success_rate": 0.9806,
+            "successful_episodes": 202,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 32.41,
+            "mean_speed_mps": 5.965,
+            "energy_score": 0.7248,
+            "directness_score": 0.3332
+          },
+          "nominal_usv": {
+            "plant": {
+              "tau_heading_s": 3.0,
+              "tau_speed_s": 4.0,
+              "max_yaw_rate_deg_s": 15.0
+            },
+            "mission_score": 0.8268,
+            "nav_score_strict": 0.5163,
+            "success_rate": 0.9757,
+            "successful_episodes": 201,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 28.42,
+            "mean_speed_mps": 7.991,
+            "energy_score": 0.5291,
+            "directness_score": 0.4094
+          },
+          "patrol_craft": {
+            "plant": {
+              "tau_heading_s": 1.5,
+              "tau_speed_s": 2.0,
+              "max_yaw_rate_deg_s": 22.0
+            },
+            "mission_score": 0.8137,
+            "nav_score_strict": 0.45,
+            "success_rate": 0.9806,
+            "successful_episodes": 202,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 25.25,
+            "mean_speed_mps": 8.789,
+            "energy_score": 0.4589,
+            "directness_score": 0.3483
+          },
+          "jetski": {
+            "plant": {
+              "tau_heading_s": 0.6,
+              "tau_speed_s": 0.8,
+              "max_yaw_rate_deg_s": 45.0
+            },
+            "mission_score": 0.8002,
+            "nav_score_strict": 0.4243,
+            "success_rate": 0.9757,
+            "successful_episodes": 201,
+            "eval_scenarios": 206,
+            "collision_rate": 0.0,
+            "cpa_unsafe_rate": 0.0,
+            "mean_final_range_m": 22.36,
+            "mean_speed_mps": 9.042,
+            "energy_score": 0.4349,
+            "directness_score": 0.2822
+          }
+        },
+        "nominal_mission_score": 0.8268,
+        "nominal_success_rate": 0.9757,
+        "mean_class_mission_score": 0.8126,
+        "mean_class_success_rate": 0.968,
+        "worst_class": {
+          "name": "jetski",
+          "mission_score": 0.8002,
+          "success_rate": 0.9757
+        },
+        "robustness_gap_mission_score": 0.0142,
+        "robustness_gap_success_rate": 0.0077,
+        "monte_carlo": {
+          "samples": 10,
+          "scenarios_per_sample": 40,
+          "draws": [
+            {
+              "plant": {
+                "tau_heading_s": 2.78,
+                "tau_speed_s": 3.862,
+                "max_yaw_rate_deg_s": 13.66
+              },
+              "mission_score": 0.8352,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.083,
+                "tau_speed_s": 1.6,
+                "max_yaw_rate_deg_s": 24.92
+              },
+              "mission_score": 0.8106,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.763,
+                "tau_speed_s": 9.044,
+                "max_yaw_rate_deg_s": 5.3
+              },
+              "mission_score": 0.7934,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.988,
+                "tau_speed_s": 3.651,
+                "max_yaw_rate_deg_s": 13.04
+              },
+              "mission_score": 0.8202,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 6.33,
+                "tau_speed_s": 7.474,
+                "max_yaw_rate_deg_s": 5.96
+              },
+              "mission_score": 0.7926,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.881,
+                "tau_speed_s": 2.836,
+                "max_yaw_rate_deg_s": 12.09
+              },
+              "mission_score": 0.7978,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.75,
+                "tau_speed_s": 3.913,
+                "max_yaw_rate_deg_s": 10.9
+              },
+              "mission_score": 0.801,
+              "success_rate": 1.0
+            },
+            {
+              "plant": {
+                "tau_heading_s": 1.056,
+                "tau_speed_s": 1.405,
+                "max_yaw_rate_deg_s": 28.69
+              },
+              "mission_score": 0.7979,
+              "success_rate": 0.975
+            },
+            {
+              "plant": {
+                "tau_heading_s": 10.076,
+                "tau_speed_s": 13.161,
+                "max_yaw_rate_deg_s": 4.16
+              },
+              "mission_score": 0.8183,
+              "success_rate": 0.95
+            },
+            {
+              "plant": {
+                "tau_heading_s": 2.392,
+                "tau_speed_s": 3.287,
+                "max_yaw_rate_deg_s": 13.36
+              },
+              "mission_score": 0.8181,
+              "success_rate": 0.975
+            }
+          ],
+          "mean_mission_score": 0.8085,
+          "std_mission_score": 0.0134,
+          "p10_mission_score": 0.7933,
+          "mean_success_rate": 0.9825,
+          "std_success_rate": 0.016,
+          "p10_success_rate": 0.9725,
+          "min_success_rate": 0.95
+        },
+        "tail_risk": {
+          "p10_success_rate": 0.9725,
+          "p10_mission_score": 0.7933,
+          "worst_class_name": "jetski",
+          "worst_class_success_rate": 0.9757,
+          "worst_class_mission_score": 0.8002
+        }
+      },
+      "sailing": null,
+      "colregs": null,
+      "reproduction": {
+        "prepare": ".venv/bin/python prepare.py",
+        "train": "git show a0b074d2ff04f74902c84e60702b4613caca358c:boat_nav_rl/models/vessels/model.zip > runs/pr33-baseline.zip && PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/train_slow_vessels.py --checkpoint runs/pr33-baseline.zip --slow-hull-refine --arrival-assist --updates 90 --stall-penalty 2.0 --ent-coef 0.003",
+        "select": "step-491520",
+        "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$run_id\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
+        "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$run_id\"",
+        "train_source_commit": "104ca26be77847524fa78326b85f4807fd36e22b",
+        "evaluation_note": "Train at train_source_commit, then evaluate the resulting checkpoint with the updated policy code. The checkpoint weights are unchanged; the approach assist is disabled inside the 50 m hold zone."
+      }
     }
   ]
 }
