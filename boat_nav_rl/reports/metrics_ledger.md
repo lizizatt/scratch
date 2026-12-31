@@ -549,20 +549,20 @@ The unchanged schema-v8 C++ header and ONNX exporter retain 92 inputs, 2 actions
 
 The PR #33 checkpoint left 25 cargo and all 16 freighter failures nearly stationary with a zero speed command outside the active waypoint's 50 m zone. Multi-leg cases accounted for 13 of the 31 cargo failures and 10 of the 16 freighter failures. Extending replay to the configured mission limit recovered only four cargo cases and no freighter cases; the release comparison keeps the original evaluation protocol.
 
-PPO warm-started from the PR #33 cargo and jitter actors and initialized the new freighter actor from the frozen reference. The reference still supplies the full action at nominal yaw authority or higher. A low-speed approach assist in clear water aligns the vessel with the active waypoint and tapers commanded speed near its center. Training expanded the slow-hull stall penalty cutoff from 200 to 600 m and sampled the 26 intermediate-hold scenarios at six times the weight of other training scenarios (156 of 511 sampling slots). The selected checkpoint used 491,520 PPO transitions on a Tesla T4 with seed 24, 512 CUDA environments and no current.
+PPO warm-started from the PR #33 cargo and jitter actors and initialized the new freighter actor from the frozen reference. The reference still supplies the full action at nominal yaw authority or higher. A low-speed approach assist in clear water aligns the vessel with the active waypoint and tapers commanded speed on approach. Inside the 50 m zone the assist is disabled so the actor can stop and hold. With the same weights, cargo now completes `multi_leg_2x_06` in 322 steps; before the fix it reached the 330-step evaluation cap without success. Training expanded the slow-hull stall penalty cutoff from 200 to 600 m and sampled the 26 intermediate-hold scenarios at six times the weight of other training scenarios (156 of 511 sampling slots). The selected checkpoint used 491,520 PPO transitions on a Tesla T4 with seed 24, 512 CUDA environments and no current.
 
 Each fixed hull ran the same 206 held-out, current-free navigation scenarios; Monte Carlo used the same 10 seeded plant draws × 40 scenarios. Cells show success / mission score.
 
 | Vessel or aggregate | PR #33 baseline | Waypoint recovery |
 | --- | ---: | ---: |
-| Cargo ship | 175/206 / 0.7591 | 190/206 / 0.8167 |
-| Freighter | 190/206 / 0.8074 | 202/206 / 0.8189 |
+| Cargo ship | 175/206 / 0.7591 | 191/206 / 0.8088 |
+| Freighter | 190/206 / 0.8074 | 202/206 / 0.8136 |
 | Nominal USV | 201/206 / 0.8268 | 201/206 / 0.8268 |
 | Patrol craft | 202/206 / 0.8137 | 202/206 / 0.8137 |
 | Jetski | 201/206 / 0.8002 | 201/206 / 0.8002 |
-| Class mean | 94.08% / 0.8014 | 96.70% / 0.8153 |
-| MC p10 | 92.25% / 0.7786 | 97.00% / 0.7977 |
+| Class mean | 94.08% / 0.8014 | 96.80% / 0.8126 |
+| MC p10 | 92.25% / 0.7786 | 97.25% / 0.7933 |
 
-Promoted `slow_vessels_20261231_153028/step-491520` to [models/vessels/model.zip](../models/vessels/model.zip). These are checkpoint-selection results, not an independent post-selection estimate. The [JSON ledger](metrics_ledger.json) records individual Monte Carlo draws and reproduction commands.
+Promoted `slow_vessels_20261231_153028/step-491520` to [models/vessels/model.zip](../models/vessels/model.zip). These are checkpoint-selection results, not an independent post-selection estimate. The [JSON ledger](metrics_ledger.json) records individual Monte Carlo draws and reproduction commands. To recreate the weights, train at the recorded source commit; evaluate and export with the in-zone bypass enabled.
 
 The unchanged schema-v8 C++ header and ONNX exporter retain 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO across 2,880 observations (all five fixed hulls and ten seeded Monte Carlo draws), with maximum normalized differences of `4.77e-07` for circular heading and `5.96e-07` for speed.

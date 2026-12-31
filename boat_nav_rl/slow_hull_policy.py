@@ -37,7 +37,10 @@ class _SlowHullActionHead(nn.Module):
         alignment = (heading.sin() * obs[:, goal] + heading.cos() * obs[:, goal + 1]).clamp(0, 1)
         slow_weight = ((_NOMINAL_LOG_YAW - log_yaw[:, 0]) / 0.20).clamp(0, 1)
         clear = (obs[:, P.OBS_MASK_OFFSET:goal] == 0).all(dim=1)
-        enabled = (slow_weight > 0) & clear & (obs[:, P.OBS_HAS_GOAL_OFFSET] > 0.5)
+        enabled = (
+            (slow_weight > 0) & clear & (obs[:, P.OBS_HAS_GOAL_OFFSET] > 0.5)
+            & (distance >= P.GOAL_SUCCESS_RANGE_M)
+        )
         target_speed = ((distance - 27.0) * 0.085).clamp(0, 5)
         speed_floor = target_speed * slow_weight * alignment
         speed_span = P.V_MAX_MPS - P.V_MIN_MPS

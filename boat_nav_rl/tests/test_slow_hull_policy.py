@@ -148,7 +148,7 @@ class TestSlowHullPolicy(unittest.TestCase):
             policy_kwargs={"net_arch": {"pi": [8], "vf": [8]}, "refine_jitter": True,
                            "refine_freighter": True, "arrival_assist": True},
         ).policy
-        obs = torch.zeros(6, P.OBS_DIM)
+        obs = torch.zeros(7, P.OBS_DIM)
         obs[:, P.OBS_GOAL_OFFSET + 1] = 1.0
         obs[:, P.OBS_GOAL_OFFSET + 2] = 100 / P.RANGE_SCALE_M
         obs[:, P.OBS_HAS_GOAL_OFFSET] = 1.0
@@ -158,6 +158,7 @@ class TestSlowHullPolicy(unittest.TestCase):
         obs[3, P.OBS_MASK_OFFSET] = 1.0
         obs[4, P.OBS_PLANT_OFFSET + 2] = 0.0
         obs[5, P.OBS_GOAL_OFFSET + 2] = 10 / P.RANGE_SCALE_M
+        obs[6, P.OBS_GOAL_OFFSET + 2] = 49 / P.RANGE_SCALE_M
         action = torch.tensor([[0.5, -1.0]]).expand(len(obs), 2)
         log_yaw = obs[:, P.OBS_PLANT_OFFSET + 2:P.OBS_PLANT_OFFSET + 3]
         assisted = policy.action_net._assist_approach(obs, action, log_yaw)

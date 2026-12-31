@@ -5,7 +5,7 @@
   "results": [
     [
       "Reached goal (cargo_ship)",
-      "92.23%"
+      "92.72%"
     ],
     [
       "Reached goal (freighter)",
@@ -25,11 +25,11 @@
     ],
     [
       "Class mean",
-      "96.70%"
+      "96.80%"
     ],
     [
       "Seeded MC p10",
-      "97.00%"
+      "97.25%"
     ],
     [
       "Scenarios",
