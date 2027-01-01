@@ -308,8 +308,106 @@ class TrainingMixTests(unittest.TestCase):
                 self.assertEqual(float(sim.surge_turbulence[i]) != 0.0, regime == "realistic")
                 self.assertEqual(float(sim.gust_speed_fraction[i]) > 0.0, disturbed)
 
+    def test_strong_current_mixture_only_applies_to_drifting_regimes(self) -> None:
+        sim = sailing_train.MixedRegimeSailingSim(512, seed=3, strong_current_fraction=0.5)
+        sim.reset()
+        current = torch.hypot(sim.current_x, sim.current_y)
+        for name in ("steady_current", "realistic"):
+            speeds = current[sim.regime == sailing_train.TRAIN_REGIMES.index(name)]
+            self.assertTrue(bool((speeds < P.CURRENT_MAX_MPS).any()))
+            self.assertTrue(bool((speeds > P.CURRENT_MAX_MPS).any()))
+            self.assertLessEqual(float(speeds.max()), 1.6)
+        self.assertTrue(bool((current[~sim.drifting] == 0.0).all()))
+        sim.reset_indices(torch.empty(0, dtype=torch.long))
+        torch.testing.assert_close(torch.hypot(sim.current_x, sim.current_y), current)
+        with self.assertRaisesRegex(ValueError, "strong_current_fraction"):
+            sailing_train.MixedRegimeSailingSim(4, strong_current_fraction=1.1)
+
+    def test_maneuver_penalty_only_changes_reward_on_the_crossing(self) -> None:
+        cases = [case(heading=math.radians(2))]
+        regular = sailing_train.MixedRegimeSailingSim(1)
+        tuned = sailing_train.MixedRegimeSailingSim(1, maneuver_penalty=0.5)
+        regular.reset_to(cases)
+        tuned.reset_to(cases)
+        for turn, expected_delta in ((0.0, 0.0), (-90.0, 0.2)):
+            heading = torch.deg2rad(t(turn))
+            regular_out = regular._advance(heading, t(1), t(0))
+            tuned_out = tuned._advance(heading, t(1), t(0))
+            self.assertEqual(bool(regular_out["tacked"][0]), turn != 0.0)
+            self.assertAlmostEqual(float(regular_out["reward"] - tuned_out["reward"]), expected_delta, places=5)
+        with self.assertRaisesRegex(ValueError, "maneuver_penalty"):
+            sailing_train.MixedRegimeSailingSim(4, maneuver_penalty=-0.1)
+
 
 class TrainExportTests(unittest.TestCase):
+    def test_fine_tune_evaluates_all_conditions_and_checks_calm_setpoints(self) -> None:
+        conditions = []
+
+        def evaluate(controller, cases, **physics):
+            conditions.append((math.hypot(cases[0].current_x, cases[0].current_y), bool(physics)))
+            if cases[0].tws == 0.0:
+                controller(S.SailingSim(len(cases)).reset_to(cases))
+            return {"overall": {}}
+
+        with patch.object(S, "evaluate", side_effect=evaluate):
+            report = sailing_train.evaluate_fine_tune(S.direct_controller)
+        self.assertEqual(
+            list(report), ["steady", "steady_0.4", "realistic", "calm", "realistic_1.0", "realistic_1.5"]
+        )
+        np.testing.assert_allclose([mps for mps, _ in conditions], [0, 0.4, 0, 0, 1, 1.5])
+        self.assertEqual([weather for _, weather in conditions], [False, False, True, True, True, True])
+        self.assertTrue(report["calm"]["finite"])
+        self.assertEqual(report["calm"]["max_speed_setpoint"], 0.0)
+
+        def invalid_controller(obs):
+            return torch.full((len(obs), 2), float("nan"))
+
+        with patch.object(S, "evaluate", side_effect=evaluate):
+            report = sailing_train.evaluate_fine_tune(invalid_controller)
+        self.assertFalse(report["calm"]["finite"])
+
+    def test_selection_requires_completion_and_calm_safety(self) -> None:
+        row = dict(episodes=155, success_rate=1.0, mean_vmg_efficiency=0.8, mean_upwind_vmg_efficiency=0.7)
+        report = {
+            name: {"overall": row.copy()} for name in (
+                "steady", "steady_0.4", "realistic", "realistic_1.0", "realistic_1.5",
+            )
+        }
+        report["calm"] = dict(finite=True, max_speed_setpoint=0.0)
+        score = sailing_train.selection_score(report)
+        self.assertAlmostEqual(score, 0.825)
+        report["realistic_1.5"]["overall"]["success_rate"] = 0.8
+        self.assertLess(sailing_train.selection_score(report), score)
+        report["calm"]["max_speed_setpoint"] = 0.01
+        self.assertIsNone(sailing_train.selection_score(report))
+        report["calm"]["max_speed_setpoint"] = 0.0
+        report["realistic"]["overall"]["success_rate"] = 154 / 155
+        self.assertIsNone(sailing_train.selection_score(report))
+
+    def test_fine_tune_loads_and_saves_a_gate_passing_checkpoint(self) -> None:
+        env = sailing_train.SailingVecEnv(4, "cpu")
+        model = sailing_train.make_model(env, "cpu", n_steps=2, batch_size=8, n_epochs=1, seed=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            parent = path / "parent.zip"
+            model.save(parent)
+            kwargs = dict(checkpoint=parent, total_timesteps=16, eval_interval=8, n_envs=4,
+                          device="cpu", start_lr=1e-4, end_lr=5e-5, ent_coef=0.0005, runs_dir=path)
+            with self.assertRaisesRegex(ValueError, "must be positive"):
+                sailing_train.fine_tune(**{**kwargs, "total_timesteps": 0})
+            with patch.object(sailing_train, "evaluate_fine_tune", return_value={}), patch.object(
+                sailing_train, "selection_score", side_effect=[0.9, None],
+            ):
+                run = sailing_train.fine_tune(**kwargs)
+            payload = json.loads((run / "sailing_metrics.json").read_text())
+            self.assertEqual(payload["selected_timesteps"], 8)
+            self.assertEqual(len(payload["evaluations"]), 2)
+            selected = sailing_train.PPO.load(run / "sailing_model.zip")
+            self.assertEqual(selected.num_timesteps, 8)
+            self.assertAlmostEqual(selected.ent_coef, 0.0005)
+            self.assertAlmostEqual(selected.learning_rate(1.0), 1e-4)
+            self.assertAlmostEqual(selected.learning_rate(0.0), 5e-5)
+
     def test_report_separates_calm_wind_and_realistic_weather(self) -> None:
         with patch.object(S, "evaluate", return_value={"overall": {}}) as evaluate:
             report = sailing_train.evaluate_report(None)
