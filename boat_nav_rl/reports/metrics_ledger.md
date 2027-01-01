@@ -212,6 +212,25 @@ run_id=<run_id printed by training>
 .venv/bin/python scripts/export_onnx.py "$run_id"
 ```
 
+### Sailing v2 strong-current fine-tuning (not promoted)
+
+The PR #31 checkpoint was fine-tuned on a Tesla T4 (PyTorch 2.16.0+cu132, 4,096 environments, seed 0). The first pass took 32,243,712 additional PPO steps and 1,360.6 s including evaluations; learning rate decayed from `1.5e-4` to `3e-5` with entropy coefficient `0.001`. The four fixed regimes were unchanged. On reset, each drifting regime sampled current magnitude from 0–0.5 or 0.5–1.6 m/s with equal probability and uniform direction. The schema's current normalization stayed at 0.5 m/s.
+
+Checkpoints were ranked only after matching 155/155 on all three standard wind suites and passing the calm-wind finite/zero-speed check. The score weights four terms equally: mean overall and upwind VMG efficiency across the three standard wind suites, and mean completion and overall efficiency across the two realistic strong-current suites. The highest score was at 21,233,664 additional steps. A second pass from that checkpoint trained 5,505,024 more steps with 65% strong currents, a 0.5 maneuver penalty (up from 0.3), LR decaying from `9e-5` to `3e-5`, and entropy coefficient `0.0005`; neither evaluated checkpoint beat the first pass.
+
+| Suite | Completion, PR #31 → candidate | Course VMG (m/s) | Overall efficiency | Upwind efficiency |
+|---|---:|---:|---:|---:|
+| Steady | 155/155 → 155/155 | 2.5850 → 2.5833 | 0.8867 → 0.8861 | 0.8406 → 0.8400 |
+| Steady + 0.4 m/s current | 155/155 → 155/155 | 2.5651 → 2.5635 | 0.8801 → 0.8796 | 0.8379 → 0.8358 |
+| Gusts + waves + turbulence | 155/155 → 155/155 | 2.4295 → 2.4236 | 0.8356 → 0.8336 | 0.7636 → 0.7620 |
+| Calm (0 m/s wind) | 0/6 → 0/6 | 0.0086 → 0.0060 | 0.0000 → 0.0000 | 0.0000 → 0.0000 |
+| Realistic + 1.0 m/s current | 150/155 → 150/155 | 2.3057 → 2.3021 | 0.7842 → 0.7830 | 0.7387 → 0.7332 |
+| Realistic + 1.5 m/s current | 129/155 → 132/155 | 2.0401 → 2.0672 | 0.6990 → 0.7103 | 0.6800 → 0.6980 |
+
+Both policies were finite throughout the calm suite and commanded exactly 0.0 m/s maximum speed. The candidate gained three arrivals at 1.5 m/s, including a move from 13/20 to 15/20 on beam reaches. Its steady through-water upwind efficiency (0.8400) remained below scripted layline (0.8413). An earlier snapshot reached 0.8440 steady upwind, but still did not improve 1.0 m/s realistic completion. **PR #31 remains the shipped policy:** the highest-ranked candidate improved 1.5 m/s robustness, but not the standard-suite efficiency or 1.0 m/s robustness. This benchmark is also the selection suite, not independent post-selection validation.
+
+The unchanged exporter produced a schema v2 graph with 26 inputs and 2 outputs. ONNX Runtime 1.32.0 matched deterministic PPO setpoints on 19,404 observations sampled every 10 s from the six suites. The maximum normalized differences were `4.55e-07` for circular heading and `1.73e-06` for speed; all 540 calm-wind speed setpoints were exactly zero. The [JSON ledger](metrics_ledger.json) includes reproduction commands and per-category strong-current results.
+
 ## Motorsailing
 
 ### Historical schema v1 baseline

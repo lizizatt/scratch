@@ -5926,6 +5926,578 @@
         "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$jitter_run_id/step-819200\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
         "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$jitter_run_id/step-819200\""
       }
+    },
+    {
+      "stage": "stage3_sailing_v2_current_fine_tune",
+      "run_id": "20270101_153317_sailing",
+      "obs_schema_version": 2,
+      "obs_dim": 26,
+      "parent_run_id": "20261227_152658_sailing",
+      "parent_checkpoint": "models/sailing/sailing_model.zip",
+      "parent_timesteps": 62132224,
+      "selected_timesteps": 21233664,
+      "eval_seed": 7100,
+      "arrival_radius_m": 50,
+      "max_episode_steps": 900,
+      "training": {
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.16.0+cu132",
+        "n_envs": 4096,
+        "seed": 0,
+        "start_lr": 0.00015,
+        "end_lr": 3e-05,
+        "ent_coef": 0.001,
+        "strong_current_fraction": 0.5,
+        "regimes": [
+          "steady",
+          "steady_current",
+          "realistic",
+          "calm_wind"
+        ],
+        "eval_interval": 4000000,
+        "requested_timesteps": 32000000,
+        "elapsed_sec": 1360.6,
+        "maneuver_penalty": 0.3
+      },
+      "promoted": false,
+      "promotion_decision": "Retain PR #31: the highest-scoring candidate did not improve standard-suite efficiency or completion at 1.0 m/s realistic current.",
+      "selection_score": 0.8338333333333334,
+      "selection_candidates": [
+        {
+          "timesteps": 4194304,
+          "score": 0.8310875,
+          "steady_upwind": 0.8413,
+          "realistic_1.5_success_rate": 0.8323
+        },
+        {
+          "timesteps": 8388608,
+          "score": 0.8321333333333333,
+          "steady_upwind": 0.8434,
+          "realistic_1.5_success_rate": 0.8387
+        },
+        {
+          "timesteps": 12582912,
+          "score": 0.8326625000000001,
+          "steady_upwind": 0.844,
+          "realistic_1.5_success_rate": 0.8387
+        },
+        {
+          "timesteps": 16777216,
+          "score": 0.8333833333333334,
+          "steady_upwind": 0.842,
+          "realistic_1.5_success_rate": 0.8452
+        },
+        {
+          "timesteps": 21233664,
+          "score": 0.8338333333333334,
+          "steady_upwind": 0.84,
+          "realistic_1.5_success_rate": 0.8516
+        },
+        {
+          "timesteps": 25427968,
+          "score": 0.8335791666666666,
+          "steady_upwind": 0.8399,
+          "realistic_1.5_success_rate": 0.8516
+        },
+        {
+          "timesteps": 29884416,
+          "score": 0.8331583333333333,
+          "steady_upwind": 0.8403,
+          "realistic_1.5_success_rate": 0.8452
+        },
+        {
+          "timesteps": 32243712,
+          "score": 0.8337041666666667,
+          "steady_upwind": 0.8416,
+          "realistic_1.5_success_rate": 0.8452
+        }
+      ],
+      "baseline": {
+        "steady": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.585,
+            "mean_downwind_vmg_efficiency": 0.9621,
+            "mean_downwind_vmg_mps": 2.7512,
+            "mean_gybes": 0.5677,
+            "mean_no_go_time_frac": 0.0311,
+            "mean_path_ratio": 1.2338,
+            "success_rate": 1.0,
+            "mean_tacks": 1.1484,
+            "mean_time_sec": 190.6516,
+            "mean_upwind_vmg_efficiency": 0.8406,
+            "mean_upwind_vmg_mps": 1.6688,
+            "mean_vmg_efficiency": 0.8867
+          }
+        },
+        "steady_0.4": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.5651,
+            "mean_downwind_vmg_efficiency": 0.961,
+            "mean_downwind_vmg_mps": 2.7343,
+            "mean_gybes": 0.5742,
+            "mean_no_go_time_frac": 0.0326,
+            "mean_path_ratio": 1.2436,
+            "success_rate": 1.0,
+            "mean_tacks": 1.1871,
+            "mean_time_sec": 195.4258,
+            "mean_upwind_vmg_efficiency": 0.8379,
+            "mean_upwind_vmg_mps": 1.657,
+            "mean_vmg_efficiency": 0.8801
+          }
+        },
+        "realistic": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.4295,
+            "mean_downwind_vmg_efficiency": 0.9397,
+            "mean_downwind_vmg_mps": 2.6625,
+            "mean_gybes": 0.6387,
+            "mean_no_go_time_frac": 0.0354,
+            "mean_path_ratio": 1.2547,
+            "success_rate": 1.0,
+            "mean_tacks": 1.3161,
+            "mean_time_sec": 203.9613,
+            "mean_upwind_vmg_efficiency": 0.7636,
+            "mean_upwind_vmg_mps": 1.5013,
+            "mean_vmg_efficiency": 0.8356
+          }
+        },
+        "calm": {
+          "overall": {
+            "episodes": 6,
+            "mean_course_vmg_mps": 0.0086,
+            "mean_downwind_vmg_efficiency": 0.0,
+            "mean_downwind_vmg_mps": 0.0164,
+            "mean_gybes": 0.0,
+            "mean_no_go_time_frac": 0.0,
+            "mean_path_ratio": 0.0407,
+            "success_rate": 0.0,
+            "mean_tacks": 0.0,
+            "mean_time_sec": 900.0,
+            "mean_upwind_vmg_efficiency": 0.0,
+            "mean_upwind_vmg_mps": 0.0032,
+            "mean_vmg_efficiency": 0.0
+          },
+          "finite": true,
+          "max_speed_setpoint": 0.0
+        },
+        "realistic_1.0": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.3057,
+            "mean_downwind_vmg_efficiency": 0.927,
+            "mean_downwind_vmg_mps": 2.6429,
+            "mean_gybes": 0.6903,
+            "mean_no_go_time_frac": 0.0392,
+            "mean_path_ratio": 1.4114,
+            "success_rate": 0.9677,
+            "mean_tacks": 1.8516,
+            "mean_time_sec": 252.5484,
+            "mean_upwind_vmg_efficiency": 0.7387,
+            "mean_upwind_vmg_mps": 1.4659,
+            "mean_vmg_efficiency": 0.7842
+          },
+          "per_category": {
+            "upwind": [
+              47,
+              50,
+              1.5929,
+              0.7541
+            ],
+            "close_reach": [
+              20,
+              20,
+              2.329,
+              0.7001
+            ],
+            "beam_reach": [
+              20,
+              20,
+              3.0323,
+              0.7829
+            ],
+            "broad_reach": [
+              20,
+              20,
+              3.2783,
+              0.8993
+            ],
+            "downwind": [
+              30,
+              30,
+              2.7287,
+              0.8989
+            ],
+            "windward_leeward": [
+              13,
+              15,
+              1.5392,
+              0.6156
+            ]
+          }
+        },
+        "realistic_1.5": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.0401,
+            "mean_downwind_vmg_efficiency": 0.9158,
+            "mean_downwind_vmg_mps": 2.5559,
+            "mean_gybes": 1.071,
+            "mean_no_go_time_frac": 0.0454,
+            "mean_path_ratio": 1.8673,
+            "success_rate": 0.8323,
+            "mean_tacks": 2.7032,
+            "mean_time_sec": 355.2129,
+            "mean_upwind_vmg_efficiency": 0.68,
+            "mean_upwind_vmg_mps": 1.3544,
+            "mean_vmg_efficiency": 0.699
+          },
+          "per_category": {
+            "upwind": [
+              40,
+              50,
+              1.5094,
+              0.7319
+            ],
+            "close_reach": [
+              17,
+              20,
+              1.9483,
+              0.5786
+            ],
+            "beam_reach": [
+              13,
+              20,
+              2.0708,
+              0.4825
+            ],
+            "broad_reach": [
+              19,
+              20,
+              3.1163,
+              0.8604
+            ],
+            "downwind": [
+              29,
+              30,
+              2.6504,
+              0.8547
+            ],
+            "windward_leeward": [
+              11,
+              15,
+              1.2352,
+              0.512
+            ]
+          }
+        },
+        "steady_1.0": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.4665,
+            "mean_downwind_vmg_efficiency": 0.9464,
+            "mean_downwind_vmg_mps": 2.7214,
+            "mean_gybes": 0.6065,
+            "mean_no_go_time_frac": 0.0372,
+            "mean_path_ratio": 1.348,
+            "success_rate": 0.9742,
+            "mean_tacks": 1.5226,
+            "mean_time_sec": 230.5097,
+            "mean_upwind_vmg_efficiency": 0.8191,
+            "mean_upwind_vmg_mps": 1.6319,
+            "mean_vmg_efficiency": 0.8372
+          }
+        },
+        "steady_1.5": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.2056,
+            "mean_downwind_vmg_efficiency": 0.9321,
+            "mean_downwind_vmg_mps": 2.6161,
+            "mean_gybes": 0.4129,
+            "mean_no_go_time_frac": 0.0552,
+            "mean_path_ratio": 1.733,
+            "success_rate": 0.8516,
+            "mean_tacks": 2.1935,
+            "mean_time_sec": 328.4129,
+            "mean_upwind_vmg_efficiency": 0.7579,
+            "mean_upwind_vmg_mps": 1.511,
+            "mean_vmg_efficiency": 0.749
+          }
+        },
+        "layline": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.5574,
+            "mean_downwind_vmg_efficiency": 0.8927,
+            "mean_downwind_vmg_mps": 2.5846,
+            "mean_gybes": 0.3548,
+            "mean_no_go_time_frac": 0.02,
+            "mean_path_ratio": 1.2461,
+            "success_rate": 1.0,
+            "mean_tacks": 0.5677,
+            "mean_time_sec": 192.0387,
+            "mean_upwind_vmg_efficiency": 0.8413,
+            "mean_upwind_vmg_mps": 1.6756,
+            "mean_vmg_efficiency": 0.8769
+          }
+        }
+      },
+      "fine_tuned": {
+        "steady": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.5833,
+            "mean_downwind_vmg_efficiency": 0.9656,
+            "mean_downwind_vmg_mps": 2.7326,
+            "mean_gybes": 0.5806,
+            "mean_no_go_time_frac": 0.0313,
+            "mean_path_ratio": 1.2395,
+            "success_rate": 1.0,
+            "mean_tacks": 1.1613,
+            "mean_time_sec": 190.8065,
+            "mean_upwind_vmg_efficiency": 0.84,
+            "mean_upwind_vmg_mps": 1.6682,
+            "mean_vmg_efficiency": 0.8861
+          }
+        },
+        "steady_0.4": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.5635,
+            "mean_downwind_vmg_efficiency": 0.9634,
+            "mean_downwind_vmg_mps": 2.742,
+            "mean_gybes": 0.5548,
+            "mean_no_go_time_frac": 0.0327,
+            "mean_path_ratio": 1.2492,
+            "success_rate": 1.0,
+            "mean_tacks": 1.2194,
+            "mean_time_sec": 195.4968,
+            "mean_upwind_vmg_efficiency": 0.8358,
+            "mean_upwind_vmg_mps": 1.6553,
+            "mean_vmg_efficiency": 0.8796
+          }
+        },
+        "realistic": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.4236,
+            "mean_downwind_vmg_efficiency": 0.9473,
+            "mean_downwind_vmg_mps": 2.6722,
+            "mean_gybes": 0.6452,
+            "mean_no_go_time_frac": 0.0345,
+            "mean_path_ratio": 1.2665,
+            "success_rate": 1.0,
+            "mean_tacks": 1.3677,
+            "mean_time_sec": 204.671,
+            "mean_upwind_vmg_efficiency": 0.762,
+            "mean_upwind_vmg_mps": 1.5002,
+            "mean_vmg_efficiency": 0.8336
+          }
+        },
+        "calm": {
+          "overall": {
+            "episodes": 6,
+            "mean_course_vmg_mps": 0.006,
+            "mean_downwind_vmg_efficiency": 0.0,
+            "mean_downwind_vmg_mps": 0.0163,
+            "mean_gybes": 0.0,
+            "mean_no_go_time_frac": 0.0,
+            "mean_path_ratio": 0.0407,
+            "success_rate": 0.0,
+            "mean_tacks": 0.0,
+            "mean_time_sec": 900.0,
+            "mean_upwind_vmg_efficiency": 0.0,
+            "mean_upwind_vmg_mps": 0.0033,
+            "mean_vmg_efficiency": 0.0
+          },
+          "finite": true,
+          "max_speed_setpoint": 0.0
+        },
+        "realistic_1.0": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.3021,
+            "mean_downwind_vmg_efficiency": 0.9231,
+            "mean_downwind_vmg_mps": 2.6275,
+            "mean_gybes": 0.6323,
+            "mean_no_go_time_frac": 0.0377,
+            "mean_path_ratio": 1.4256,
+            "success_rate": 0.9677,
+            "mean_tacks": 1.8516,
+            "mean_time_sec": 252.9161,
+            "mean_upwind_vmg_efficiency": 0.7332,
+            "mean_upwind_vmg_mps": 1.4574,
+            "mean_vmg_efficiency": 0.783
+          },
+          "per_category": {
+            "upwind": [
+              47,
+              50,
+              1.5864,
+              0.7509
+            ],
+            "close_reach": [
+              20,
+              20,
+              2.3245,
+              0.699
+            ],
+            "beam_reach": [
+              20,
+              20,
+              3.0207,
+              0.7805
+            ],
+            "broad_reach": [
+              20,
+              20,
+              3.2752,
+              0.8982
+            ],
+            "downwind": [
+              30,
+              30,
+              2.7354,
+              0.9007
+            ],
+            "windward_leeward": [
+              13,
+              15,
+              1.5362,
+              0.6165
+            ]
+          }
+        },
+        "realistic_1.5": {
+          "overall": {
+            "episodes": 155,
+            "mean_course_vmg_mps": 2.0672,
+            "mean_downwind_vmg_efficiency": 0.9192,
+            "mean_downwind_vmg_mps": 2.5642,
+            "mean_gybes": 0.8258,
+            "mean_no_go_time_frac": 0.0428,
+            "mean_path_ratio": 1.8822,
+            "success_rate": 0.8516,
+            "mean_tacks": 2.6968,
+            "mean_time_sec": 351.2323,
+            "mean_upwind_vmg_efficiency": 0.698,
+            "mean_upwind_vmg_mps": 1.3834,
+            "mean_vmg_efficiency": 0.7103
+          },
+          "per_category": {
+            "upwind": [
+              41,
+              50,
+              1.5579,
+              0.7549
+            ],
+            "close_reach": [
+              17,
+              20,
+              1.9713,
+              0.584
+            ],
+            "beam_reach": [
+              15,
+              20,
+              2.1277,
+              0.5062
+            ],
+            "broad_reach": [
+              19,
+              20,
+              3.1064,
+              0.8565
+            ],
+            "downwind": [
+              29,
+              30,
+              2.6573,
+              0.8561
+            ],
+            "windward_leeward": [
+              11,
+              15,
+              1.2465,
+              0.5156
+            ]
+          }
+        }
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_dim": 26,
+        "action_dim": 2,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 19404,
+        "observations_by_condition": {
+          "steady": 3031,
+          "steady_0.4": 3103,
+          "realistic": 3242,
+          "calm": 540,
+          "realistic_1.0": 3981,
+          "realistic_1.5": 5507
+        },
+        "max_abs_heading_diff_normalized": 4.553459446675167e-07,
+        "max_abs_speed_diff_normalized": 1.7285346984863281e-06,
+        "calm_max_speed_setpoint": 0.0
+      },
+      "reproduction": {
+        "parent": "git show 81e69c1:boat_nav_rl/models/sailing/sailing_model.zip > runs/sailing_pr31.zip",
+        "train": "OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m sailing_train --checkpoint runs/sailing_pr31.zip --total-timesteps 32000000 --eval-interval 4000000",
+        "export_onnx": "OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$run_id\"",
+        "test": "OMP_NUM_THREADS=1 .venv/bin/python run_tests.py",
+        "polish": "OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m sailing_train --checkpoint \"runs/$pilot_run_id/sailing_model.zip\" --total-timesteps 5500000 --eval-interval 2621440 --start-lr 9e-5 --end-lr 3e-5 --ent-coef 0.0005 --strong-current-fraction 0.65 --maneuver-penalty 0.5"
+      },
+      "polish": {
+        "run_id": "20270101_155539_sailing",
+        "training": {
+          "device": "cuda",
+          "gpu": "Tesla T4",
+          "torch_version": "2.16.0+cu132",
+          "n_envs": 4096,
+          "seed": 0,
+          "start_lr": 9e-05,
+          "end_lr": 3e-05,
+          "ent_coef": 0.0005,
+          "strong_current_fraction": 0.65,
+          "regimes": [
+            "steady",
+            "steady_current",
+            "realistic",
+            "calm_wind"
+          ],
+          "maneuver_penalty": 0.5,
+          "eval_interval": 2621440,
+          "requested_timesteps": 5500000,
+          "elapsed_sec": 291.5
+        },
+        "parent_checkpoint": "runs/20270101_153317_sailing/sailing_model.zip",
+        "selection_candidates": [
+          {
+            "timesteps": 2621440,
+            "score": 0.8336333333333333,
+            "steady_upwind": 0.8395,
+            "realistic_1.5_success_rate": 0.8516
+          },
+          {
+            "timesteps": 5505024,
+            "score": 0.8331208333333333,
+            "steady_upwind": 0.8403,
+            "realistic_1.5_success_rate": 0.8452
+          }
+        ]
+      },
+      "per_category_columns": [
+        "arrivals",
+        "episodes",
+        "course_vmg_mps",
+        "vmg_efficiency"
+      ]
     }
   ]
 }

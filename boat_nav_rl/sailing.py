@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -293,6 +294,8 @@ def build_eval_cases(
 class SailingSim:
     """Batched sailing environment; all state lives on `device`."""
 
+    maneuver_penalty = W_MANEUVER
+
     def __init__(
         self,
         n_envs: int,
@@ -555,7 +558,7 @@ class SailingSim:
             + W_ARRIVAL * arrived.float()
             - W_TIME
             - W_SMOOTH * turn.abs()
-            - W_MANEUVER * (tacked | gybed).float()
+            - self.maneuver_penalty * (tacked | gybed).float()
         )
         self.prev_a0 = heading_action.clone()
 
@@ -579,6 +582,7 @@ class SailingSim:
         return self._advance(heading, trim, actions[:, 0])
 
 
+@lru_cache(maxsize=4096)
 def optimal_vmg_mps(mark_angle_rad: float, tws: float) -> float:
     """Best sustained speed toward a direction, mixing two headings when that is faster."""
     if tws <= 0.0:

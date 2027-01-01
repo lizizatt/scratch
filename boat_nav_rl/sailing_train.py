@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -12,6 +15,7 @@ import numpy as np
 import torch
 from gymnasium import spaces
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from stable_baselines3.common.vec_env import VecEnv
 
@@ -28,6 +32,7 @@ BATCH_SIZE = 8192
 GAMMA = 0.995
 LEARNING_RATE = 5e-4
 EVAL_CURRENT_MPS = 0.4
+STRONG_EVAL_CURRENTS_MPS = (1.0, 1.5)
 TRAIN_REGIMES = ("steady", "steady_current", "realistic", "calm_wind")
 
 
@@ -48,8 +53,18 @@ class MixedRegimeSailingSim(S.SailingSim):
     arrive, still get only their share of the samples.
     """
 
-    def __init__(self, n_envs: int, device: str = "cpu", **kwargs: Any) -> None:
+    def __init__(
+        self, n_envs: int, device: str = "cpu", *,
+        strong_current_fraction: float = 0.0, maneuver_penalty: float = S.W_MANEUVER,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(n_envs, device, **kwargs)
+        if not 0.0 <= strong_current_fraction <= 1.0:
+            raise ValueError("strong_current_fraction must be between 0 and 1")
+        if not math.isfinite(maneuver_penalty) or maneuver_penalty < 0:
+            raise ValueError("maneuver_penalty must be finite and nonnegative")
+        self.strong_current_fraction = strong_current_fraction
+        self.maneuver_penalty = maneuver_penalty
         self.regime = torch.arange(self.n, device=self.device) % len(TRAIN_REGIMES)
         self.calm = self.regime == TRAIN_REGIMES.index("calm_wind")
         self.sea = self.calm | (self.regime == TRAIN_REGIMES.index("realistic"))
@@ -62,6 +77,13 @@ class MixedRegimeSailingSim(S.SailingSim):
         still = idx[~self.drifting[idx]]
         self.current_x[still] = 0.0
         self.current_y[still] = 0.0
+        if self.current_enabled and self.strong_current_fraction:
+            drift = idx[self.drifting[idx]]
+            strong = drift[self._uniform(drift.numel(), 0.0, 1.0) < self.strong_current_fraction]
+            speed = self._uniform(strong.numel(), S.P.CURRENT_MAX_MPS, 1.6)
+            direction = self._uniform(strong.numel(), -math.pi, math.pi)
+            self.current_x[strong] = speed * torch.sin(direction)
+            self.current_y[strong] = speed * torch.cos(direction)
 
     def _reset_weather(self, idx: torch.Tensor) -> None:
         self.base_tws[idx[self.calm[idx]]] = 0.0
@@ -84,8 +106,8 @@ class SailingVecEnv(VecEnv):
     SIM_KWARGS: Dict[str, Any] = {}
     ACTION_DIM = 2
 
-    def __init__(self, n_envs: int, device: str, seed: int = 0) -> None:
-        self.sim = self.SIM_CLASS(n_envs, device, seed=seed, **self.SIM_KWARGS)
+    def __init__(self, n_envs: int, device: str, seed: int = 0, **sim_kwargs: Any) -> None:
+        self.sim = self.SIM_CLASS(n_envs, device, seed=seed, **{**self.SIM_KWARGS, **sim_kwargs})
         super().__init__(
             n_envs,
             spaces.Box(-np.inf, np.inf, shape=(S.SAILING_OBS_DIM,), dtype=np.float32),
@@ -191,6 +213,152 @@ def evaluate_report(model: PPO) -> Dict[str, Any]:
     }
 
 
+def evaluate_fine_tune(controller: S.Controller) -> Dict[str, Any]:
+    realistic = dict(gusts_enabled=True, waves_enabled=True, turbulence_enabled=True)
+    finite = True
+    max_speed_setpoint = 0.0
+
+    def calm_controller(obs: torch.Tensor) -> torch.Tensor:
+        nonlocal finite, max_speed_setpoint
+        action = controller(obs)
+        setpoints = S.action_to_setpoints(obs, action)
+        finite &= all(bool(torch.isfinite(x).all()) for x in (obs, action, *setpoints))
+        max_speed_setpoint = max(max_speed_setpoint, float(setpoints[1].abs().max()))
+        return action
+
+    steady = S.build_eval_cases()
+    report = {
+        "steady": S.evaluate(controller, steady),
+        "steady_0.4": S.evaluate(controller, S.build_eval_cases(current_mps=EVAL_CURRENT_MPS)),
+        "realistic": S.evaluate(controller, steady, **realistic),
+        "calm": S.evaluate(calm_controller, S.build_eval_cases(calm_wind=True), **realistic),
+    }
+    report["calm"].update(finite=finite, max_speed_setpoint=max_speed_setpoint)
+    for current in STRONG_EVAL_CURRENTS_MPS:
+        report[f"realistic_{current:.1f}"] = S.evaluate(
+            controller, S.build_eval_cases(current_mps=current), **realistic
+        )
+    return report
+
+
+def selection_score(report: Dict[str, Any]) -> Optional[float]:
+    standard = [report[name]["overall"] for name in ("steady", "steady_0.4", "realistic")]
+    calm = report["calm"]
+    if (
+        any(row["episodes"] != 155 or row["success_rate"] != 1.0 for row in standard)
+        or not calm["finite"]
+        or calm["max_speed_setpoint"] != 0.0
+    ):
+        return None
+    strong = [report[f"realistic_{current:.1f}"]["overall"] for current in STRONG_EVAL_CURRENTS_MPS]
+    components = (
+        np.mean([row["mean_vmg_efficiency"] for row in standard]),
+        np.mean([row["mean_upwind_vmg_efficiency"] for row in standard]),
+        np.mean([row["success_rate"] for row in strong]),
+        np.mean([row["mean_vmg_efficiency"] for row in strong]),
+    )
+    return float(np.mean(components)) if all(map(math.isfinite, components)) else None
+
+
+def fine_tune(
+    *, checkpoint: Path, total_timesteps: int, eval_interval: int,
+    n_envs: int = 4096, device: str = "cuda", seed: int = 0,
+    start_lr: float = 1.5e-4, end_lr: float = 3e-5, ent_coef: float = 0.001,
+    strong_current_fraction: float = 0.5, maneuver_penalty: float = S.W_MANEUVER,
+    runs_dir: Path = RUNS_DIR,
+) -> Path:
+    if total_timesteps <= 0 or eval_interval <= 0:
+        raise ValueError("total_timesteps and eval_interval must be positive")
+    if not 0 < end_lr <= start_lr or not math.isfinite(start_lr) or not math.isfinite(ent_coef) or ent_coef < 0:
+        raise ValueError("expected finite 0 < end_lr <= start_lr and ent_coef >= 0")
+    device = resolve_device(device)
+    configure_training_backend(device)
+    env = SailingVecEnv(n_envs, device, seed=seed, strong_current_fraction=strong_current_fraction,
+                        maneuver_penalty=maneuver_penalty)
+
+    def learning_rate(progress: float) -> float:
+        return end_lr + (start_lr - end_lr) * max(0.0, min(1.0, progress))
+
+    model = PPO.load(checkpoint, env=env, device=device, learning_rate=learning_rate,
+                     ent_coef=ent_coef, seed=seed, verbose=1)
+    parent_steps = model.num_timesteps
+    run_dir = runs_dir / datetime.now().strftime("%Y%m%d_%H%M%S_sailing")
+    run_dir.mkdir(parents=True)
+    evaluations = []
+    best_score = -math.inf
+    best_steps = None
+    start = time.monotonic()
+    print(f"[sailing] fine-tuning {checkpoint} on {device}; run={run_dir}", flush=True)
+
+    def evaluate_candidate(path: Path, steps: int) -> None:
+        nonlocal best_score, best_steps
+
+        evaluation = evaluate_fine_tune(policy_controller(PPO.load(path, device="cpu", seed=None)))
+        score = selection_score(evaluation)
+        evaluations.append({"timesteps": steps, "score": score, "evaluation": evaluation})
+        summary = {
+            name: tuple(result["overall"][key] for key in (
+                "success_rate", "mean_vmg_efficiency", "mean_upwind_vmg_efficiency",
+            ))
+            for name, result in evaluation.items()
+        }
+        print(f"[sailing] steps={steps} score={score} {summary}", flush=True)
+        if score is not None and score > best_score:
+            best_score, best_steps = score, steps
+            path.replace(run_dir / f"{CHECKPOINT_NAME}.zip")
+        else:
+            path.unlink()
+        (run_dir / "sailing_metrics.json").write_text(json.dumps({
+            "mode": "sailing",
+            "run_id": run_dir.name,
+            "obs_schema_version": S.SAILING_SCHEMA_VERSION,
+            "obs_dim": S.SAILING_OBS_DIM,
+            "parent_checkpoint": str(checkpoint),
+            "parent_timesteps": parent_steps,
+            "selected_timesteps": best_steps,
+            "training": {
+                "device": device, "gpu": torch_device_info().get("cuda_device") if device == "cuda" else None,
+                "torch_version": torch.__version__, "n_envs": n_envs, "seed": seed,
+                "start_lr": start_lr, "end_lr": end_lr, "ent_coef": ent_coef,
+                "strong_current_fraction": strong_current_fraction, "regimes": list(TRAIN_REGIMES),
+                "maneuver_penalty": maneuver_penalty,
+                "eval_interval": eval_interval, "requested_timesteps": total_timesteps,
+                "elapsed_sec": round(time.monotonic() - start, 1),
+            },
+            "evaluations": evaluations,
+        }, indent=2), encoding="utf-8")
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = None
+        last = 0
+
+        def submit(steps: int) -> None:
+            nonlocal pending, last
+            if pending is not None:
+                pending.result()
+            path = run_dir / f"candidate_{steps}.zip"
+            model.save(path)
+            pending = worker.submit(evaluate_candidate, path, steps)
+            last = steps
+
+        class EvaluateRollouts(BaseCallback):
+            def _on_step(self) -> bool:
+                return True
+
+            def _on_rollout_start(self) -> None:
+                steps = self.num_timesteps
+                if steps > 0 and steps - last >= eval_interval and (pending is None or pending.done()):
+                    submit(steps)
+
+        model.learn(total_timesteps=total_timesteps, callback=EvaluateRollouts(), log_interval=10)
+        if model.num_timesteps != last:
+            submit(model.num_timesteps)
+        pending.result()
+    if best_steps is None:
+        print("[sailing] no checkpoint passed all promotion gates", flush=True)
+    return run_dir
+
+
 def train(
     *,
     budget_sec: float,
@@ -248,3 +416,19 @@ def train(
         )
     print(f"[sailing] run={run_dir}")
     return run_dir
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Fine-tune a schema v2 sailing PPO checkpoint")
+    parser.add_argument("--checkpoint", required=True, type=Path)
+    parser.add_argument("--total-timesteps", required=True, type=int)
+    parser.add_argument("--eval-interval", default=4_000_000, type=int)
+    parser.add_argument("--n-envs", default=4096, type=int)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--seed", default=0, type=int)
+    parser.add_argument("--start-lr", default=1.5e-4, type=float)
+    parser.add_argument("--end-lr", default=3e-5, type=float)
+    parser.add_argument("--ent-coef", default=0.001, type=float)
+    parser.add_argument("--strong-current-fraction", default=0.5, type=float)
+    parser.add_argument("--maneuver-penalty", default=S.W_MANEUVER, type=float)
+    fine_tune(**vars(parser.parse_args()))
