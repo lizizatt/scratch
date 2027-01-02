@@ -21,6 +21,8 @@ def make_env(
     current_enabled: bool = True,
     contact_obs_noise_m: float = 0.0,
     contact_obs_noise_bearing_rad: float = 0.0,
+    current_max_mps: float = P.CURRENT_MAX_MPS,
+    current_prob: float = 1.0,
 ):
     seeds = train_seeds if train_seeds is not None else train_seeds_for_mode(mode)
     plant = nominal_plant or C.NOMINAL_PLANT
@@ -35,6 +37,8 @@ def make_env(
             goal_hold_sec=goal_hold_sec,
             max_episode_steps=max_episode_steps,
             current_enabled=current_enabled,
+            current_max_mps=current_max_mps,
+            current_prob=current_prob,
             contact_obs_noise_m=contact_obs_noise_m,
             contact_obs_noise_bearing_rad=contact_obs_noise_bearing_rad,
             train_max_contacts=C.TRAIN_MAX_CONTACTS,

@@ -42,10 +42,12 @@ REWARD_BREAKDOWN_KEYS: Tuple[str, ...] = (
     "en_route_speed",
     "cross_track",
     "approach_slow",
+    "stall_penalty",
     "goal_arrival",
     "hold_speed",
     "hold_center",
     "hold_overspeed",
+    "in_zone_sog_shaping",
     "goal_threat_stay",
     "smooth",
     "cpa",
@@ -98,6 +100,8 @@ _REWARD_FIELD_MAP: Dict[str, str] = {
     "en_route_speed": "w_en_route_speed",
     "hold_stationary_speed_mps": "hold_stationary_speed_mps",
     "hold_at_stop_eps_mps": "hold_at_stop_eps_mps",
+    "stall_penalty": "stall_penalty",
+    "in_zone_sog_shaping": "in_zone_sog_shaping",
 }
 
 
@@ -128,6 +132,8 @@ class RewardConfig:
     threat_progress_thresh: float = THREAT_PROGRESS_THRESH
     reward_clip: float = REWARD_CLIP
     gated_hold: bool = True
+    stall_penalty: float = 0.0
+    in_zone_sog_shaping: float = 0.0
 
     def to_weights_dict(self) -> Dict[str, Any]:
         return {
@@ -150,6 +156,8 @@ class RewardConfig:
             "en_route_speed": self.w_en_route_speed,
             "hold_stationary_speed_mps": self.hold_stationary_speed_mps,
             "hold_at_stop_eps_mps": self.hold_at_stop_eps_mps,
+            "stall_penalty": self.stall_penalty,
+            "in_zone_sog_shaping": self.in_zone_sog_shaping,
         }
 
     def sync_globals(self) -> None:
@@ -213,6 +221,8 @@ def get_reward_config() -> RewardConfig:
         threat_progress_thresh=THREAT_PROGRESS_THRESH,
         reward_clip=REWARD_CLIP,
         gated_hold=_ACTIVE_REWARD_CONFIG.gated_hold,
+        stall_penalty=_ACTIVE_REWARD_CONFIG.stall_penalty,
+        in_zone_sog_shaping=_ACTIVE_REWARD_CONFIG.in_zone_sog_shaping,
     )
 
 
@@ -544,7 +554,16 @@ def compute_step_reward(
     if inp.in_goal_zone:
         hold_allowed = not inp.cpa_unsafe
         if hold_allowed:
-            stationary = is_hold_stationary(inp.own.speed_mps, reward_config=cfg)
+            has_current = bool(inp.water_current.vx_mps or inp.water_current.vy_mps)
+            sog = inp.own.speed_mps
+            if has_current or cfg.in_zone_sog_shaping > 0:
+                sog = math.hypot(*P.own_velocity(inp.own, inp.water_current))
+            if cfg.in_zone_sog_shaping > 0:
+                shaping = cfg.in_zone_sog_shaping * math.exp(-sog / 1.5)
+                reward += shaping
+                breakdown["in_zone_sog_shaping"] = shaping
+            hold_speed_mps = sog if has_current else inp.own.speed_mps
+            stationary = is_hold_stationary(hold_speed_mps, reward_config=cfg)
             if stationary:
                 if goal_hold_steps == 0:
                     arrival = cfg.w_goal_arrival
@@ -563,7 +582,7 @@ def compute_step_reward(
                 breakdown["hold_speed"] = hold_speed
                 breakdown["hold_center"] = center
             else:
-                overspeed = hold_overspeed_penalty(inp.own.speed_mps, reward_config=cfg)
+                overspeed = hold_overspeed_penalty(hold_speed_mps, reward_config=cfg)
                 reward += overspeed
                 breakdown["hold_overspeed"] = overspeed
         if inp.cpa_unsafe or inp.threat >= cfg.threat_progress_thresh:
@@ -579,6 +598,13 @@ def compute_step_reward(
             approach = cfg.w_approach_slow * prox * slow_bonus
             reward += approach
             breakdown["approach_slow"] = approach
+            if (
+                cfg.stall_penalty > 0.0
+                and inp.own.speed_mps <= cfg.hold_stationary_speed_mps
+                and inp.own.cmd_speed_mps <= cfg.hold_stationary_speed_mps
+            ):
+                reward -= cfg.stall_penalty
+                breakdown["stall_penalty"] = -cfg.stall_penalty
 
     smooth = -cfg.w_smooth * float(np.linalg.norm(inp.action - inp.prev_action))
     reward += smooth

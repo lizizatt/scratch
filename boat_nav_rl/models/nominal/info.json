@@ -1,15 +1,160 @@
 {
   "name": "nominal",
-  "run_id": "20261226_014342",
-  "total_timesteps": 6734336,
+  "run_id": "20270102_154627",
+  "total_timesteps": 15090688,
+  "session_timesteps": 4194304,
+  "reward_overrides": {
+    "approach_slow": 0.0,
+    "stall_penalty": 0.25,
+    "in_zone_sog_shaping": 0.3
+  },
   "results": [
     [
       "Reached goal",
-      "97.6%"
+      "98.1%"
     ],
     [
       "Scenarios",
       "206"
+    ],
+    [
+      "Collisions",
+      "0"
     ]
+  ],
+  "still_water": {
+    "successful_episodes": 202,
+    "eval_scenarios": 206,
+    "collisions": 0
+  },
+  "strong_current": [
+    {
+      "current_mps": 2,
+      "direction": "random",
+      "eval_scenarios": 206,
+      "successful_episodes": 77,
+      "episodes_with_goal_zone_steps": 206,
+      "collisions": 0
+    },
+    {
+      "current_mps": 2,
+      "direction": "north",
+      "eval_scenarios": 48,
+      "successful_episodes": 0,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 2,
+      "direction": "cross",
+      "eval_scenarios": 48,
+      "successful_episodes": 11,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 2,
+      "direction": "head",
+      "eval_scenarios": 48,
+      "successful_episodes": 16,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 5,
+      "direction": "random",
+      "eval_scenarios": 206,
+      "successful_episodes": 3,
+      "episodes_with_goal_zone_steps": 206,
+      "collisions": 0
+    },
+    {
+      "current_mps": 5,
+      "direction": "north",
+      "eval_scenarios": 48,
+      "successful_episodes": 10,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 5,
+      "direction": "cross",
+      "eval_scenarios": 48,
+      "successful_episodes": 1,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 5,
+      "direction": "head",
+      "eval_scenarios": 48,
+      "successful_episodes": 0,
+      "episodes_with_goal_zone_steps": 48,
+      "collisions": 0
+    },
+    {
+      "current_mps": 8,
+      "direction": "random",
+      "eval_scenarios": 206,
+      "successful_episodes": 117,
+      "episodes_with_goal_zone_steps": 163,
+      "collisions": 0
+    },
+    {
+      "current_mps": 8,
+      "direction": "north",
+      "eval_scenarios": 48,
+      "successful_episodes": 41,
+      "episodes_with_goal_zone_steps": 45,
+      "collisions": 0
+    },
+    {
+      "current_mps": 8,
+      "direction": "cross",
+      "eval_scenarios": 48,
+      "successful_episodes": 25,
+      "episodes_with_goal_zone_steps": 36,
+      "collisions": 0
+    },
+    {
+      "current_mps": 8,
+      "direction": "head",
+      "eval_scenarios": 48,
+      "successful_episodes": 26,
+      "episodes_with_goal_zone_steps": 32,
+      "collisions": 0
+    },
+    {
+      "current_mps": 10,
+      "direction": "random",
+      "eval_scenarios": 206,
+      "successful_episodes": 4,
+      "episodes_with_goal_zone_steps": 53,
+      "collisions": 0
+    },
+    {
+      "current_mps": 10,
+      "direction": "north",
+      "eval_scenarios": 48,
+      "successful_episodes": 0,
+      "episodes_with_goal_zone_steps": 16,
+      "collisions": 0
+    },
+    {
+      "current_mps": 10,
+      "direction": "cross",
+      "eval_scenarios": 48,
+      "successful_episodes": 0,
+      "episodes_with_goal_zone_steps": 5,
+      "collisions": 0
+    },
+    {
+      "current_mps": 10,
+      "direction": "head",
+      "eval_scenarios": 48,
+      "successful_episodes": 1,
+      "episodes_with_goal_zone_steps": 7,
+      "collisions": 0
+    }
   ]
 }

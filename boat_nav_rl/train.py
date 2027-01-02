@@ -136,6 +136,7 @@ def main() -> None:
         f"[train] vec={vec_backend} rollout={rollout_total} ({n_steps} steps/env) "
         f"dynamics_jitter={C.DYNAMICS_JITTER} robust_eval={C.ROBUST_EVAL_ENABLED} "
         f"hold={C.GOAL_HOLD_SEC}s max_steps={C.MAX_EPISODE_STEPS} current={C.CURRENT_ENABLED} "
+        f"current_max_mps={C.CURRENT_MAX_MPS} current_prob={C.CURRENT_PROB} "
         f"live_eval={C.LIVE_EVAL_SCENARIOS}@{C.LIVE_EVAL_INTERVAL_SEC}s"
     )
     if C.SNAPSHOT_INTERVAL_SEC > 0:
@@ -170,6 +171,8 @@ def main() -> None:
             goal_hold_sec=C.GOAL_HOLD_SEC,
             max_episode_steps=C.MAX_EPISODE_STEPS,
             current_enabled=C.CURRENT_ENABLED,
+            current_max_mps=C.CURRENT_MAX_MPS,
+            current_prob=C.CURRENT_PROB,
             contact_obs_noise_m=C.CONTACT_OBS_NOISE_M,
             contact_obs_noise_bearing_rad=C.CONTACT_OBS_NOISE_BEARING_RAD,
         )
@@ -184,6 +187,8 @@ def main() -> None:
         goal_hold_sec=C.GOAL_HOLD_SEC,
         max_episode_steps=C.MAX_EPISODE_STEPS,
         current_enabled=C.CURRENT_ENABLED,
+        current_max_mps=C.CURRENT_MAX_MPS,
+        current_prob=C.CURRENT_PROB,
         train_seeds=train_seeds,
         nominal_plant=C.NOMINAL_PLANT,
         dynamics_jitter=C.DYNAMICS_JITTER,
@@ -196,13 +201,14 @@ def main() -> None:
     if resume_run_id:
         parent_dir = RUNS_DIR / resume_run_id
         checkpoint = resolve_resume_checkpoint(parent_dir, prefer_best=True)
-        model = PPO.load(str(checkpoint), env=env, device=device)
+        model = PPO.load(str(checkpoint), env=env, device=device, custom_objects=C.PPO_OVERRIDES)
         print(f"[train] loaded checkpoint {checkpoint}")
     else:
         model = PPO(
             "MlpPolicy",
             env,
-            learning_rate=C.LEARNING_RATE,
+            learning_rate=C.PPO_OVERRIDES.get("learning_rate", C.LEARNING_RATE),
+            ent_coef=C.PPO_OVERRIDES.get("ent_coef", 0.0),
             n_steps=n_steps,
             batch_size=batch_size,
             gamma=C.GAMMA,
@@ -211,6 +217,7 @@ def main() -> None:
             policy_kwargs={"net_arch": dict(pi=C.NET_ARCH, vf=C.NET_ARCH)},
             verbose=1,
         )
+    print(f"[train] learning_rate={model.learning_rate} ent_coef={model.ent_coef}")
     model_holder["model"] = model
 
     budget_cb = TimeBudgetCallback(C.TRAIN_BUDGET_SEC)
@@ -291,6 +298,9 @@ def main() -> None:
             "goal_hold_sec": C.GOAL_HOLD_SEC,
             "max_steps": C.MAX_EPISODE_STEPS,
             "current_enabled": C.CURRENT_ENABLED,
+            "current_max_mps": C.CURRENT_MAX_MPS,
+            "current_prob": C.CURRENT_PROB,
+            "ppo_overrides": C.PPO_OVERRIDES,
             "montage_enabled": C.MONTAGE_ENABLED,
             "snapshot_interval_sec": C.SNAPSHOT_INTERVAL_SEC,
         },

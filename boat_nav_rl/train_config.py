@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -31,6 +32,8 @@ ROBUST_EVAL_ENABLED = os.environ.get("ROBUST_EVAL_ENABLED", "0") == "1"
 GOAL_HOLD_SEC = int(os.environ.get("GOAL_HOLD_SEC", str(P.DEFAULT_GOAL_HOLD_SEC)))
 MAX_EPISODE_STEPS = int(os.environ.get("MAX_STEPS", str(P.MAX_STEPS)))
 CURRENT_ENABLED = os.environ.get("CURRENT_ENABLED", "0") == "1"
+CURRENT_MAX_MPS = float(os.environ.get("CURRENT_MAX_MPS", str(P.CURRENT_MAX_MPS)))
+CURRENT_PROB = float(os.environ.get("CURRENT_PROB", "1.0"))
 MONTAGE_ENABLED = os.environ.get("MONTAGE_ENABLED", "0") == "1"
 MONTAGE_MAX_EPISODES = int(os.environ.get("MONTAGE_MAX_EPISODES", "48"))
 MONTAGE_STEP_COLS = int(os.environ.get("MONTAGE_STEP_COLS", "12"))
@@ -38,6 +41,7 @@ NOMINAL_PLANT = P.plant_from_dict(P.PLANT_NOMINAL)
 
 NET_ARCH: List[int] = [256, 256]
 LEARNING_RATE = 3e-4
+PPO_OVERRIDES: Dict[str, float] = {}
 BATCH_SIZE = 256
 GAMMA = 0.99
 
@@ -65,6 +69,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--budget", type=int, default=None, help="Training budget seconds")
     parser.add_argument("--n-envs", type=int, default=None)
     parser.add_argument("--resume", type=str, default=None, help="Run id to continue from")
+    parser.add_argument("--lr", type=float, help="Override PPO learning rate, including on resume")
+    parser.add_argument("--ent-coef", type=float, help="Override PPO entropy coefficient, including on resume")
     parser.add_argument("--notes", type=str, default=None)
     parser.add_argument(
         "--device",
@@ -103,7 +109,7 @@ def load_run_config(path: Path) -> Dict[str, Any]:
 
 def apply_run_config(cfg: Dict[str, Any]) -> None:
     global DYNAMICS_JITTER, ROBUST_EVAL_ENABLED, NOMINAL_PLANT, GOAL_HOLD_SEC, MAX_EPISODE_STEPS
-    global CURRENT_ENABLED, MONTAGE_ENABLED, MONTAGE_MAX_EPISODES, MONTAGE_STEP_COLS
+    global CURRENT_ENABLED, CURRENT_MAX_MPS, CURRENT_PROB, MONTAGE_ENABLED, MONTAGE_MAX_EPISODES, MONTAGE_STEP_COLS
     global CURRICULUM_PHASE, SCENARIO_CATEGORY_PREFIXES
     global CURRICULUM_EVAL_INTERVAL_SEC, CURRICULUM_EVAL_MAX_SCENARIOS, CURRICULUM_EARLY_STOP
     global SNAPSHOT_INTERVAL_SEC, TRAIN_BUDGET_SEC
@@ -123,6 +129,16 @@ def apply_run_config(cfg: Dict[str, Any]) -> None:
         MAX_EPISODE_STEPS = max(1, int(cfg["max_steps"]))
     if "current_enabled" in cfg:
         CURRENT_ENABLED = bool(cfg["current_enabled"])
+    if "current_max_mps" in cfg:
+        CURRENT_MAX_MPS = float(cfg["current_max_mps"])
+    if "current_prob" in cfg:
+        CURRENT_PROB = float(cfg["current_prob"])
+    for key, param in (("lr", "learning_rate"), ("ent_coef", "ent_coef")):
+        if key in cfg:
+            value = float(cfg[key])
+            if not math.isfinite(value) or value < 0.0 or (key == "lr" and value == 0.0):
+                raise ValueError(f"invalid {key}: {value}")
+            PPO_OVERRIDES[param] = value
     if "montage_enabled" in cfg:
         MONTAGE_ENABLED = bool(cfg["montage_enabled"])
     if "montage_max_episodes" in cfg:
@@ -169,6 +185,10 @@ def apply_args(args: argparse.Namespace) -> Optional[str]:
         reward_cfg = load_run_config(Path(args.reward_config))
         weights = reward_cfg.get("reward_weights", reward_cfg)
         run_cfg.setdefault("reward_weights", {}).update(weights)
+    for key in ("lr", "ent_coef"):
+        value = getattr(args, key, None)
+        if value is not None:
+            run_cfg[key] = value
     if run_cfg:
         apply_run_config(run_cfg)
     if args.mode is not None:
