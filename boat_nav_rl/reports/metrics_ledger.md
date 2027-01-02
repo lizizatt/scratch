@@ -14,6 +14,7 @@
 | 4 — COLREGs baseline | `20261225_153545` | 296 (0) | 0.0655 | 6/296 (2.03%) | 7.77% / 9.46% | 995.52 m | 0.810 m/s | 0.9606 | 0.5139 |
 | 4 — COLREGs curriculum | `20261225_155914` | 296 (0) | 0.7626 | 284/296 (95.95%) | 4.05% / 4.05% | 36.46 m | 5.984 m/s | 0.2760 | 0.3023 |
 | 1 — Nominal, 30 kn | `20261226_014342` | 206 (69) | 0.8700 | 201/206 (97.57%) | 0% / 0% | 17.95 m | 8.027 m/s | 0.5304 | 0.5564 |
+| 1 — Nominal, 30 kn + high current (promoted) | `20270102_154627` | 206 (69) | 0.8479 | 202/206 (98.06%) | 0% / 0% | 19.42 m | 7.960 m/s | 0.5372 | 0.4563 |
 | 2 — Vessel generalization, 30 kn | `20261226_010704` | 206 (69) | 0.8207 | 199/206 (96.60%) | 0.00% / 0.00% | 31.42 m | 8.063 m/s | 0.5212 | 0.4215 |
 | 4 — COLREGs curriculum, 30 kn | `20261226_004640` | 296 (0) | 0.7543 | 274/296 (92.57%) | 2.36% / 2.36% | 35.22 m | 8.971 m/s | 0.4543 | 0.3294 |
 | 2 — Slow-hull recovery, 30 kn (nominal USV) | `slow_vessels_20261226_153833` | 206 (69) | 0.8268 | 201/206 (97.57%) | 0.00% / 0.00% | 28.42 m | 7.991 m/s | 0.5291 | 0.4094 |
@@ -544,3 +545,21 @@ All runs used the same 206 held-out, current-free, traffic-free navigation cases
 Promoted `slow_vessels_20261229_154328/step-819200`, the first checkpoint to meet all success thresholds simultaneously. Cargo improved by 26 cases and the other four classes retained their exact success counts. The MC draws with yaw rates of 4.16°/s and 5.30°/s improved from 32/40 and 36/40 to 36/40 and 37/40, respectively. These comparisons use the selection suite, not an independent post-selection estimate. See the [JSON ledger](metrics_ledger.json) for per-class and MC details and exact reproduction commands.
 
 The unchanged schema-v8 C++ header and ONNX exporter retain 92 inputs, 2 actions, and the 30-knot speed scale. ONNX Runtime 1.32.0 matched deterministic PPO with absolute waypoint-adjusted heading on 2,880 observations across all five fixed hulls and the ten MC plant draws, with maximum normalized differences of `1.47e-07` for circular heading and `5.96e-07` for speed. [model.zip](https://app.devin.ai/attachments/7812c6d2-9fb5-4033-a14f-015aab1da406/model.zip) · [policy.onnx](https://app.devin.ai/attachments/f3a3e1ae-42f8-4f58-a193-79bd22d71472/policy.onnx).
+
+## 30-knot nominal high-current robustness (schema v8)
+
+Promoted Stage B (`20270102_154627`) to `models/nominal/model.zip`: **202/206** still-water successes and zero collisions, versus **201/206** and zero collisions for the previous nominal checkpoint. Stage C (`20270102_155413`) missed Stage B's still-water gate at **201/206**, also with zero collisions. Neither met the 204/206 target. Stage C completed more current-stress cases overall but lost substantial completion at 8 m/s.
+
+Stage B resumed from Stage A (`20270102_154005`) for 4,194,304 transitions in 363.6 s on a Tesla T4, with 512 CUDA environments and no dynamics jitter. It used a 45% episode probability of uniform 0–10 m/s current, `approach_slow=0`, `stall_penalty=0.25`, `in_zone_sog_shaping=0.3`, LR `3e-5`, and entropy coefficient `0.0005`. Stage C resumed it for 3,523,072 transitions in 302.8 s with 35% current probability, `stall_penalty=0.4`, LR `2e-5`, and entropy coefficient `0.0002`; the other settings were unchanged.
+
+Each speed has 350 rollouts: random direction for all 206 held-out cases and 48 each for north, cross, and head. The benchmark uses the same routes and vectors at each speed and checkpoint. Cells are **full route/hold completion / any 50 m goal-zone entry**, in episode counts. All rows had zero collisions; these contact-free tests do not measure collision avoidance.
+
+| Current | Cases | Previous nominal, SOG hold | Stage B (promoted) | Stage C |
+| --- | ---: | ---: | ---: | ---: |
+| 2 m/s | 350 | 0 / 254 | 104 / 350 | 172 / 350 |
+| 5 m/s | 350 | 4 / 139 | 14 / 350 | 175 / 350 |
+| 8 m/s | 350 | 11 / 116 | 209 / 276 | 57 / 157 |
+| 10 m/s | 350 | 19 / 94 | 5 / 81 | 0 / 71 |
+| **Total** | **1,400** | **34 / 603** | **332 / 1,057** | **404 / 928** |
+
+Schema v8 keeps 92 inputs. Observation slot `current[6]` divides current speed by 0.5 m/s and clips at 10.0, so the magnitude feature saturates at 5 m/s even though the simulated current continues to increase. ONNX Runtime 1.32.0 matched deterministic PPO plus the goal bearing on 1,030 observations from the 206 held-out scenarios at five current speeds; maximum normalized heading and speed errors were `1.1920929e-07` and `4.1723251e-07`. See the [JSON ledger](metrics_ledger.json) for the direction-level results and exact Stage C training command.

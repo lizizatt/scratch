@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 import prepare as P
 from colregs.clear_turn_teacher import TeacherConfig, teacher_actions
 from env import BoatNavEnv
+from rewards import StepRewardInput, compute_step_reward, reward_config_from_overrides
 from sim_torch import COLREGS_TURN_WEIGHT, BatchedBoatSim, BatchedBoatSimConfig
 
 
@@ -136,6 +137,85 @@ class TestSimTorchParity(unittest.TestCase):
             np.testing.assert_allclose(cpu_obs, gpu_obs.cpu().numpy()[0], rtol=5e-3, atol=5e-3)
             self.assertAlmostEqual(cpu_r, float(gpu_r[0]), places=2)
 
+    def test_hold_uses_ground_speed_in_current(self):
+        for speed, expected_hold in ((0.0, 0), (8.0, 1)):
+            with self.subTest(through_water_speed=speed):
+                scenario = P.ScenarioSeed("hold", "navigate", 0, 0.0, speed, 0.0, -10.0, 0.0, 0.0)
+                cpu, gpu = self._make_pair(scenario)
+                cpu.water_current = P.WaterCurrent(vy_mps=-8.0)
+                gpu.sync_from_cpu_env(cpu)
+                action = np.array([0.0, 2 * speed / P.V_MAX_MPS - 1.0], dtype=np.float32)
+                cpu_obs, cpu_reward, cpu_done, _, info = cpu.step(action)
+                gpu_obs, gpu_reward, gpu_done, _ = gpu.step(torch.from_numpy(action[None, :]))
+                self.assertTrue(info["in_goal_zone"])
+                self.assertEqual(info["goal_hold_steps"], expected_hold)
+                self.assertEqual(float(gpu.goal_hold_steps[0]), expected_hold)
+                self.assertEqual(cpu_done, bool(expected_hold))
+                self.assertEqual(bool(gpu_done[0]), cpu_done)
+                self.assertAlmostEqual(float(gpu_reward[0]), cpu_reward, places=4)
+                np.testing.assert_allclose(gpu_obs.numpy()[0], cpu_obs, atol=1e-6)
+                self.assertEqual(cpu_obs[6], 10.0)
+
+    def test_current_mixture_preserves_observation_scale(self):
+        kwargs = dict(current_enabled=True, current_max_mps=10.0, current_prob=0.6)
+        scenario = _clear_navigate_seed()
+        cpu = BoatNavEnv(scenario=scenario, **kwargs)
+        cpu_obs = np.stack([cpu.reset(seed=s)[0].copy() for s in range(128)])
+        sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=128, **kwargs), device="cpu")
+        gpu_obs = sim.reset(seed=0).numpy()
+        for obs in (cpu_obs, gpu_obs):
+            calm = obs[:, 6] == 0.0
+            self.assertGreater(int(calm.sum()), 24)
+            self.assertLess(int(calm.sum()), 80)
+            np.testing.assert_array_equal(obs[calm, 7:9], np.tile([0, 1], (calm.sum(), 1)))
+            self.assertEqual(obs[:, 6].max(), 10.0)
+
+    def test_dense_sog_reward_matches_cpu_and_respects_zone_and_safety(self):
+        ranges = torch.tensor([10.0, 10.0, 60.0, 10.0])
+        speeds = torch.tensor([0.5, 2.0, 0.5, 0.5])
+        in_goal = ranges < P.GOAL_SUCCESS_RANGE_M
+        unsafe = torch.tensor([0.0, 0.0, 0.0, 1.0])
+        sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=4), device="cpu")
+        sim.speed[:] = speeds
+        sim.cur_speed.fill_(2.0)
+        sim.cur_cos.fill_(-1.0)
+        sim.prev_goal_range[:] = ranges
+        actions = torch.zeros(4, 2)
+        zeros = torch.zeros(4)
+        expected = torch.tensor([0.3 * math.exp(-1), 0.3, 0.0, 0.0])
+        values = []
+        for weight in (0.0, 0.3):
+            sim.goal_hold_steps.fill_(1)
+            cfg = reward_config_from_overrides({"in_zone_sog_shaping": weight})
+            sim.reward_cfg = cfg
+            batch, _ = sim._compute_rewards(
+                actions, ranges, in_goal, zeros, zeros, zeros.bool(), unsafe, zeros,
+            )
+            cpu = []
+            for i, distance in enumerate(ranges.tolist()):
+                inp = StepRewardInput(
+                    own=P.VesselState(speed_mps=float(speeds[i])), goal_x=0, goal_y=distance,
+                    water_current=P.WaterCurrent(vy_mps=-2.0), curr_goal_range=distance,
+                    initial_goal_range=distance, prev_goal_range=distance, goal_hold_steps=1,
+                    step_count=1, max_steps=330, action=actions[i].numpy(),
+                    prev_action=actions[i].numpy(), in_goal_zone=bool(in_goal[i]),
+                    threat=0, cpa_penalty=0, collision=False, cpa_unsafe=bool(unsafe[i]),
+                )
+                out = compute_step_reward(inp, reward_config=cfg, include_breakdown=True)
+                self.assertEqual("in_zone_sog_shaping" in out.breakdown, bool(weight and expected[i]))
+                cpu.append(out.reward)
+            values.append((torch.tensor(cpu), batch))
+        for on, off in zip(values[1], values[0]):
+            torch.testing.assert_close(on - off, expected, atol=1e-6, rtol=0)
+
+    def test_current_mixture_rejects_invalid_parameters(self):
+        for kwargs in ({"current_max_mps": float("inf")}, {"current_prob": 1.1}):
+            with self.subTest(**kwargs):
+                with self.assertRaisesRegex(ValueError, next(iter(kwargs))):
+                    BoatNavEnv(**kwargs)
+                with self.assertRaisesRegex(ValueError, next(iter(kwargs))):
+                    BatchedBoatSim(BatchedBoatSimConfig(**kwargs), device="cpu")
+
 
 class TestSlowHullSampling(unittest.TestCase):
     def test_mixture_overrepresents_slow_presets_without_losing_coverage(self):
@@ -224,6 +304,22 @@ class TestSlowHullSampling(unittest.TestCase):
 
 
 class TestStallPenalty(unittest.TestCase):
+    def test_reward_config_penalizes_nominal_hull_stall(self):
+        def reward(weight):
+            cfg = reward_config_from_overrides({"stall_penalty": weight})
+            sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=1, reward_config=cfg), device="cpu")
+            sim.reset(seed=0)
+            sim.speed.zero_()
+            sim.cmd_speed.zero_()
+            sim.prev_goal_range.fill_(75.0)
+            zeros = torch.zeros(1)
+            return float(sim._compute_rewards(
+                torch.zeros(1, 2), torch.tensor([75.0]), zeros.bool(),
+                zeros, zeros, zeros.bool(), zeros, zeros,
+            )[0][0])
+
+        self.assertAlmostEqual(reward(0.1) - reward(0.0), -0.1, places=5)
+
     def test_penalty_only_applies_to_stopped_slow_hulls_commanding_stop_near_goal(self):
         ranges = torch.tensor([75.0, 49.0, 201.0, 75.0, 75.0, 75.0])
         n = len(ranges)

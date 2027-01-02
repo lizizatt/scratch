@@ -384,9 +384,11 @@ class WaterCurrent:
         }
 
 
-def sample_water_current(rng: np.random.Generator) -> WaterCurrent:
-    """Uniform speed in [0, CURRENT_MAX] and random direction (0=north, cw+)."""
-    speed = float(rng.uniform(0.0, CURRENT_MAX_MPS))
+def sample_water_current(
+    rng: np.random.Generator, max_mps: float = CURRENT_MAX_MPS
+) -> WaterCurrent:
+    """Uniform speed up to max_mps and random direction (0=north, cw+)."""
+    speed = float(rng.uniform(0.0, max_mps))
     direction = float(rng.uniform(-math.pi, math.pi))
     return WaterCurrent(
         vx_mps=speed * math.sin(direction),

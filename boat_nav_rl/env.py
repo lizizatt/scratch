@@ -49,6 +49,8 @@ class BoatNavEnv(gym.Env):
         include_reward_breakdown: bool = False,
         train_max_contacts: int = DEFAULT_TRAIN_MAX_CONTACTS,
         reward_config: Optional[RewardConfig] = None,
+        current_max_mps: float = P.CURRENT_MAX_MPS,
+        current_prob: float = 1.0,
     ) -> None:
         super().__init__()
         self.mode = mode
@@ -61,6 +63,12 @@ class BoatNavEnv(gym.Env):
         self.goal_hold_sec = max(0, int(goal_hold_sec))
         self.goal_hold_steps_required = self.goal_hold_sec if self.goal_hold_sec > 0 else 1
         self.current_enabled = current_enabled
+        if not math.isfinite(current_max_mps) or current_max_mps < 0.0:
+            raise ValueError("current_max_mps must be finite and nonnegative")
+        if not 0.0 <= current_prob <= 1.0:
+            raise ValueError("current_prob must be in [0, 1]")
+        self.current_max_mps = current_max_mps
+        self.current_prob = current_prob
         self.contact_obs_noise_m = max(0.0, float(contact_obs_noise_m))
         self.contact_obs_noise_bearing_rad = max(0.0, float(contact_obs_noise_bearing_rad))
         self.own_radius_m = float(own_radius_m)
@@ -236,8 +244,10 @@ class BoatNavEnv(gym.Env):
         self.plant = self.episode_plant.to_plant()
 
     def _assign_episode_current(self) -> None:
-        if self.current_enabled:
-            self.water_current = P.sample_water_current(self.rng)
+        if self.current_enabled and self.current_max_mps > 0 and (
+            self.current_prob == 1.0 or (self.current_prob > 0 and self.rng.random() < self.current_prob)
+        ):
+            self.water_current = P.sample_water_current(self.rng, self.current_max_mps)
         else:
             self.water_current = P.WaterCurrent()
 

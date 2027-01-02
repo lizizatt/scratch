@@ -29,6 +29,8 @@ def make_gpu_vec_env(
     contact_obs_noise_bearing_rad: float = 0.0,
     train_max_contacts: int = 4,
     reward_config: Optional[RewardConfig] = None,
+    current_max_mps: float = P.CURRENT_MAX_MPS,
+    current_prob: float = 1.0,
 ) -> "BatchedBoatVecEnv":
     cfg = BatchedBoatSimConfig(
         mode=mode,
@@ -36,6 +38,8 @@ def make_gpu_vec_env(
         max_episode_steps=max_episode_steps or 600,
         goal_hold_sec=goal_hold_sec,
         current_enabled=current_enabled,
+        current_max_mps=current_max_mps,
+        current_prob=current_prob,
         train_seeds=train_seeds,
         nominal_plant=nominal_plant,
         dynamics_jitter=dynamics_jitter,

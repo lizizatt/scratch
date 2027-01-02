@@ -153,6 +153,8 @@ class BatchedBoatSimConfig:
     vessel_hull_fractions: Optional[dict[str, float]] = None
     slow_jitter_fraction: float = 0.0
     stall_penalty: float = 0.0
+    current_max_mps: float = P.CURRENT_MAX_MPS
+    current_prob: float = 1.0
     colregs_heading_commit_weight: float = 0.0
     colregs_turn_reversal_weight: float = 0.0
     colregs_head_on_starboard_weight: float = 0.0
@@ -197,6 +199,12 @@ class BatchedBoatSim:
         self.mode = cfg.mode if cfg.mode != "all" else "avoid"
         self.n = int(cfg.n_envs)
         self.reward_cfg = cfg.reward_config or get_reward_config()
+        if not math.isfinite(self.reward_cfg.stall_penalty) or self.reward_cfg.stall_penalty < 0.0:
+            raise ValueError("reward config stall_penalty must be finite and nonnegative")
+        if not math.isfinite(cfg.current_max_mps) or cfg.current_max_mps < 0.0:
+            raise ValueError("current_max_mps must be finite and nonnegative")
+        if not 0.0 <= cfg.current_prob <= 1.0:
+            raise ValueError("current_prob must be in [0, 1]")
         self.goal_hold_sec = max(0, int(cfg.goal_hold_sec))
         self.goal_hold_required = max(1, self.goal_hold_sec) if self.goal_hold_sec > 0 else 1
         self.base_max_steps = max(1, int(cfg.max_episode_steps))
@@ -575,9 +583,13 @@ class BatchedBoatSim:
 
     def _assign_current(self, idx: torch.Tensor) -> None:
         m = idx.numel()
-        if self.cfg.current_enabled:
-            cs = self._rand((m,), 0.0, P.CURRENT_MAX_MPS)
+        if self.cfg.current_enabled and self.cfg.current_max_mps > 0 and self.cfg.current_prob > 0:
+            cs = self._rand((m,), 0.0, self.cfg.current_max_mps)
             cd = self._rand((m,), -PI, PI)
+            if self.cfg.current_prob < 1.0:
+                has_current = self._rand((m,), 0.0, 1.0) < self.cfg.current_prob
+                cs = torch.where(has_current, cs, 0.0)
+                cd = torch.where(has_current, cd, 0.0)
             self.cur_speed[idx] = cs
             self.cur_sin[idx] = torch.sin(cd)
             self.cur_cos[idx] = torch.cos(cd)
@@ -1083,9 +1095,11 @@ class BatchedBoatSim:
 
         speed_norm = (self.speed - P.V_MIN_MPS) / max(P.V_MAX_MPS - P.V_MIN_MPS, 1e-6)
         slow_bonus = (1.0 - speed_norm).clamp(min=0.0) ** 2
+        ground_speed = torch.hypot(*self._own_ground_velocity())
+        hold_speed_mps = torch.where(self.cur_speed > 0, ground_speed, self.speed)
         stationary = torch.ones(n, dtype=torch.bool, device=self.device)
         if cfg.gated_hold:
-            stationary = self.speed <= cfg.hold_stationary_speed_mps
+            stationary = hold_speed_mps <= cfg.hold_stationary_speed_mps
 
         holding = in_goal & hold_allowed & stationary
         first_hold = holding & (ghs == 0)
@@ -1109,7 +1123,7 @@ class BatchedBoatSim:
         overspeed = torch.where(
             in_goal & cfg.gated_hold & hold_allowed & ~stationary,
             -cfg.w_hold_overspeed
-            * (self.speed - cfg.hold_stationary_speed_mps).clamp(min=0.0)
+            * (hold_speed_mps - cfg.hold_stationary_speed_mps).clamp(min=0.0)
             / max(P.V_MAX_MPS, 1e-6),
             torch.zeros(n, device=self.device),
         )
@@ -1119,6 +1133,9 @@ class BatchedBoatSim:
             torch.zeros(n, device=self.device),
         )
         reward = reward + arrival + hold_speed + hold_center + overspeed + stay_threat
+        if cfg.in_zone_sog_shaping > 0:
+            shaping = cfg.in_zone_sog_shaping * torch.exp(-ground_speed / 1.5)
+            reward = reward + torch.where(in_goal & hold_allowed, shaping, 0.0)
 
         ghs = torch.where(
             holding,
@@ -1134,15 +1151,18 @@ class BatchedBoatSim:
         )
         reward = reward + approach_r
 
-        if self.cfg.stall_penalty:
+        if cfg.stall_penalty or self.cfg.stall_penalty:
             stalled = (
                 ~in_goal
                 & (curr_goal_range < cfg.approach_slow_range_m)
                 & (self.speed <= cfg.hold_stationary_speed_mps)
                 & (self.cmd_speed <= cfg.hold_stationary_speed_mps)
-                & (self.max_yaw <= math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"]))
             )
-            reward = reward - self.cfg.stall_penalty * stalled
+            if cfg.stall_penalty:
+                reward = reward - cfg.stall_penalty * stalled
+            else:
+                slow_hull = self.max_yaw <= math.radians(P.PLANT_FREIGHTER["max_yaw_rate_deg_s"])
+                reward = reward - self.cfg.stall_penalty * (stalled & slow_hull)
 
         smooth = -cfg.w_smooth * torch.linalg.vector_norm(actions - self.prev_action, dim=1)
         reward = reward + smooth - cpa_penalty + colregs_turn

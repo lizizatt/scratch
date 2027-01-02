@@ -8,6 +8,8 @@ from typing import Any, Callable, List, Optional, Sequence
 
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecEnv
 
+import prepare as P
+
 # Cap parallel env processes (each runs a full Python interpreter on Windows spawn).
 MAX_N_ENVS = int(os.environ.get("MAX_N_ENVS", "64"))
 GPU_MAX_N_ENVS = int(os.environ.get("GPU_MAX_N_ENVS", "1024"))
@@ -108,6 +110,8 @@ def make_vec_env(
     contact_obs_noise_bearing_rad: float = 0.0,
     train_max_contacts: int = 4,
     reward_config: Optional[Any] = None,
+    current_max_mps: float = P.CURRENT_MAX_MPS,
+    current_prob: float = 1.0,
 ) -> VecEnv:
     n_envs = max(1, int(n_envs))
     chosen = resolve_vecenv_backend(n_envs, backend)
@@ -121,6 +125,8 @@ def make_vec_env(
             goal_hold_sec=goal_hold_sec,
             max_episode_steps=max_episode_steps,
             current_enabled=current_enabled,
+            current_max_mps=current_max_mps,
+            current_prob=current_prob,
             train_seeds=list(train_seeds) if train_seeds else None,
             nominal_plant=nominal_plant,
             dynamics_jitter=dynamics_jitter,

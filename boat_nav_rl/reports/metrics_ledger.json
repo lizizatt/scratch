@@ -5926,6 +5926,467 @@
         "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_vessel_generalization.py \"$jitter_run_id/step-819200\" --mode navigate --mc-samples 10 --mc-scenarios 40 --workers 3",
         "export_onnx": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/export_onnx.py \"$jitter_run_id/step-819200\""
       }
+    },
+    {
+      "stage": "stage1_nominal_30kn_high_current",
+      "run_id": "20270102_154627",
+      "timestamp_utc": "2027-01-02T15:52:38.968236+00:00",
+      "obs_schema_version": 8,
+      "obs_dim": 92,
+      "speed_envelope": {
+        "v_max_mps": 15.433333333333334,
+        "turn_ref_speed_mps": 8.0,
+        "yaw_rate_limit": "max_yaw_rate * 8 / max(speed, 8)"
+      },
+      "plant": {
+        "model": "3dof",
+        "preset": "PLANT_NOMINAL",
+        "tau_heading_s": 3.0,
+        "tau_speed_s": 4.0,
+        "max_yaw_rate_deg_s": 15.0,
+        "dynamics_jitter": false
+      },
+      "training": {
+        "mode": "navigate",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "torch_version": "2.14.1+cu126",
+        "n_envs": 512,
+        "vecenv_backend": "gpu",
+        "budget_sec": 360,
+        "wall_time_sec": 363.6,
+        "cumulative_train_sec": 1629.9,
+        "total_timesteps": 15090688,
+        "session_timesteps": 4194304,
+        "parent_run_id": "20270102_154005",
+        "current_enabled": true,
+        "current_prob": 0.45,
+        "current_max_mps": 10.0,
+        "learning_rate": 3e-05,
+        "ent_coef": 0.0005,
+        "reward_overrides": {
+          "approach_slow": 0.0,
+          "stall_penalty": 0.25,
+          "in_zone_sog_shaping": 0.3
+        }
+      },
+      "metrics": {
+        "mission_score": 0.8479,
+        "nav_score_strict": 0.5268,
+        "success_rate": 0.9806,
+        "successful_episodes": 202,
+        "collision_rate": 0.0,
+        "cpa_unsafe_rate": 0.0,
+        "cpa_violation_in_goal_rate": 0.0,
+        "mean_speed_mps": 7.96,
+        "directness_score": 0.4563,
+        "eval_scenarios": 206,
+        "mean_goal_zone_speed_mps": 0.936,
+        "pct_goal_zone_at_min_speed": 0.6303,
+        "goal_success_threshold_m": 50.0,
+        "goal_hold_sec": 30,
+        "reward_breakdown_mean": {},
+        "mean_final_range_m": 19.42,
+        "median_final_range_m": 16.46,
+        "energy_score": 0.5372
+      },
+      "strong_current_benchmark": {
+        "goal_zone_radius_m": 50.0,
+        "goal_hold_sec": 30,
+        "method": "Constant currents; NumPy default_rng(30) generates directions for all 206 routes, then samples the same 48 routes for fixed north, initial bearing +90-degree cross, and initial bearing +180-degree head. Same routes and vectors at each speed and checkpoint. 330 s evaluation cap; SOG hold.",
+        "observation_current_speed_slot": 6,
+        "observation_current_speed_saturation_mps": 5.0,
+        "rows": [
+          {
+            "current_mps": 2,
+            "direction": "random",
+            "shipped_sog_hold": {
+              "eval_scenarios": 206,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 164,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 206,
+              "successful_episodes": 77,
+              "episodes_with_goal_zone_steps": 206,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 206,
+              "successful_episodes": 121,
+              "episodes_with_goal_zone_steps": 206,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 2,
+            "direction": "north",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 13,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 2,
+            "direction": "cross",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 34,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 11,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 27,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 2,
+            "direction": "head",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 43,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 16,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 24,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 5,
+            "direction": "random",
+            "shipped_sog_hold": {
+              "eval_scenarios": 206,
+              "successful_episodes": 4,
+              "episodes_with_goal_zone_steps": 91,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 206,
+              "successful_episodes": 3,
+              "episodes_with_goal_zone_steps": 206,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 206,
+              "successful_episodes": 98,
+              "episodes_with_goal_zone_steps": 206,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 5,
+            "direction": "north",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 10,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 10,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 44,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 5,
+            "direction": "cross",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 18,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 1,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 17,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 5,
+            "direction": "head",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 20,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 16,
+              "episodes_with_goal_zone_steps": 48,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 8,
+            "direction": "random",
+            "shipped_sog_hold": {
+              "eval_scenarios": 206,
+              "successful_episodes": 8,
+              "episodes_with_goal_zone_steps": 75,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 206,
+              "successful_episodes": 117,
+              "episodes_with_goal_zone_steps": 163,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 206,
+              "successful_episodes": 39,
+              "episodes_with_goal_zone_steps": 98,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 8,
+            "direction": "north",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 10,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 41,
+              "episodes_with_goal_zone_steps": 45,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 22,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 8,
+            "direction": "cross",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 1,
+              "episodes_with_goal_zone_steps": 14,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 25,
+              "episodes_with_goal_zone_steps": 36,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 5,
+              "episodes_with_goal_zone_steps": 19,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 8,
+            "direction": "head",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 2,
+              "episodes_with_goal_zone_steps": 17,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 26,
+              "episodes_with_goal_zone_steps": 32,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 13,
+              "episodes_with_goal_zone_steps": 18,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 10,
+            "direction": "random",
+            "shipped_sog_hold": {
+              "eval_scenarios": 206,
+              "successful_episodes": 11,
+              "episodes_with_goal_zone_steps": 60,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 206,
+              "successful_episodes": 4,
+              "episodes_with_goal_zone_steps": 53,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 206,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 46,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 10,
+            "direction": "north",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 10,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 16,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 15,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 10,
+            "direction": "cross",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 5,
+              "episodes_with_goal_zone_steps": 12,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 5,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 5,
+              "collisions": 0
+            }
+          },
+          {
+            "current_mps": 10,
+            "direction": "head",
+            "shipped_sog_hold": {
+              "eval_scenarios": 48,
+              "successful_episodes": 3,
+              "episodes_with_goal_zone_steps": 12,
+              "collisions": 0
+            },
+            "stage_b": {
+              "eval_scenarios": 48,
+              "successful_episodes": 1,
+              "episodes_with_goal_zone_steps": 7,
+              "collisions": 0
+            },
+            "stage_c": {
+              "eval_scenarios": 48,
+              "successful_episodes": 0,
+              "episodes_with_goal_zone_steps": 5,
+              "collisions": 0
+            }
+          }
+        ]
+      },
+      "promotion_decision": "Stage B retained 202/206 still-water successes with zero collisions. Stage C fell to 201/206 and lost substantial 8 m/s completion despite improving the aggregate.",
+      "checkpoint_comparison": {
+        "stage_b": {
+          "run_id": "20270102_154627",
+          "successful_episodes": 202,
+          "eval_scenarios": 206,
+          "collisions": 0
+        },
+        "stage_c": {
+          "run_id": "20270102_155413",
+          "successful_episodes": 201,
+          "eval_scenarios": 206,
+          "collisions": 0
+        }
+      },
+      "onnx_export": {
+        "verified": true,
+        "obs_schema_version": 8,
+        "obs_dim": 92,
+        "action_dim": 2,
+        "max_abs_heading_diff_norm": 1.1920928955078125e-07,
+        "max_abs_speed_diff_norm": 4.172325134277344e-07,
+        "max_abs_diff_vs_ppo": 4.172325134277344e-07,
+        "onnxruntime_version": "1.32.0",
+        "observations_checked": 1030,
+        "unique_scenarios_checked": 206,
+        "sha256": "ed3ff21874c116c8766d5b26b9e25001e4a56e5c406f1260e904983306a37bc4"
+      },
+      "vessel_generalization": null,
+      "sailing": null,
+      "colregs": null,
+      "reproduction": {
+        "stage_c": "PLANT_MODEL=3dof VECENV_BACKEND=gpu ROBUST_EVAL_ENABLED=0 LIVE_EVAL_INTERVAL_SEC=3600 EVAL_WORKERS=4 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python train.py --mode navigate --device cuda --n-envs 512 --no-dynamics-jitter --resume 20270102_154627 --run-config <(printf '%s' '{\"current_enabled\": true, \"current_prob\": 0.35, \"current_max_mps\": 10.0, \"reward_weights\": {\"approach_slow\": 0.0, \"stall_penalty\": 0.4, \"in_zone_sog_shaping\": 0.3}}') --lr 2e-5 --ent-coef 0.0002 --budget 300 --notes nominal_30kt_sog_stage_c",
+        "eval": "PLANT_MODEL=3dof CURRENT_ENABLED=0 OMP_NUM_THREADS=1 .venv/bin/python scripts/eval_run.py 20270102_154627 --mode navigate",
+        "export_onnx": ".venv/bin/python scripts/export_onnx.py ../models/nominal -o \"$output_path\""
+      }
     }
   ]
 }
