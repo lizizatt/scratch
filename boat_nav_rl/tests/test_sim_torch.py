@@ -320,6 +320,43 @@ class TestStallPenalty(unittest.TestCase):
 
         self.assertAlmostEqual(reward(0.1) - reward(0.0), -0.1, places=5)
 
+    def test_reward_config_stall_penalty_matches_cpu(self):
+        ranges = torch.tensor([75.0, 49.0, 200.0, 75.0, 75.0])
+        speeds = torch.tensor([0.0, 0.0, 0.0, 1.0, 0.0])
+        commands = torch.tensor([0.0, 0.0, 0.0, 0.0, 1.0])
+        in_goal = ranges < P.GOAL_SUCCESS_RANGE_M
+        sim = BatchedBoatSim(BatchedBoatSimConfig(n_envs=len(ranges)), device="cpu")
+        sim.speed[:] = speeds
+        sim.cmd_speed[:] = commands
+        sim.prev_goal_range[:] = ranges
+        zeros = torch.zeros_like(ranges)
+        actions = torch.zeros(len(ranges), 2)
+        expected = torch.tensor([-0.25, 0.0, 0.0, 0.0, 0.0])
+        rewards = []
+        for weight in (0.0, 0.25):
+            cfg = reward_config_from_overrides({"stall_penalty": weight})
+            sim.reward_cfg = cfg
+            sim.goal_hold_steps.zero_()
+            batch, _ = sim._compute_rewards(
+                actions, ranges, in_goal, zeros, zeros, zeros.bool(), zeros, zeros,
+            )
+            cpu = []
+            for i, distance in enumerate(ranges.tolist()):
+                inp = StepRewardInput(
+                    own=P.VesselState(speed_mps=float(speeds[i]), cmd_speed_mps=float(commands[i])),
+                    goal_x=0, goal_y=distance, water_current=P.WaterCurrent(),
+                    curr_goal_range=distance, initial_goal_range=distance, prev_goal_range=distance,
+                    goal_hold_steps=0, step_count=1, max_steps=330, action=actions[i].numpy(),
+                    prev_action=actions[i].numpy(), in_goal_zone=bool(in_goal[i]),
+                    threat=0, cpa_penalty=0, collision=False,
+                )
+                out = compute_step_reward(inp, reward_config=cfg)
+                self.assertEqual(out.breakdown.get("stall_penalty", 0.0), float(expected[i]) if weight else 0.0)
+                cpu.append(out.reward)
+            rewards.append((torch.tensor(cpu), batch))
+        for on, off in zip(rewards[1], rewards[0]):
+            torch.testing.assert_close(on - off, expected, atol=1e-6, rtol=0)
+
     def test_penalty_only_applies_to_stopped_slow_hulls_commanding_stop_near_goal(self):
         ranges = torch.tensor([75.0, 49.0, 201.0, 75.0, 75.0, 75.0])
         n = len(ranges)

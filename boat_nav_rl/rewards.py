@@ -42,6 +42,7 @@ REWARD_BREAKDOWN_KEYS: Tuple[str, ...] = (
     "en_route_speed",
     "cross_track",
     "approach_slow",
+    "stall_penalty",
     "goal_arrival",
     "hold_speed",
     "hold_center",
@@ -597,6 +598,13 @@ def compute_step_reward(
             approach = cfg.w_approach_slow * prox * slow_bonus
             reward += approach
             breakdown["approach_slow"] = approach
+            if (
+                cfg.stall_penalty > 0.0
+                and inp.own.speed_mps <= cfg.hold_stationary_speed_mps
+                and inp.own.cmd_speed_mps <= cfg.hold_stationary_speed_mps
+            ):
+                reward -= cfg.stall_penalty
+                breakdown["stall_penalty"] = -cfg.stall_penalty
 
     smooth = -cfg.w_smooth * float(np.linalg.norm(inp.action - inp.prev_action))
     reward += smooth
